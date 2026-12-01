@@ -149,7 +149,9 @@ export const SIMULATIONS: Simulation[] = [
         const real = await next();
         // A running data update keeps its progress visible.
         if (real.run) return real;
-        return simulateState(real, { state: "stale", stale_reason: { label: "Simulated", due: new Date().toISOString().slice(0, 10) } });
+        // en-CA: today's local calendar date as YYYY-MM-DD (toISOString would give the UTC date).
+        const today = new Date().toLocaleDateString("en-CA");
+        return simulateState(real, { state: "stale", stale_reason: { label: "Simulated", due: today } });
       },
     },
   },

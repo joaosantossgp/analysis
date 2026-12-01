@@ -141,6 +141,17 @@ describe("state simulations at the bridge adapter", () => {
     expect(state?.stale_reason?.label).toBe("Simulated");
   });
 
+  it("Stale data: the simulated deadline is today's local date, also late in the evening", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 1, 23, 30));
+    setSimulation("stale", true);
+
+    const state = await fetchLocalDatabaseState();
+    vi.useRealTimers();
+
+    expect(state?.stale_reason?.due).toBe("2026-12-01");
+  });
+
   it("Stale data: a running data update still shows its progress", async () => {
     const updating = MOCK_LOCAL_DATABASE_STATES.updating;
     api.get_local_database_state.mockResolvedValue(updating);
