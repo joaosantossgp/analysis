@@ -41,7 +41,7 @@ The canonical route table is `src/App.tsx`. Current areas include:
 - `/indicators`;
 - `/settings` with health, storage, sources/imports, updates, coverage, and
   diagnostics;
-- `/dev/data-ops`.
+- `/dev/design-system` (DEV builds only).
 
 Compatibility redirects include `/atualizar-base`, `/data-coverage`,
 `/status`, `/country-kpis`, and `/empresas/:cdCvm/indicadores`.
