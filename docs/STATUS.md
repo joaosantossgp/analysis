@@ -11,6 +11,9 @@ Keep detail in the owning contract or dated evidence. Last updated: 2026-12-01.
   checks), `v0.30.1` (no approval: no risk paths), `v0.30.2` (owner-approved:
   updater fix #671), `v0.30.3` (no approval). Previous release `v0.29.2`
   (2026-07-09). Packaged evidence: #633.
+- Latest pre-release: `v0.30.4` (2026-12-01, owner-approved: risk paths from
+  retiring the external PostgreSQL path, #682/#683; not checked in the packaged
+  app).
 - The version is stamped into each publication at build time;
   `desktop/__version__.py` is the source-tree fallback only.
 - Publishing follows [ADR 0011](decisions/0011-build-once-publications-and-update-channels.md)
