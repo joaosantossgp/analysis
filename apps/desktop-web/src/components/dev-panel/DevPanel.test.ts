@@ -327,7 +327,7 @@ describe("dev panel data section", () => {
   });
 
   it("shows the outcome of the last data action, a failure as an error", () => {
-    const outcome = { operation: "backup", target: "db", finished_at: "2026-11-27 10:00:00" } as const;
+    const outcome = { operation: "backup" as const, targets: ["db" as const], finished_at: "2026-11-27 10:00:00" };
 
     const done = renderWithData({ ...MOCK_DEV_DATA.shared, last_action: { ...outcome, ok: true, message: "Moved Database to backup (x)." } });
     expect(done).toContain("Last action (2026-11-27 10:00:00): Moved Database to backup (x).");
@@ -343,7 +343,7 @@ describe("dev panel data section", () => {
   it("keeps paths and actions in a fold and the last outcome outside it", () => {
     const failed = renderWithData({
       ...MOCK_DEV_DATA.shared,
-      last_action: { operation: "backup", target: "db", finished_at: "2026-11-27 10:00:00", ok: false, message: "Locked." },
+      last_action: { operation: "backup", targets: ["db"], finished_at: "2026-11-27 10:00:00", ok: false, message: "Locked." },
     });
     const data = fold(failed, "Data paths, backups and delete");
 
@@ -418,7 +418,7 @@ describe("dev data bridge facade", () => {
 
     const after = await fetchDevDataInfo();
     expect(after.targets[0]).toMatchObject({ exists: false, size_bytes: null, backup_exists: true, backup_size_bytes: SHARED_DB.size_bytes });
-    expect(after.last_action).toMatchObject({ operation: "backup", target: "db", ok: true });
+    expect(after.last_action).toMatchObject({ operation: "backup", targets: ["db"], ok: true });
   });
 
   it("turns a refusal from the bridge into an error with its message", async () => {

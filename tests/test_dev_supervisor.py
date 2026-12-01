@@ -55,7 +55,7 @@ class Harness:
         self.data_actions.append((request, len(self.started), len(self.stopped)))
         if self.data_action_error is not None:
             raise self.data_action_error
-        return f"Moved {request['target']} to backup."
+        return f"Moved {request.get('target', request.get('targets'))} to backup."
 
     def _stop(self, child: FakeChild) -> bool:
         self.stopped.append(child)
@@ -1152,7 +1152,7 @@ def test_run_data_action_leaves_the_outcome_and_opens_the_reset_app_on_its_start
 
     state_file = tmp_path / "state.json"
     sup.save_window_state(state_file, FakeWindow())
-    outcome = {"operation": "backup", "target": "db", "ok": True, "message": "Moved Database to backup (x)."}
+    outcome = {"operation": "backup", "targets": ["db"], "ok": True, "message": "Moved Database to backup (x)."}
     monkeypatch.setattr(dev_data_actions, "perform", lambda request: outcome)
 
     assert sup.read_data_action(tmp_path) is None
@@ -1165,9 +1165,9 @@ def test_run_data_action_leaves_the_outcome_and_opens_the_reset_app_on_its_start
 @pytest.mark.parametrize(
     "outcome",
     [
-        {"operation": "restore", "target": "db", "ok": True, "message": "Restored."},
-        {"operation": "backup", "target": "input", "ok": True, "message": "Moved downloads."},
-        {"operation": "delete", "target": "db", "ok": False, "message": "Data action failed: locked."},
+        {"operation": "restore", "targets": ["db", "input"], "ok": True, "message": "Restored."},
+        {"operation": "backup", "targets": ["input"], "ok": True, "message": "Moved downloads."},
+        {"operation": "delete", "targets": ["db"], "ok": False, "message": "Data action failed: locked."},
     ],
 )
 def test_run_data_action_keeps_the_route_when_the_database_is_still_there(
@@ -1183,6 +1183,32 @@ def test_run_data_action_keeps_the_route_when_the_database_is_still_there(
 
     assert sup.load_window_state(state_file)[0] == "/#/empresas/4170"
     assert sup.read_data_action(tmp_path)["ok"] is outcome["ok"]
+
+
+def test_fresh_start_with_downloads_opens_the_reset_app_on_its_start_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from desktop import dev_data_actions
+
+    state_file = tmp_path / "state.json"
+    sup.save_window_state(state_file, FakeWindow())
+    outcome = {"operation": "backup", "targets": ["input", "db"], "ok": True, "message": "Moved both."}
+    monkeypatch.setattr(dev_data_actions, "perform", lambda request: outcome)
+
+    sup.run_data_action({**DATA_ACTION, "targets": ["input", "db"]}, tmp_path, state_file)
+
+    assert sup.load_window_state(state_file)[0] == ""
+
+
+def test_several_targets_are_one_data_action_in_one_restart() -> None:
+    h = Harness()
+    fresh_start = {"action": "data_action", "operation": "backup", "targets": ["db", "input"]}
+
+    h.requests.append(fresh_start)
+    h.supervisor.tick(0.0)
+
+    assert h.data_actions == [(fresh_start, 1, 1)]
+    assert len(h.started) == 2
 
 
 def test_run_data_action_reports_a_broken_data_actions_module(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

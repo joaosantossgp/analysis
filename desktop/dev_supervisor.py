@@ -632,9 +632,9 @@ def run_data_action(request: dict[str, Any], control_dir: Path, state_file: Path
 
         result = dev_data_actions.perform(request)
     except Exception as error:
-        result = {"operation": request.get("operation"), "target": request.get("target"), "ok": False,
-                  "message": f"Data action failed: {error}"}
-    if result["ok"] and result["operation"] != "restore" and result["target"] != "input":
+        result = {"operation": request.get("operation"), "targets": request.get("targets", [request.get("target")]),
+                  "ok": False, "message": f"Data action failed: {error}"}
+    if result["ok"] and result["operation"] != "restore" and result["targets"] != ["input"]:
         # The database is gone: open on the start page, where the app shows its empty first-run state.
         _route, geometry = load_window_state(state_file)
         try:
