@@ -118,7 +118,8 @@ export interface DevDataTargetInfo {
 /** Outcome of the last data action of this dev session, written by the dev supervisor. */
 export interface DevDataActionOutcome {
   operation: DevDataOperation;
-  target: DevDataTarget;
+  /** In the order they were acted on. */
+  targets: DevDataTarget[];
   ok: boolean;
   message: string;
   finished_at: string;

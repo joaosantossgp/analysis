@@ -473,6 +473,7 @@ with its label, its state and its main action in place; details stay in folds.
 |---|---|
 | Header | Worktree, branch and "uncommitted changes"; a Shared / Isolated / Installed-app / Custom data chip; restart (↻) and close (×); "● N changed Python files not loaded · Restart" while automatic restart holds changes back. Hovering the name shows the commit and paths. The **Details** fold holds the commit, worktree path (and whether it is the main checkout), data mode, data path and the "Restart automatically" switch. Missing git values stay `—` with the git error. Restart is disabled without the dev supervisor. |
 | Worktree | A select of the other git worktrees (branch, isolated data, dependencies differ) and "Switch" / "Install & switch", which installs the worktree's own dependencies first when they differ (current step and elapsed time; a failed install shows its command and output). See [worktree switch](#worktree-switch). Disabled without the dev supervisor. |
+| Fresh start | The [fresh-start test](#fresh-start-test): database and downloaded CVM file sizes, the backups waiting, and "Empty database", "+ downloaded files" and, while any backup exists, "Restore my data", each done in one app restart. Warns when the data is shared. Unavailable (with the reason) on installed-app or custom data; disabled without the dev supervisor. |
 | Prototype | The [UI prototypes](agents/skills.md#ui-prototypes) registered in the running worktree's code (`<Screen>.prototype.ts` files, found by [`src/lib/prototypes.ts`](../apps/desktop-web/src/lib/prototypes.ts)): a select of them, ‹ › to open the prototype's route on the previous / next variant, the active variant (opens the route on it) and the prototype's question. The choice is kept per prototype in local storage (`cvm_prototype_variant.<id>`), so it survives reloads and route changes; the screen reads it with `usePrototypeVariant`. Without a registered prototype the row says how to add one. |
 | Simulate | One toggle chip per [state simulation](#state-simulations) (Offline, Data update fails, App update available, First run, Stale data); hovering a chip shows what it does. While any is on, the status strip names them ("▲ Simulating: Offline"). |
 | Dev flags | One toggle chip per [dev flag](#dev-flags) declared in [`src/lib/devFlags.ts`](../apps/desktop-web/src/lib/devFlags.ts); hovering a chip shows its owning issue. A flag stays on across reloads and restarts until turned off; while any is on, the status strip names them ("▲ Dev flags: …"). Without a declared flag the row says how to declare one. |
@@ -490,8 +491,8 @@ Code: the header is `ContextHeader.tsx`; one file per row in
 a new `*Section.tsx` file that exports `section` is picked up without editing a
 shared list, and its `order` places the row. Bridge methods `dev_get_context`, `dev_restart`,
 `dev_set_auto_restart`, `dev_list_worktrees`, `dev_switch_worktree`,
-`dev_get_data_info`, `dev_move_data_to_backup`, `dev_restore_data_backup` and
-`dev_delete_data` live in
+`dev_get_data_info`, `dev_move_data_to_backup`, `dev_restore_data_backup` (one
+`target`, or several `targets` in one restart) and `dev_delete_data` live in
 [`desktop/bridge_api/dev.py`](../desktop/bridge_api/dev.py); browser mock
 scenarios (`localStorage.cvm_mock_dev_context` = `isolated` or `error`;
 `localStorage.cvm_mock_dev_data` = `unavailable`; a switch to the mock
@@ -516,8 +517,12 @@ under way). Unknown requests, and request files that
 are not a JSON object, are larger than 64 KB or nest too deeply, are reported
 in the terminal and ignored. Restart requests queued while a restart is under way are
 answered by that restart. A data action is
-`{"action": "data_action", "operation": "backup" | "restore" | "delete", "target": "db" | "input" | "all", "mode", "data_root", "shared_root"}`;
-its outcome goes to `data_action.json` in the same directory. A worktree
+`{"action": "data_action", "operation": "backup" | "restore" | "delete", "target": "db" | "input" | "all", "mode", "data_root", "shared_root"}`,
+or with `"targets": [...]` in place of `target` for several targets in one
+restart (backup and restore only; one target is always sent as `target`, so a
+supervisor launched from older code refuses a `targets` request instead of
+acting on part of it); its outcome (`operation`, `targets`, `ok`, `message`,
+`finished_at`) goes to `data_action.json` in the same directory. A worktree
 switch is `{"action": "switch_worktree", "path": ...}` (see
 [worktree switch](#worktree-switch)). A data action and a switch queued
 together are both done in one restart, and a refused switch does not drop the
@@ -583,11 +588,13 @@ owner reach it in the meantime.
 
 ### Dev data actions
 
-The "Dev data" section resets dev data to test the first-run download again,
-restores the previous state, or frees disk space. Code:
+The "Fresh start" row and the "Dev data" fold reset dev data to test the
+first-run download again, restore the previous state, or free disk space. Code:
 [`desktop/dev_data_actions.py`](../desktop/dev_data_actions.py) (file
 operations and refusals), the `data_action` request in
-[`desktop/dev_supervisor.py`](../desktop/dev_supervisor.py), and
+[`desktop/dev_supervisor.py`](../desktop/dev_supervisor.py),
+[`FreshStartSection.tsx`](../apps/desktop-web/src/components/dev-panel/sections/FreshStartSection.tsx)
+and
 [`DevDataSection.tsx`](../apps/desktop-web/src/components/dev-panel/sections/DevDataSection.tsx).
 
 | Target | Shared dev data | Isolated dev data | Full copy |
@@ -602,12 +609,34 @@ operations and refusals), the `data_action` request in
 | Restore backup | Renames the backup back into place; current data of that target is deleted. |
 | Delete | Deletes current data of the target after the target name (`db`, `input`, `all`) is typed again. The backup is kept. |
 
+#### Fresh-start test
+
+The "Fresh start" row runs dev mode on an empty dev database and gets the data
+back afterwards (`GLOSSARY.md`, "Fresh-start test"):
+
+| Button | Does |
+|---|---|
+| Empty database | Moves the database to its backup. Downloaded CVM files stay, so a new data update is quick. |
+| + downloaded files | Moves the database and the downloaded CVM files to their backups in one restart. On isolated dev data the downloads are the shared folder's, so every worktree loses them until they are restored. |
+| Restore my data | Shown while any backup exists. Restores every target that has a backup, in one restart; current data of those targets is deleted. |
+
+- Several targets are checked together before anything moves (each exists, has
+  a backup to restore, is not in use) and done in order. Targets that overlap
+  (Everything with the database, or with shared downloads) are refused: acting
+  on both would delete one of the two backups; restore them one at a time in
+  the Dev data fold.
+- If a later target fails, earlier ones stay done; the outcome says which
+  ("Done before the failure: ..."), and "Restore my data" brings them back.
+- When an action would replace an existing backup, the row asks first
+  ("Replace backup"); that older copy is lost.
+- The outcome stays visible in the Dev data row's "Last action" line.
+
 - **App stopped.** The bridge checks the action and queues it; the dev
   supervisor stops the app, performs the action, then starts the app again, so
   no database handle is open. After the database is moved or deleted
   (`db` or `all`), the app reopens on its start page, the empty first-run
   state; otherwise on the last route.
-- **Confirmation.** Each action asks first and states the target, its path and
+- **Confirmation.** Each action of the Dev data fold asks first and states the target, its path and
   size, the backup path and size, what is lost, and, for shared dev data, that
   the action affects every worktree that uses it.
 - **Atomic, rolled back.** Every step is a rename on one volume. Before a

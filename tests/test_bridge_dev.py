@@ -559,6 +559,23 @@ def test_data_action_of_a_window_on_an_isolated_worktree_targets_that_worktree(
         "isolated", str(checkout / "data" / "dev-runtime"), str(shared_data))
 
 
+def test_fresh_start_with_downloads_is_one_request_for_both_targets(shared_data: Path, control_dir: Path) -> None:
+    assert CVMBridge().dev_move_data_to_backup({"targets": ["db", "input"]}) == {"ok": True}
+
+    [request] = dev_supervisor.read_requests(control_dir)
+    assert (request["operation"], request["targets"]) == ("backup", ["db", "input"])
+    assert "target" not in request, "a supervisor launched from older code refuses it instead of moving only one"
+
+
+def test_restore_of_several_backups_is_one_request(shared_data: Path, control_dir: Path) -> None:
+    backups = shared_data.parent / "dev-runtime.backup"
+    (backups / "db").mkdir(parents=True)
+    (backups / "input").mkdir()
+
+    assert CVMBridge().dev_restore_data_backup({"targets": ["db", "input"]}) == {"ok": True}
+    assert dev_supervisor.read_requests(control_dir)[0]["targets"] == ["db", "input"]
+
+
 def test_delete_needs_the_target_typed_again(shared_data: Path, control_dir: Path) -> None:
     for params in ({"target": "db"}, {"target": "db", "confirm": "all"}):
         result = CVMBridge().dev_delete_data(params)
@@ -576,6 +593,10 @@ def test_delete_needs_the_target_typed_again(shared_data: Path, control_dir: Pat
         ("dev_restore_data_backup", {"target": "db"}, "no Database backup"),
         ("dev_move_data_to_backup", {"target": "logs"}, "Unknown data target"),
         ("dev_move_data_to_backup", None, "Unknown data target"),
+        ("dev_move_data_to_backup", {"targets": ["db", "all"]}, "overlap"),
+        ("dev_restore_data_backup", {"targets": ["db", "input"]}, "no Database backup"),
+        ("dev_move_data_to_backup", {"targets": []}, "list of data targets"),
+        ("dev_delete_data", {"targets": ["db", "input"], "confirm": "db"}, "one target at a time"),
     ],
 )
 def test_actions_that_cannot_run_fail_before_the_window_closes(

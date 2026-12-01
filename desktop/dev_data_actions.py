@@ -6,7 +6,9 @@ The dev bridge calls `describe`, `refusal` and `check` to show sizes and refuse
 early, before the window closes.
 
 Targets: the database (`<data root>/db`), the downloaded CVM files (`input`; the
-shared folder for isolated dev data) and everything (the data root). Each target
+shared folder for isolated dev data) and everything (the data root). One action
+can take several targets, done in order in one app restart (the dev panel's
+fresh-start test moves the database and the downloads together). Each target
 has one dev data backup slot, `<root>.backup/<target>`, next to the root that
 holds it; a newer backup deletes the older one. Every step is a rename on the
 same volume, so a target is either untouched or fully moved, and a failed rename
@@ -171,6 +173,23 @@ def check(dev: DevData, operation: Any, target: Any, *, own_pid: int) -> str | N
     return None if path.exists() else f"{path} does not exist; there is nothing to {'delete' if operation == 'delete' else 'move'}."
 
 
+def check_all(dev: DevData, operation: Any, requested: Any, *, own_pid: int) -> str | None:
+    """`check` for every target of one action, before anything moves; overlapping targets are refused."""
+    if not isinstance(requested, list) or not requested:
+        return f"Expected a list of data targets, got {requested!r}."
+    for target in requested:
+        problem = check(dev, operation, target, own_pid=own_pid)
+        if problem:
+            return problem
+    paths = [targets(dev)[target][0] for target in requested]
+    for index, path in enumerate(paths):
+        for other in paths[index + 1 :]:
+            if _overlaps(path, other):
+                # Acting on both would delete one of the two backups (or act twice on the same data).
+                return f"{path} and {other} overlap; act on them one at a time in the Dev data fold."
+    return None
+
+
 # --- File operations: renames on one volume, rolled back on failure -----------
 
 
@@ -258,22 +277,27 @@ _DONE = {"backup": "Moved {label} to backup", "restore": "Restored the {label} b
 def perform(request: Mapping[str, Any], environ: Mapping[str, str] = os.environ) -> dict[str, Any]:
     """Run one data action from the supervisor; the result says what happened.
 
-    The request carries the dev data the app resolved; it is validated again
-    here because the request channel is a plain folder.
+    The request names one `target` or several `targets`; it carries the dev
+    data the app resolved, validated again here because the request channel is
+    a plain folder. Several targets are done in order; a failure stops there
+    and the result says which targets were already done.
     """
-    operation, target = request.get("operation"), request.get("target")
-    result: dict[str, Any] = {"operation": operation, "target": target}
+    operation = request.get("operation")
+    requested = request["targets"] if "targets" in request else [request.get("target")]
+    result: dict[str, Any] = {"operation": operation, "targets": requested}
+    done: list[str] = []
     try:
         dev = DevData(str(request["mode"]), Path(request["data_root"]), Path(request["shared_root"]))
-        reason = refusal(dev, environ) or check(dev, operation, target, own_pid=os.getpid())
+        reason = refusal(dev, environ) or check_all(dev, operation, requested, own_pid=os.getpid())
         if reason:
             raise ActionError(reason)
-        path, root = targets(dev)[target]
-        slot = backup_slot(root, target)
         action = {"backup": move_to_backup, "restore": restore_backup, "delete": delete_permanently}[operation]
-        warning = action(path, slot)
+        for target in requested:
+            path, root = targets(dev)[target]
+            warning = action(path, backup_slot(root, target))
+            done.append(_DONE[operation].format(label=TARGETS[target]) + f" ({path})." + (f" {warning}" if warning else ""))
     except (ActionError, OSError, KeyError, TypeError) as error:
         message = error.args[0] if isinstance(error, ActionError) else f"{type(error).__name__}: {error}"
-        return {**result, "ok": False, "message": f"Data action failed: {message}"}
-    message = _DONE[operation].format(label=TARGETS[target]) + f" ({path})."
-    return {**result, "ok": True, "message": message + (f" {warning}" if warning else "")}
+        already = f" Done before the failure: {' '.join(done)}" if done else ""
+        return {**result, "ok": False, "message": f"Data action failed: {message}{already}"}
+    return {**result, "ok": True, "message": " ".join(done)}
