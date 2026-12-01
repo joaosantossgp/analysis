@@ -284,7 +284,7 @@ Limits:
 
 ## Worktree switch
 
-The [dev panel](#dev-panel)'s **Worktrees** section lists every git worktree of
+The [dev panel](#dev-panel)'s **Worktree** row offers every other git worktree of
 the repository, main checkout first. The list comes from
 `git worktree list --porcelain`, so worktrees created by any tool appear; a
 worktree removed on disk is left out. Each row shows the folder name, the branch
@@ -347,13 +347,13 @@ supervisor's `switch_worktree` request in
   - Each part writes the worktree's own bootstrap stamp when done, so a later
     switch to the worktree with unchanged manifests installs nothing and is
     immediate. The launch checkout is never written.
-  - Progress: the Worktrees section shows "Installing dependencies for
+  - Progress: the Worktree row shows "Installing dependencies for
     <worktree>" with the current step ("Creating Python environment",
     "Installing Python packages", "Installing frontend packages") and the
     elapsed time, read from the supervisor's status every second. The
     terminal prints each step. Other switches are refused until it finishes.
   - Done: the window closes and reopens on the worktree.
-  - Failed: the window stays on the worktree it was on. The Worktrees section
+  - Failed: the window stays on the worktree it was on. The Worktree row
     shows "Installing dependencies for <worktree> failed" with the failed
     command, its exit code and the last 40 lines of its output; the terminal
     prints the same. Switching again retries; the parts already installed are
@@ -363,12 +363,12 @@ supervisor's `switch_worktree` request in
 - **Failed switch.** If the app exits with an error within 60 seconds of
   starting on the switched-to worktree, or cannot be spawned, the supervisor
   returns to the previous worktree and its environment. The traceback stays in
-  the terminal and the Worktrees section says "Switching to <worktree> failed:
+  the terminal and the Worktree row says "Switching to <worktree> failed:
   …". A crash after that is an ordinary
   [failed start](#auto-restart-on-python-changes-dev-supervisor).
 - **Removed worktree.** When the active worktree's `.git` file disappears
   (`git worktree remove`), the supervisor falls back to the launch checkout and
-  the Worktrees section says so.
+  the Worktree row says so.
 - **Start.** Every `--dev` launch starts on the checkout it was launched from.
 - **Channel.** `dev_list_worktrees` returns the rows (each with
   `dependency_differences` and `installs_needed`) plus the supervisor's last
@@ -386,7 +386,7 @@ supervisor's `switch_worktree` request in
 
 Limits:
 
-- A worktree whose branch predates the Worktrees section has no way to switch
+- A worktree whose branch predates the worktree switch has no way to switch
   back from its window: close the window and run dev mode again.
 - Dev mode launched from a worktree (not the normal case) runs every other
   checkout, the main checkout included, on that worktree's environment, and
@@ -464,25 +464,27 @@ or the close control to close it. Drag the dot anywhere; its position is kept
 for the next launch. The packaged app has no dot, panel or shortcut: the panel
 is compiled only into Vite dev builds and its bridge methods refuse with
 `status_reason_code: "dev_mode_only"` when the app is frozen.
-(`Ctrl+Alt+D` still opens `/dev/design-system`.)
+(`Ctrl+Alt+D` still opens `/dev/design-system`, also linked from the panel.)
 
-| Section | Shows / does |
+The panel body is a **control sheet**: a context header, then one row per task
+with its label, its state and its main action in place; details stay in folds.
+
+| Part | Shows / does |
 |---|---|
-| Context | Worktree (and whether it is the main checkout), branch, commit, uncommitted changes, data mode with an "isolated data" indicator, data path. Missing git values stay `—` with the git error. |
-| Worktrees | Every git worktree with its branch and the Active, Isolated data and Dependencies differ flags; switches the window to a worktree, installing its own dependencies first when they differ ("Install & switch", with the current step and elapsed time; a failed install shows its command and output). See [worktree switch](#worktree-switch). The list scrolls past about five rows. Switching is disabled without the dev supervisor. |
-| Restart | "Restart app" and the "Restart automatically" switch; how many Python changes the window has not loaded yet. Disabled when the app runs without the dev supervisor. |
-| Dev data | Size, path and backup of the database, the downloaded CVM files and everything; "Move to backup", "Restore backup" and "Delete" for each, and the outcome of the last action. See [dev data actions](#dev-data-actions). |
-| Tools | Link to the `/dev/data-ops` page (opening it from the panel sets its `cvm_dev_tools` flag). |
+| Header | Worktree, branch and "uncommitted changes"; a Shared / Isolated / Installed-app / Custom data chip; restart (↻) and close (×); "● N changed Python files not loaded · Restart" while automatic restart holds changes back. Hovering the name shows the commit and paths. The **Details** fold holds the commit, worktree path (and whether it is the main checkout), data mode, data path and the "Restart automatically" switch. Missing git values stay `—` with the git error. Restart is disabled without the dev supervisor. |
+| Worktree | A select of the other git worktrees (branch, isolated data, dependencies differ) and "Switch" / "Install & switch", which installs the worktree's own dependencies first when they differ (current step and elapsed time; a failed install shows its command and output). See [worktree switch](#worktree-switch). Disabled without the dev supervisor. |
+| Dev data | The **Data paths, backups and delete** fold: size, path and backup of the database, the downloaded CVM files and everything, with "Move to backup", "Restore backup" and "Delete" for each. The outcome of the last action stays visible outside the fold. See [dev data actions](#dev-data-actions). |
+| Tools | Links to the design system page and the `/dev/data-ops` page (opening it from the panel sets its `cvm_dev_tools` flag). |
 
 Data modes: `shared`, `isolated`, `full-copy` (see
 [isolated dev data](#isolated-dev-data-data-sensitive-worktree)),
 `installed-app` (`CVMANALYTICS_USE_RELEASE_DATA=1`) and `custom` (an explicit
 `CVM_DATA_DIR`).
 
-Code: one file per section in
+Code: the header is `ContextHeader.tsx`; one file per row in
 [`apps/desktop-web/src/components/dev-panel/sections/`](../apps/desktop-web/src/components/dev-panel/sections/);
 a new `*Section.tsx` file that exports `section` is picked up without editing a
-shared list. Bridge methods `dev_get_context`, `dev_restart`,
+shared list, and its `order` places the row. Bridge methods `dev_get_context`, `dev_restart`,
 `dev_set_auto_restart`, `dev_list_worktrees`, `dev_switch_worktree`,
 `dev_get_data_info`, `dev_move_data_to_backup`, `dev_restore_data_backup` and
 `dev_delete_data` live in

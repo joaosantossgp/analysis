@@ -178,8 +178,8 @@ function TargetRow({
           {TARGET_LABEL[item.target]}
           {item.shared ? (
             <span
-              className="ml-2 rounded-sm border px-1 font-mono text-2xs uppercase tracking-wider"
-              style={{ borderColor: "var(--color-state-warn)", color: "var(--color-state-warn)" }}
+              className="ml-2 rounded-full px-1.5 text-xs"
+              style={{ border: "1px solid var(--color-state-warn)", color: "var(--color-state-warn)" }}
             >
               Shared
             </span>
@@ -253,17 +253,8 @@ function DevDataSection() {
   const data = info.data;
 
   return (
-    <SectionFrame
-      title="Dev data"
-      action={
-        <Button variant="ghost" size="xs" onClick={() => void info.refetch()} disabled={info.isFetching || busy}>
-          {info.isFetching ? "Refreshing…" : "Refresh"}
-        </Button>
-      }
-    >
-      {info.isPending ? (
-        <StateBanner variant="loading" size="dense" title="Reading dev data…" />
-      ) : info.isError ? (
+    <SectionFrame title="Dev data" wide>
+      {info.isError ? (
         <StateBanner
           variant="error"
           size="dense"
@@ -271,33 +262,47 @@ function DevDataSection() {
           message={info.error.message}
           onRetry={() => void info.refetch()}
         />
-      ) : data && data.unavailable_reason ? (
-        <StateBanner variant="warning" size="dense" title="Data actions unavailable" message={data.unavailable_reason} />
-      ) : data ? (
+      ) : null}
+      <details>
+        <summary className="cursor-pointer text-sm" style={{ color: "var(--color-text-secondary)" }}>
+          Data paths, backups and delete
+        </summary>
+        <div className="mt-1.5 flex flex-col gap-1">
+          {info.isPending ? (
+            <StateBanner variant="loading" size="dense" title="Reading dev data…" />
+          ) : data && data.unavailable_reason ? (
+            <StateBanner variant="warning" size="dense" title="Data actions unavailable" message={data.unavailable_reason} />
+          ) : data ? (
+            <>
+              {data.targets.every((t) => t.shared) ? (
+                <p className="text-sm" style={{ color: "var(--color-state-warn)", margin: 0 }}>
+                  ▲ {SHARED_WARNING}
+                </p>
+              ) : null}
+              {!data.supervised ? (
+                <p className="text-sm" style={{ color: "var(--color-text-secondary)", margin: 0 }}>
+                  No dev supervisor: data actions need the app started with python -m desktop.app --dev.
+                </p>
+              ) : null}
+              <ul className="flex flex-col" style={{ margin: 0, padding: 0, listStyle: "none" }}>
+                {data.targets.map((item) => (
+                  <TargetRow
+                    key={item.target}
+                    item={item}
+                    info={data}
+                    pending={pending}
+                    busy={busy}
+                    onPick={setPending}
+                    onConfirm={(picked, confirm) => action.mutate({ ...picked, confirm })}
+                  />
+                ))}
+              </ul>
+            </>
+          ) : null}
+        </div>
+      </details>
+      {data ? (
         <>
-          {data.targets.every((t) => t.shared) ? (
-            <p className="text-xs" style={{ color: "var(--color-state-warn)", margin: 0 }}>
-              ▲ {SHARED_WARNING}
-            </p>
-          ) : null}
-          {!data.supervised ? (
-            <p className="text-xs" style={{ color: "var(--color-text-secondary)", margin: 0 }}>
-              No dev supervisor: data actions need the app started with python -m desktop.app --dev.
-            </p>
-          ) : null}
-          <ul className="flex flex-col" style={{ margin: 0, padding: 0, listStyle: "none" }}>
-            {data.targets.map((item) => (
-              <TargetRow
-                key={item.target}
-                item={item}
-                info={data}
-                pending={pending}
-                busy={busy}
-                onPick={setPending}
-                onConfirm={(picked, confirm) => action.mutate({ ...picked, confirm })}
-              />
-            ))}
-          </ul>
           {action.isSuccess && action.variables ? (
             <p className="text-xs" role="status" style={{ color: "var(--color-text-secondary)", margin: 0 }}>
               ● The app is closing to {CLOSING[action.variables.operation](TARGET_LABEL[action.variables.target])}. It
@@ -329,4 +334,4 @@ function DevDataSection() {
   );
 }
 
-export const section: DevPanelSection = { id: "data", order: 400, Component: DevDataSection };
+export const section: DevPanelSection = { id: "data", order: 800, Component: DevDataSection };

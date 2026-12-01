@@ -2,41 +2,31 @@ import type { ReactNode } from "react";
 
 type Props = {
   title: string;
-  /** Optional control shown at the right of the section title. */
-  action?: ReactNode;
+  /** Span the whole row with no label column, e.g. for folds and links. */
+  wide?: boolean;
   children: ReactNode;
 };
 
-/** Small outlined label next to a value, e.g. "Main checkout" or "Isolated data". */
-export function Tag({ color, children }: { color: string; children: ReactNode }) {
-  return (
-    <span
-      className="ml-2 inline-flex items-center gap-1 rounded-sm border px-1 font-mono text-2xs uppercase tracking-wider"
-      style={{ borderColor: color, color }}
-    >
-      {children}
-    </span>
-  );
-}
-
-/** Shared frame of a dev panel section: title row, then the section body. */
-export function SectionFrame({ title, action, children }: Props) {
+/** One row of the dev panel control sheet: a label column, then the row's state and actions. */
+export function SectionFrame({ title, wide = false, children }: Props) {
+  const border = { borderTop: "1px solid var(--color-border-subtle)" };
+  if (wide) {
+    return (
+      <section aria-label={title} className="flex flex-col gap-1.5 px-3 py-2" style={border}>
+        {children}
+      </section>
+    );
+  }
   return (
     <section
       aria-label={title}
-      className="flex flex-col gap-2 px-3 py-2"
-      style={{ borderTop: "1px solid var(--color-border-subtle)" }}
+      className="grid items-start gap-x-3 px-3 py-2"
+      style={{ ...border, gridTemplateColumns: "84px minmax(0, 1fr)" }}
     >
-      <div className="flex items-center justify-between" style={{ minHeight: 22 }}>
-        <h3
-          className="font-mono text-2xs uppercase tracking-wider"
-          style={{ color: "var(--color-text-tertiary)", margin: 0 }}
-        >
-          {title}
-        </h3>
-        {action}
-      </div>
-      {children}
+      <h3 className="pt-1 text-sm font-normal" style={{ margin: 0, color: "var(--color-text-secondary)" }}>
+        {title}
+      </h3>
+      <div className="flex min-w-0 flex-col gap-1.5">{children}</div>
     </section>
   );
 }

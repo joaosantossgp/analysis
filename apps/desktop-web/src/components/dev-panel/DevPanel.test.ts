@@ -94,18 +94,38 @@ describe("dev panel open and close", () => {
   });
 });
 
-describe("dev panel context", () => {
-  it("shows what the window is running on shared dev data", () => {
+/** The `<details>` fold whose summary starts with `summary`. */
+function fold(html: string, summary: string): string {
+  const match = html.match(new RegExp(`<details[^>]*><summary[^>]*>${summary}(?:(?!</details>).)*</details>`, "s"));
+  if (!match) throw new Error(`no fold "${summary}"`);
+  return match[0];
+}
+
+/** The opening tag of the element carrying `attribute`. */
+function tag(html: string, attribute: string): string {
+  const match = html.match(new RegExp(`<[a-z]+[^>]*${attribute}[^>]*>`));
+  if (!match) throw new Error(`no element with ${attribute}`);
+  return match[0];
+}
+
+describe("dev panel context header", () => {
+  it("names the worktree, its branch and shared dev data in one line", () => {
     const html = renderWith(MOCK_DEV_CONTEXTS.shared);
 
     expect(html).toContain("analisys");
-    expect(html).toContain("Main checkout");
     expect(html).toContain("main");
-    expect(html).toContain("6b75561");
-    expect(html).toContain("No uncommitted changes");
-    expect(html).toContain("Shared dev data");
-    expect(html).toContain("C:\\Projects\\analisys\\data\\dev-runtime");
+    expect(html).toContain("Shared data");
+    expect(html).not.toContain("uncommitted changes");
     expect(html).not.toContain("Isolated data");
+  });
+
+  it("keeps the commit, the main checkout and the data path in the details", () => {
+    const details = fold(renderWith(MOCK_DEV_CONTEXTS.shared), "Details");
+
+    expect(details).toContain("6b75561");
+    expect(details).toContain("Main checkout");
+    expect(details).toContain("Shared dev data");
+    expect(details).toContain("C:\\Projects\\analisys\\data\\dev-runtime");
   });
 
   it("flags a data-sensitive worktree with uncommitted changes", () => {
@@ -113,9 +133,9 @@ describe("dev panel context", () => {
 
     expect(html).toContain("610-dev-panel");
     expect(html).toContain("feat/610-dev-panel");
-    expect(html).toContain("a1b2c3d");
-    expect(html).toContain("Uncommitted changes");
+    expect(html).toContain("uncommitted changes");
     expect(html).toContain("Isolated data");
+    expect(fold(html, "Details")).toContain("a1b2c3d");
     expect(html).not.toContain("Main checkout");
   });
 
@@ -130,7 +150,7 @@ describe("dev panel context", () => {
 
     expect(html).toContain("Git state unavailable");
     expect(html).toContain("git not found");
-    expect(html).not.toContain("No uncommitted changes");
+    expect(html).not.toContain("uncommitted changes");
     expect(html).not.toContain("Detached HEAD");
   });
 
@@ -138,7 +158,7 @@ describe("dev panel context", () => {
     expect(render(client())).toContain("Reading dev context…");
   });
 
-  it("shows the bridge error with a retry", async () => {
+  it("shows the bridge error with a retry and keeps restart and close", async () => {
     // A static render would otherwise show the refetch on mount instead of the failed state.
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false } } });
     await queryClient.prefetchQuery({
@@ -151,42 +171,53 @@ describe("dev panel context", () => {
     expect(html).toContain("Dev context unavailable");
     expect(html).toContain("git worktree list failed");
     expect(html).toContain("retry");
-    expect(html).toContain("Restart app");
+    expect(html).toContain('aria-label="Restart app"');
+    expect(html).toContain('aria-label="Close dev panel"');
+  });
+
+  it("uses no uppercase labels of its own", () => {
+    expect(renderWithData(MOCK_DEV_DATA.shared)).not.toMatch(/class="[^"]*\buppercase\b/);
   });
 });
 
-describe("dev panel restart controls and tools", () => {
-  it("shows automatic restart on with a restart button", () => {
+describe("dev panel restart controls and links", () => {
+  it("restarts from the header and keeps automatic restart in the details", () => {
     const html = renderWith(MOCK_DEV_CONTEXTS.shared);
+    const details = fold(html, "Details");
 
-    expect(html).toContain("Restart app");
-    expect(html).toMatch(/<input[^>]*type="checkbox"[^>]*checked=""/);
-    expect(html).toContain("Automatic restart is on");
+    expect(tag(html, 'aria-label="Restart app"')).not.toContain("disabled");
+    expect(details).toMatch(/<input[^>]*type="checkbox"[^>]*checked=""/);
+    expect(details).toContain("Restart automatically");
+    expect(details).toContain("Automatic restart is on");
   });
 
-  it("shows automatic restart off and the Python changes it is holding back", () => {
+  it("offers a restart for the Python changes automatic restart is holding back", () => {
     const html = renderWith(MOCK_DEV_CONTEXTS.isolated);
+    const details = fold(html, "Details");
 
-    expect(html).not.toMatch(/<input[^>]*checked=""/);
-    expect(html).toContain("Automatic restart is off");
-    expect(html).toContain("A new --dev launch turns it back on.");
-    expect(html).toContain("2 changed Python files not loaded yet.");
+    expect(html).toMatch(/<button[^>]*>● 2 changed Python files not loaded · Restart<\/button>/);
+    expect(details).not.toMatch(/<input[^>]*checked=""/);
+    expect(details).toContain("Automatic restart is off");
+    expect(details).toContain("A new --dev launch turns it back on.");
   });
 
-  it("disables the controls when no dev supervisor is running", () => {
+  it("disables the restart controls when no dev supervisor is running", () => {
     const html = renderWith({ ...MOCK_DEV_CONTEXTS.shared, supervised: false, auto_restart: null, pending_changes: null });
 
     expect(html).toContain("No dev supervisor");
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Restart app/);
-    expect(html).toMatch(/<input[^>]*type="checkbox"[^>]*disabled=""/);
+    expect(tag(html, 'aria-label="Restart app"')).toContain('disabled=""');
+    expect(fold(html, "Details")).toMatch(/<input[^>]*type="checkbox"[^>]*disabled=""/);
   });
 
-  it("links to the data-ops dev page", () => {
-    expect(render(client())).toContain('href="/dev/data-ops"');
+  it("links to the design system and the data-ops dev pages", () => {
+    const html = render(client());
+
+    expect(html).toContain('href="/dev/design-system"');
+    expect(html).toContain('href="/dev/data-ops"');
   });
 
-  it("builds the panel from one file per section", () => {
-    expect(DEV_PANEL_SECTIONS.map((section) => section.id)).toEqual(["context", "worktrees", "restart", "data", "tools"]);
+  it("builds the sheet from one file per row", () => {
+    expect(DEV_PANEL_SECTIONS.map((section) => section.id)).toEqual(["worktrees", "data", "tools"]);
   });
 });
 
@@ -301,6 +332,19 @@ describe("dev panel data section", () => {
     });
     expect(failed).toContain("Last data action failed (2026-11-27 10:00:00)");
     expect(failed).toContain("Nothing was changed.");
+  });
+
+  it("keeps paths and actions in a fold and the last outcome outside it", () => {
+    const failed = renderWithData({
+      ...MOCK_DEV_DATA.shared,
+      last_action: { operation: "backup", target: "db", finished_at: "2026-11-27 10:00:00", ok: false, message: "Locked." },
+    });
+    const data = fold(failed, "Data paths, backups and delete");
+
+    expect(data).toContain("C:\\Projects\\analisys\\data\\dev-runtime\\db");
+    expect(data).toContain("Move to backup");
+    expect(data).not.toContain("Last data action failed");
+    expect(failed).toContain("Last data action failed");
   });
 
   it("shows a loading state before the dev data arrives", () => {

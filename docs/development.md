@@ -108,13 +108,15 @@ without a restart. Closing the window ends dev mode. See
 for the details and limits.
 
 The floating dot at the bottom right opens the **dev panel** (also
-`Ctrl+Shift+D`): which worktree, branch, commit and dev data the window runs, a
-restart button, an automatic-restart switch, and dev data actions (move the
-database, the downloaded CVM files or everything to a backup, restore it, or
-delete it). See
+`Ctrl+Shift+D`), a control sheet: a header with the worktree, branch and dev
+data the window runs and a restart control (commit, paths and the
+automatic-restart switch in its Details fold), a worktree switch, dev data
+actions in a fold (move the database, the downloaded CVM files or everything to
+a backup, restore it, or delete it) and links to the design system and data-ops
+pages. See
 [dev panel](dev-runtime-and-data-paths.md#dev-panel).
 
-The dev panel's **Worktrees** section lists every git worktree and switches the
+The dev panel's **Worktree** row offers every other git worktree and switches the
 open window to one of them: the window reopens on the same route running that
 worktree's code. A worktree whose `requirements.txt` and frontend lockfile match
 the environment dev mode was launched with runs on that environment, with no
