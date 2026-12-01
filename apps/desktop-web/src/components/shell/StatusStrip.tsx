@@ -1,5 +1,7 @@
 import { useBridgeStatus, type BridgeProbe } from "@/hooks/useBridgeStatus";
 
+import { DevOverridesBadge } from "./DevOverridesBadge";
+
 /**
  * Bottom status strip — single-row 24px. Mirrors the bridge probe + an
  * environment label. Last-refresh timestamp is a placeholder until UX-2 wires
@@ -73,6 +75,7 @@ export function StatusStrip() {
       <span>{lastRefreshLabel(probe)}</span>
       <span aria-hidden="true">|</span>
       <span>ENV · {ENV_LABEL}</span>
+      {import.meta.env.DEV ? <DevOverridesBadge /> : null}
       <span className="ml-auto">CVMAnalytics Terminal</span>
     </div>
   );
