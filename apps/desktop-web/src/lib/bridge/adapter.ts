@@ -10,6 +10,7 @@
  *  - "mock"     dev-only fixture bridge (VITE_MOCK_BRIDGE=1 + import.meta.env.DEV)
  */
 
+import { simulate } from "./simulations";
 import type { BridgeApi } from "./types";
 
 export type BridgeMode = "desktop" | "browser" | "mock";
@@ -128,10 +129,22 @@ export function whenBridgeReady(timeoutMs = 5000): Promise<BridgeMode> {
  * Strongly-typed forward to a Python bridge method. Components and API
  * facades should call this instead of touching window.pywebview directly.
  *
+ * In a dev build the active state simulations (./simulations, dev panel)
+ * answer first; `import.meta.env.DEV` is false in production builds, so that
+ * path and the module are dropped from the bundle.
+ *
  * When mock bridge is enabled (VITE_MOCK_BRIDGE=1 in dev), calls are routed
  * to the in-process fixture implementation instead of the Python backend.
  */
 export async function callBridge<K extends keyof BridgeApi>(
+  method: K,
+  params: Parameters<BridgeApi[K]>[0],
+): Promise<Awaited<ReturnType<BridgeApi[K]>>> {
+  if (import.meta.env.DEV) return simulate(method, params, () => reachBridge(method, params));
+  return reachBridge(method, params);
+}
+
+async function reachBridge<K extends keyof BridgeApi>(
   method: K,
   params: Parameters<BridgeApi[K]>[0],
 ): Promise<Awaited<ReturnType<BridgeApi[K]>>> {
