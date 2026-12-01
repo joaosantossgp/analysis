@@ -44,7 +44,7 @@ Runtime integration: `apps/desktop-web/src/lib/bridge/adapter.ts` ->
 
 The [architecture route table](../architecture.md#active-routes) owns the full
 inventory, compatibility redirects and developer gates. Route definitions are in
-[App.tsx:108](../../apps/desktop-web/src/App.tsx#L108); primary navigation is in
+[App.tsx:105](../../apps/desktop-web/src/App.tsx#L105); primary navigation is in
 [ModuleNav.tsx:16](../../apps/desktop-web/src/components/shell/ModuleNav.tsx#L16),
 with contextual tabs in
 [SubNav.tsx:16](../../apps/desktop-web/src/components/shell/SubNav.tsx#L16).

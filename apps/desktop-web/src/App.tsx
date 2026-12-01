@@ -43,9 +43,6 @@ const SubSectorDetailPage = lazy(() =>
 const SettingsModule = lazy(() =>
   import("./routes/SettingsModule").then((m) => ({ default: m.SettingsModule })),
 );
-const DevDataOpsPage = lazy(() =>
-  import("./routes/DevDataOpsPage").then((m) => ({ default: m.DevDataOpsPage })),
-);
 const DevDesignSystemPage = import.meta.env.DEV
   ? lazy(() => import("./routes/DevDesignSystemPage").then((m) => ({ default: m.DevDesignSystemPage })))
   : null;
@@ -153,7 +150,6 @@ function AppShellWithPalette() {
             <Route path="/indicators" element={<CountryKpisPage />} />
             {/* Backwards-compat: old bookmarks/deep links to the macro module. */}
             <Route path="/country-kpis" element={<Navigate to="/indicators" replace />} />
-            <Route path="/dev/data-ops" element={<DevDataOpsPage />} />
             {DevDesignSystemPage ? <Route path={DEV_DESIGN_SYSTEM_PATH} element={<DevDesignSystemPage />} /> : null}
           </Routes>
         </Suspense>

@@ -110,10 +110,11 @@ for the details and limits.
 The floating dot at the bottom right opens the **dev panel** (also
 `Ctrl+Shift+D`), a control sheet: a header with the worktree, branch and dev
 data the window runs and a restart control (commit, paths and the
-automatic-restart switch in its Details fold), a worktree switch, dev data
-actions in a fold (move the database, the downloaded CVM files or everything to
-a backup, restore it, or delete it) and links to the design system and data-ops
-pages. See
+automatic-restart switch in its Details fold), a worktree switch, data update
+tools (simulated data updates, universe and job resets, a small real setup, and
+a job inspector fold), dev data actions in a fold (move the database, the
+downloaded CVM files or everything to a backup, restore it, or delete it) and a
+link to the design system page. See
 [dev panel](dev-runtime-and-data-paths.md#dev-panel).
 
 The dev panel's **Worktree** row offers every other git worktree and switches the
