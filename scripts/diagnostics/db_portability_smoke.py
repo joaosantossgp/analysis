@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Smoke de banco para validar prontidao de SQLite/PostgreSQL.
+SQLite database smoke check.
 
 Valida:
   - conexao ao banco configurado
@@ -11,7 +11,6 @@ Valida:
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from pathlib import Path
 
@@ -25,17 +24,14 @@ from src.platform.settings import build_settings
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Smoke de banco para SQLite/PostgreSQL")
+    parser = argparse.ArgumentParser(description="SQLite database smoke check")
     parser.add_argument("--table", action="append", default=["financial_reports", "companies"], help="Tabela obrigatoria")
     parser.add_argument("--write-check", action="store_true", help="Executa escrita temporaria")
-    parser.add_argument("--database-url", help="Override explicito de DATABASE_URL para validar PostgreSQL")
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_args()
-    if args.database_url:
-        os.environ["DATABASE_URL"] = args.database_url
     settings = build_settings(project_root=ROOT)
     engine = build_engine(settings)
     inspector = inspect(engine)

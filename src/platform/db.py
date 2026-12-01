@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """
-src/platform/db.py — Factory de conexão ao banco com 3-tier fallback:
-  1. os.getenv("DATABASE_URL")  → Supabase / PostgreSQL remoto
-  2. SQLite local               → desenvolvimento sem configuração extra
+src/platform/db.py: database engine factory.
 
-Sem dependencias de framework UI — pode ser importado por CLI,
-desktop bridge e API.
+CVMAnalytics runs on SQLite only. ``DATABASE_URL`` may point at another SQLite
+file (tests, dev tooling); any other backend is rejected (#682).
+
+No UI framework dependencies: importable from the CLI, desktop bridge and API.
 """
 from __future__ import annotations
 
@@ -19,17 +19,12 @@ from src.platform.settings import AppSettings, get_settings
 def build_engine(settings: AppSettings | None = None) -> Engine:
     cfg = settings or get_settings()
     url = _resolve_url(cfg)
-    if url.startswith("sqlite"):
-        engine = create_engine(url, connect_args={"check_same_thread": False})
-        configure_sqlite_foreign_keys(engine)
-        return engine
-    return create_engine(
-        url,
-        pool_size=5,
-        max_overflow=10,
-        pool_pre_ping=True,
-        pool_recycle=300,
-    )
+    if not url.startswith("sqlite"):
+        # Never echo the URL: it may carry credentials.
+        raise ValueError("DATABASE_URL must be a sqlite:/// URL; CVMAnalytics supports only SQLite.")
+    engine = create_engine(url, connect_args={"check_same_thread": False})
+    configure_sqlite_foreign_keys(engine)
+    return engine
 
 
 def configure_sqlite_foreign_keys(engine: Engine) -> None:

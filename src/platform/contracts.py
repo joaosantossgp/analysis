@@ -638,51 +638,6 @@ class RefreshStatusDTO:
 
 
 @dataclass(frozen=True)
-class RankedRefreshQueueItem:
-    cd_cvm: int
-    company_name: str
-    coverage_rank: int | None
-    status: str
-    last_status: str | None
-    missing_years_count: int
-    years_missing: tuple[int, ...]
-    note: str
-
-    def to_dict(self) -> dict[str, Any]:
-        payload = asdict(self)
-        payload["years_missing"] = list(self.years_missing)
-        return payload
-
-
-@dataclass(frozen=True)
-class RankedRefreshQueueResult:
-    start_year: int
-    end_year: int
-    requested_limit: int
-    total_ranked: int
-    queued_count: int
-    already_queued_count: int
-    no_data_excluded_count: int
-    already_complete_count: int
-    dispatch_failed_count: int
-    items: tuple[RankedRefreshQueueItem, ...]
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "start_year": int(self.start_year),
-            "end_year": int(self.end_year),
-            "requested_limit": int(self.requested_limit),
-            "total_ranked": int(self.total_ranked),
-            "queued_count": int(self.queued_count),
-            "already_queued_count": int(self.already_queued_count),
-            "no_data_excluded_count": int(self.no_data_excluded_count),
-            "already_complete_count": int(self.already_complete_count),
-            "dispatch_failed_count": int(self.dispatch_failed_count),
-            "items": [row.to_dict() for row in self.items],
-        }
-
-
-@dataclass(frozen=True)
 class HealthYearCoverage:
     year: int
     total_companies: int

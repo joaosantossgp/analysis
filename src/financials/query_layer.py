@@ -13,8 +13,7 @@ Schema relevante:
                      company_type, ticker_b3, is_active, updated_at
 
 Note: financial_reports columns were created with quoted uppercase identifiers
-(e.g. "CD_CVM"). PostgreSQL treats quoted identifiers as case-sensitive, so all
-references to those columns must also be double-quoted in raw SQL. The companies
+(e.g. "CD_CVM"); keep references to those columns double-quoted in raw SQL. The companies
 table uses lowercase unquoted names and needs no quoting.
 """
 from __future__ import annotations

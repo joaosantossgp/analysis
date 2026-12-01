@@ -103,9 +103,8 @@ class MarketHistorySummary:
 
 def ensure_market_history_tables_for_connection(conn: Any) -> None:
     """Creates the market_history table and its indices if they do not exist."""
-    dialect_name = conn.dialect.name if hasattr(conn, "dialect") else "sqlite"
-    pk = "INTEGER PRIMARY KEY AUTOINCREMENT" if dialect_name == "sqlite" else "SERIAL PRIMARY KEY"
-    real = "REAL" if dialect_name == "sqlite" else "DOUBLE PRECISION"
+    pk = "INTEGER PRIMARY KEY AUTOINCREMENT"
+    real = "REAL"
     
     conn.execute(
         text(

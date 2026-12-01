@@ -20,7 +20,6 @@ from src.refresh.jobs import (
     JOB_STATE_NO_DATA,
     JOB_STATE_SUCCESS,
     RefreshJobRepository,
-    build_postgres_claim_next_job_sql,
 )
 from src.platform.settings import build_settings
 
@@ -132,14 +131,6 @@ def _insert_financial_report_row(
                 "value": float(value),
             },
         )
-
-
-def test_build_postgres_claim_next_job_sql_uses_skip_locked():
-    sql = build_postgres_claim_next_job_sql()
-
-    assert "ORDER BY requested_at ASC, enqueue_sequence ASC, id ASC" in sql
-    assert "FOR UPDATE SKIP LOCKED" in sql
-    assert "UPDATE refresh_jobs" in sql
 
 
 def test_refresh_job_repository_preserves_fifo_for_tied_requested_at(

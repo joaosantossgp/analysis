@@ -108,7 +108,7 @@ class EntityRelationshipRepository:
         validate_entity_registry_schema(engine)
 
     @contextmanager
-    def _write_connection(self, *lock_keys: str):
+    def _write_connection(self):
         """Serialize graph writes without relying on a check-then-insert race."""
         with self._engine.connect() as conn:
             if self._engine.dialect.name == "sqlite":
@@ -126,9 +126,6 @@ class EntityRelationshipRepository:
                 return
             try:
                 with conn.begin():
-                    if self._engine.dialect.name == "postgresql":
-                        for key in sorted(set(lock_keys)):
-                            conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"entity-registry:{key}"})
                     yield conn
             except OperationalError as error:
                 self._raise_retryable_concurrency_error(error)
@@ -166,7 +163,7 @@ class EntityRelationshipRepository:
         effective_from, effective_to = self._interval(effective_from, effective_to)
         value_json = self._serialize_json(value, "assertion value")
         now = _utc_now()
-        with self._write_connection(subject_entity_id) as conn:
+        with self._write_connection() as conn:
             self._require_entity(conn, subject_entity_id)
             self._require_attachment_allowed(conn, subject_entity_id, effective_from, effective_to)
             evidence_status = self._evidence_status(conn, evidence_id)
@@ -286,7 +283,7 @@ class EntityRelationshipRepository:
             payload=payload, assertion_id=assertion_id, relationship_status=relationship_status,
             effective_from=effective_from, effective_to=effective_to, system_from=_utc_now(), system_to=None,
         )
-        with self._write_connection(subject_entity_id, object_entity_id) as conn:
+        with self._write_connection() as conn:
             self._require_entity(conn, subject_entity_id)
             self._require_entity(conn, object_entity_id)
             self._require_attachment_allowed(conn, subject_entity_id, effective_from, effective_to)
@@ -367,7 +364,7 @@ class EntityRelationshipRepository:
             successor_entity_id=successor_entity_id, predicate=predicate, assertion_id=assertion_id,
             effective_from=effective_from, effective_to=effective_to, lineage_status=lineage_status, system_from=_utc_now(), system_to=None,
         )
-        with self._write_connection(predecessor_entity_id, successor_entity_id) as conn:
+        with self._write_connection() as conn:
             self._require_entity(conn, predecessor_entity_id)
             self._require_entity(conn, successor_entity_id)
             self._require_attachment_allowed(conn, predecessor_entity_id, effective_from, effective_to)

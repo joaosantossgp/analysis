@@ -135,11 +135,6 @@ There is no root `package.json`. The active Node package is
 | `ci.yml` | Governance contracts, Python compile/tests, coverage, Vite typecheck/build |
 | `release-desktop.yml` | Build-once publication after green `main` CI: decision, one Windows candidate, pre-release or release (approval in `release-publication` when required), dry run by dispatch |
 | `deploy-landing.yml` | GitHub Pages deploy for `apps/landing` |
-| `refresh.yml` | Manual CVM refresh into the external PostgreSQL (schedule disabled) |
-| `backfill_historico.yml` | Manual historical backfill (quarterly gap-fill schedule disabled) |
-| `ingest.yml` | Manual CVM ingestion |
-| `on_demand_ingest.yml` | Manual per-company ingestion |
-| `seed_catalog.yml` | Manual catalog seed |
 | `pr-issue-guardrails.yml` | Requires issue references (`Closes`/`Refs`), non-empty `## Documentation impact`, validates existence and non-PR identity, and rejects closing goals |
 | `update-agent-skills.yml` | Offline skill integrity and regression checks on PRs or manual dispatch; updates are manual |
 

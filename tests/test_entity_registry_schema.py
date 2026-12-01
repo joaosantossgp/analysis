@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import os
-from types import SimpleNamespace
-from uuid import uuid4
 
 import pytest
 from sqlalchemy import create_engine, inspect, text
@@ -29,57 +26,6 @@ def _clone_registry_schema(source_engine, target_engine, replace_sql: str, repla
                 replaced = True
             conn.execute(text(statement))
     assert replaced
-
-
-class _FakePostgresqlResult:
-    def __init__(self, row):
-        self._row = row
-
-    def mappings(self):
-        return self
-
-    def one_or_none(self):
-        return self._row
-
-
-class _FakePostgresqlConnection:
-    def __init__(self, row):
-        self._row = row
-        self.statements: list[str] = []
-
-    def execute(self, statement):
-        self.statements.append(str(statement))
-        return _FakePostgresqlResult(self._row)
-
-
-class _FakePostgresqlEngine:
-    def __init__(self, row):
-        self.dialect = SimpleNamespace(name="postgresql")
-        self.connection = _FakePostgresqlConnection(row)
-
-    def connect(self):
-        class _ConnectionContext:
-            def __enter__(_self):
-                return self.connection
-
-            def __exit__(_self, exc_type, exc, traceback):
-                return False
-
-        return _ConnectionContext()
-
-
-class _PostgresqlInspector:
-    def __init__(self, inspector):
-        self._inspector = inspector
-
-    def __getattr__(self, name):
-        return getattr(self._inspector, name)
-
-    def get_foreign_keys(self, table_name):
-        return [
-            {**foreign_key, "options": {**foreign_key.get("options", {}), "ondelete": "RESTRICT"}}
-            for foreign_key in self._inspector.get_foreign_keys(table_name)
-        ]
 
 
 def test_registry_schema_is_idempotent_and_leaves_legacy_rows_untouched(tmp_path):
@@ -238,69 +184,6 @@ def test_schema_validation_rejects_wrong_safety_shape_without_ddl(
         validate_entity_registry_schema(target)
 
 
-def test_postgresql_validator_rejects_decoy_same_named_objects(monkeypatch):
-    source = create_engine("sqlite:///:memory:")
-    ensure_entity_registry_schema(source)
-    engine = _FakePostgresqlEngine(row=None)
-    monkeypatch.setattr(entity_registry_schema, "inspect", lambda _: _PostgresqlInspector(inspect(source)))
-
-    with pytest.raises(ValueError, match="PostgreSQL immutable entity trigger"):
-        validate_entity_registry_schema(engine)
-
-    query = engine.connection.statements[-1]
-    assert "trigger.tgrelid = registry.table_oid" in query
-    assert "trigger.tgfoid = registry.function_oid" in query
-    assert "trigger.tgenabled" in query
-    assert "trigger.tgattr" in query
-    assert "pg_get_functiondef" in query
-
-
-def test_postgresql_validator_rejects_non_enforcing_immutable_trigger(monkeypatch):
-    source = create_engine("sqlite:///:memory:")
-    ensure_entity_registry_schema(source)
-    engine = _FakePostgresqlEngine({
-        "tgenabled": "O",
-        "updates_entity_id": True,
-        "trigger_definition": (
-            "CREATE TRIGGER entity_registry_entities_no_id_update BEFORE UPDATE OF entity_id "
-            "ON entity_registry_entities FOR EACH ROW EXECUTE FUNCTION "
-            "entity_registry_prevent_entity_id_update()"
-        ),
-        "function_definition": (
-            "CREATE FUNCTION entity_registry_prevent_entity_id_update() RETURNS trigger "
-            "LANGUAGE plpgsql AS $$ BEGIN IF NEW.entity_id IS DISTINCT FROM OLD.entity_id "
-            "THEN RAISE NOTICE 'entity_id is immutable'; END IF; RETURN NEW; END; $$"
-        ),
-    })
-    monkeypatch.setattr(entity_registry_schema, "inspect", lambda _: _PostgresqlInspector(inspect(source)))
-
-    with pytest.raises(ValueError, match="PostgreSQL immutable entity trigger"):
-        validate_entity_registry_schema(engine)
-
-
-def test_postgresql_validator_rejects_unreachable_immutable_exception(monkeypatch):
-    source = create_engine("sqlite:///:memory:")
-    ensure_entity_registry_schema(source)
-    engine = _FakePostgresqlEngine({
-        "tgenabled": "O",
-        "updates_entity_id": True,
-        "trigger_definition": (
-            "CREATE TRIGGER entity_registry_entities_no_id_update BEFORE UPDATE OF entity_id "
-            "ON entity_registry_entities FOR EACH ROW EXECUTE FUNCTION "
-            "entity_registry_prevent_entity_id_update()"
-        ),
-        "function_definition": (
-            "CREATE FUNCTION entity_registry_prevent_entity_id_update() RETURNS trigger "
-            "LANGUAGE plpgsql AS $$ BEGIN IF FALSE THEN RAISE EXCEPTION 'entity_id is immutable'; "
-            "END IF; RETURN NEW; END; $$"
-        ),
-    })
-    monkeypatch.setattr(entity_registry_schema, "inspect", lambda _: _PostgresqlInspector(inspect(source)))
-
-    with pytest.raises(ValueError, match="PostgreSQL immutable entity trigger"):
-        validate_entity_registry_schema(engine)
-
-
 @pytest.mark.parametrize(
     "expression",
     [
@@ -308,53 +191,10 @@ def test_postgresql_validator_rejects_unreachable_immutable_exception(monkeypatc
         "CHECK (other_column = 1 OR (effective_to IS NULL OR effective_from < effective_to))",
     ],
 )
-def test_postgresql_check_validator_rejects_weakened_or_unrelated_expressions(expression):
+def test_check_validator_rejects_weakened_or_unrelated_expressions(expression):
     expected = "effective_to is null or effective_from < effective_to"
 
     assert not entity_registry_schema._has_required_check_expression(
         entity_registry_schema._normalize_sql(expected),
         (entity_registry_schema._normalize_sql(expression),),
-        "postgresql",
     )
-
-
-def test_postgresql_validator_rejects_missing_fk_delete_action_metadata():
-    source = create_engine("sqlite:///:memory:")
-    ensure_entity_registry_schema(source)
-    engine = _FakePostgresqlEngine(row=None)
-
-    with pytest.raises(ValueError, match="foreign keys"):
-        entity_registry_schema._validate_foreign_keys(engine, inspect(source))
-
-
-@pytest.mark.skipif(
-    not os.getenv("ENTITY_REGISTRY_POSTGRESQL_TEST_URL"),
-    reason="requires an explicitly configured dedicated PostgreSQL test database",
-)
-def test_live_postgresql_rejects_direct_entity_id_updates():
-    """Opt-in live regression; it is intentionally skipped without a test DSN."""
-    engine = create_engine(os.environ["ENTITY_REGISTRY_POSTGRESQL_TEST_URL"])
-    ensure_entity_registry_schema(engine)
-    validate_entity_registry_schema(engine)
-    entity_id = uuid4().hex
-    with engine.begin() as conn:
-        conn.execute(
-            text("""
-                INSERT INTO entity_registry_entities (
-                    entity_id, entity_kind, lifecycle_status, lifecycle_reason,
-                    created_origin, created_at, updated_at
-                ) VALUES (:entity_id, 'organization', 'active', NULL, 'source_ingestion',
-                          '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00')
-            """),
-            {"entity_id": entity_id},
-        )
-        with pytest.raises(Exception, match="immutable"):
-            with conn.begin_nested():
-                conn.execute(
-                    text("UPDATE entity_registry_entities SET entity_id = :replacement"),
-                    {"replacement": uuid4().hex},
-                )
-        conn.execute(
-            text("DELETE FROM entity_registry_entities WHERE entity_id = :entity_id"),
-            {"entity_id": entity_id},
-        )

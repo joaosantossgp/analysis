@@ -149,32 +149,6 @@ class CompanyReadModelSnapshot:
     fingerprint: str
 
 
-def build_postgres_claim_next_job_sql() -> str:
-    return """
-        WITH next_job AS (
-            SELECT id
-            FROM refresh_jobs
-            WHERE state = 'queued'
-            ORDER BY requested_at ASC, enqueue_sequence ASC, id ASC
-            FOR UPDATE SKIP LOCKED
-            LIMIT 1
-        )
-        UPDATE refresh_jobs
-        SET state = 'running',
-            stage = :stage,
-            started_at = COALESCE(started_at, :now),
-            heartbeat_at = :now,
-            worker_id = :worker_id,
-            attempt_count = attempt_count + 1,
-            progress_current = :progress_current,
-            progress_total = :progress_total,
-            progress_message = :progress_message,
-            error_message = NULL
-        WHERE id IN (SELECT id FROM next_job)
-        RETURNING *
-    """
-
-
 def ensure_refresh_runtime_tables(engine: Engine) -> None:
     with engine.begin() as conn:
         ensure_refresh_runtime_tables_for_connection(conn)
@@ -586,10 +560,40 @@ class RefreshJobRepository:
         now_iso = utc_now_iso()
         with self.engine.begin() as conn:
             ensure_refresh_runtime_tables_for_connection(conn)
-            if self.engine.dialect.name == "postgresql":
-                job_row = conn.execute(
-                    text(build_postgres_claim_next_job_sql()),
+            queued_row = conn.execute(
+                text(
+                    """
+                    SELECT *
+                    FROM refresh_jobs
+                    WHERE state = 'queued'
+                    ORDER BY requested_at ASC, enqueue_sequence ASC, id ASC
+                    LIMIT 1
+                    """
+                )
+            ).mappings().fetchone()
+            if queued_row is None:
+                job_row = None
+            else:
+                claimed = conn.execute(
+                    text(
+                        """
+                        UPDATE refresh_jobs
+                        SET state = 'running',
+                            stage = :stage,
+                            started_at = COALESCE(started_at, :now),
+                            heartbeat_at = :now,
+                            worker_id = :worker_id,
+                            attempt_count = attempt_count + 1,
+                            progress_current = :progress_current,
+                            progress_total = :progress_total,
+                            progress_message = :progress_message,
+                            error_message = NULL
+                        WHERE id = :id
+                          AND state = 'queued'
+                        """
+                    ),
                     {
+                        "id": str(queued_row["id"]),
                         "now": now_iso,
                         "worker_id": str(worker_id),
                         "stage": JOB_STAGE_PLANNING,
@@ -597,54 +601,11 @@ class RefreshJobRepository:
                         "progress_total": 1,
                         "progress_message": "Planejando o refresh interno.",
                     },
-                ).mappings().fetchone()
-            else:
-                queued_row = conn.execute(
-                    text(
-                        """
-                        SELECT *
-                        FROM refresh_jobs
-                        WHERE state = 'queued'
-                        ORDER BY requested_at ASC, enqueue_sequence ASC, id ASC
-                        LIMIT 1
-                        """
-                    )
-                ).mappings().fetchone()
-                if queued_row is None:
+                )
+                if int(claimed.rowcount or 0) <= 0:
                     job_row = None
                 else:
-                    claimed = conn.execute(
-                        text(
-                            """
-                            UPDATE refresh_jobs
-                            SET state = 'running',
-                                stage = :stage,
-                                started_at = COALESCE(started_at, :now),
-                                heartbeat_at = :now,
-                                worker_id = :worker_id,
-                                attempt_count = attempt_count + 1,
-                                progress_current = :progress_current,
-                                progress_total = :progress_total,
-                                progress_message = :progress_message,
-                                error_message = NULL
-                            WHERE id = :id
-                              AND state = 'queued'
-                            """
-                        ),
-                        {
-                            "id": str(queued_row["id"]),
-                            "now": now_iso,
-                            "worker_id": str(worker_id),
-                            "stage": JOB_STAGE_PLANNING,
-                            "progress_current": 0,
-                            "progress_total": 1,
-                            "progress_message": "Planejando o refresh interno.",
-                        },
-                    )
-                    if int(claimed.rowcount or 0) <= 0:
-                        job_row = None
-                    else:
-                        job_row = self._get_job_row(conn, job_id=str(queued_row["id"]))
+                    job_row = self._get_job_row(conn, job_id=str(queued_row["id"]))
 
             if job_row is None:
                 return None

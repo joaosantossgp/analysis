@@ -119,7 +119,7 @@ def _resolve_canonical_market_caps(snapshot_entries: list[Any]) -> dict[int, Any
 
 
 def ensure_coverage_tables_for_connection(conn: Any) -> None:
-    """Creates the tables required for Coverage Universe management in SQLite/PostgreSQL."""
+    """Creates the tables required for Coverage Universe management in SQLite."""
     # 1. coverage_universes table
     conn.execute(
         text(

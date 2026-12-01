@@ -9,7 +9,6 @@ Uso:
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from pathlib import Path
 
@@ -25,14 +24,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--require-db", action="store_true", help="Falha se o banco nao estiver acessivel")
     parser.add_argument("--table", action="append", default=[], help="Tabela obrigatoria (pode repetir)")
     parser.add_argument("--require-canonical", action="store_true", help="Valida arquivo canonical_accounts.csv")
-    parser.add_argument("--database-url", help="Override explicito de DATABASE_URL para validar PostgreSQL")
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_args()
-    if args.database_url:
-        os.environ["DATABASE_URL"] = args.database_url
     settings = build_settings(project_root=ROOT)
     report = collect_startup_report(
         settings,

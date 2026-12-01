@@ -1,7 +1,7 @@
 # Project Status
 
 Current snapshot, updated when release state, active work or a major decision changes.
-Keep detail in the owning contract or dated evidence. Last updated: 2026-11-27.
+Keep detail in the owning contract or dated evidence. Last updated: 2026-12-01.
 
 ## Version and releases
 
@@ -24,11 +24,13 @@ Keep detail in the owning contract or dated evidence. Last updated: 2026-11-27.
 
 ## Production and external writes
 
-- The temporary production freeze was reverted on 2026-10-29. Manual ingestion,
-  catalog seed, landing deployment and release workflows remain defined.
-- Monthly refresh and quarterly gap-fill schedules remain disabled after external
-  PostgreSQL quota failures; manual dispatch remains available. Current external
-  database health has not been revalidated by the documentation audit.
+- The temporary production freeze was reverted on 2026-10-29. Landing deployment
+  and release workflows remain defined.
+- The external PostgreSQL path is retired (#682): CVMAnalytics runs on SQLite
+  only, and the ingestion, refresh, backfill and catalog-seed workflows that wrote
+  to the external database were removed with the GitHub-dispatched ranked
+  backfill route (`POST /companies/request-refresh/top-ranked`). Data updates run
+  in the app on the local database.
 
 ## Active work and direction
 

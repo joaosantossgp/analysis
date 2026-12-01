@@ -369,7 +369,7 @@ def test_retryable_database_conflicts_raise_explicit_relationship_error(reposito
     _registry, relationships = repositories
     database_error = OperationalError("INSERT", {}, Exception("database is locked"))
     with pytest.raises(EntityRelationshipConcurrencyError, match="retry"):
-        with relationships._write_connection("entity-1") as conn:
+        with relationships._write_connection() as conn:
             raise database_error
 
 
@@ -380,7 +380,7 @@ def test_sqlite_lock_acquisition_failure_is_translated_to_retryable_error(tmp_pa
     with engine.connect() as lock_connection:
         lock_connection.exec_driver_sql("BEGIN IMMEDIATE")
         with pytest.raises(EntityRelationshipConcurrencyError, match="retry"):
-            with relationships._write_connection("entity-1"):
+            with relationships._write_connection():
                 pass
         lock_connection.rollback()
 

@@ -27,19 +27,13 @@ def init_db_tables(engine: Engine) -> None:
     """Create all required tables if they do not exist.
 
     Safe to call multiple times (idempotent). Used by CVMDatabase on init
-    and by the API lifespan to ensure tables exist on a fresh PostgreSQL
-    instance before the healthcheck runs.
+    and by the API lifespan to ensure tables exist before the healthcheck runs.
     """
-    dialect = engine.dialect.name
-    if dialect == "sqlite":
-        pk = "INTEGER PRIMARY KEY AUTOINCREMENT"
-        real = "REAL"
-        with engine.connect() as pragma_conn:
-            pragma_conn.execute(text("PRAGMA journal_mode = WAL"))
-            pragma_conn.execute(text("PRAGMA synchronous = OFF"))
-    else:
-        pk = "SERIAL PRIMARY KEY"
-        real = "DOUBLE PRECISION"
+    pk = "INTEGER PRIMARY KEY AUTOINCREMENT"
+    real = "REAL"
+    with engine.connect() as pragma_conn:
+        pragma_conn.execute(text("PRAGMA journal_mode = WAL"))
+        pragma_conn.execute(text("PRAGMA synchronous = OFF"))
 
     with engine.begin() as conn:
         conn.execute(text(f"""
@@ -156,18 +150,11 @@ def init_db_tables(engine: Engine) -> None:
         'DROP INDEX {c}IF EXISTS idx_fr_cd_cvm_period_label',
         'DROP INDEX {c}IF EXISTS idx_fr_cd_conta_period_label',
     ]
-    if dialect == "postgresql":
-        # CONCURRENTLY cannot run inside a transaction — requires AUTOCOMMIT
-        with engine.connect() as idx_conn:
-            idx_conn = idx_conn.execution_options(isolation_level="AUTOCOMMIT")
-            for ddl in _index_ddl:
-                idx_conn.execute(text(ddl.format(c="CONCURRENTLY ")))
-    else:
-        with engine.begin() as idx_conn:
-            for ddl in _index_ddl:
-                idx_conn.execute(text(ddl.format(c="")))
+    with engine.begin() as idx_conn:
+        for ddl in _index_ddl:
+            idx_conn.execute(text(ddl.format(c="")))
 
-    logger.info("init_db_tables completed dialect=%s", dialect)
+    logger.info("init_db_tables completed")
     _backfill_companies_metadata(engine)
 
 
@@ -298,10 +285,7 @@ SQLITE_SAFE_MAX_VARIABLES = 900
 class CVMDatabase:
     """Manages the database for CVM financial reports.
 
-    Suporta SQLite (local) e PostgreSQL (Supabase/produção) via SQLAlchemy.
-    A escolha do backend é feita por variável de ambiente DATABASE_URL:
-      - Definida → PostgreSQL (Supabase)
-      - Ausente   → SQLite local (fallback padrão)
+    SQLite only. ``DATABASE_URL`` may point at another SQLite file (#682).
     """
 
     def __init__(self, db_path="data/db/cvm_financials.db"):
@@ -311,14 +295,11 @@ class CVMDatabase:
     @staticmethod
     def _build_engine(db_path: str) -> Engine:
         url = os.getenv("DATABASE_URL", "")
+        if url and not url.startswith("sqlite"):
+            # Never echo the URL: it may carry credentials.
+            raise ValueError("DATABASE_URL must be a sqlite:/// URL; CVMAnalytics supports only SQLite.")
         if url:
-            return create_engine(
-                url,
-                pool_size=5,
-                max_overflow=10,
-                pool_pre_ping=True,
-                pool_recycle=300,
-            )
+            return create_engine(url, connect_args={"check_same_thread": False})
         abs_path = os.path.abspath(db_path)
         os.makedirs(os.path.dirname(abs_path), exist_ok=True)
         engine = create_engine(
@@ -434,8 +415,7 @@ class CVMDatabase:
         if isinstance(df, pd.DataFrame):
             self._bulk_insert_with_retry(table_name, df, conn)
             return
-        dialect = self._engine.dialect.name
-        max_retries = SQLITE_WRITE_MAX_RETRIES if dialect == "sqlite" else 1
+        max_retries = SQLITE_WRITE_MAX_RETRIES
         chunksize = self._resolve_to_sql_chunksize(df)
         attempt = 0
         while True:
@@ -489,8 +469,7 @@ class CVMDatabase:
             for row_vals in zip(*col_lists)
         ]
 
-        dialect = self._engine.dialect.name
-        max_retries = SQLITE_WRITE_MAX_RETRIES if dialect == "sqlite" else 1
+        max_retries = SQLITE_WRITE_MAX_RETRIES
         attempt = 0
         while True:
             attempt += 1
@@ -512,9 +491,6 @@ class CVMDatabase:
 
     def _resolve_to_sql_chunksize(self, df: pd.DataFrame) -> int:
         """Keep SQLite inserts below the engine parameter limit for multi-row writes."""
-        if self._engine.dialect.name != "sqlite":
-            return DEFAULT_TO_SQL_CHUNKSIZE
-
         column_count = max(1, len(getattr(df, "columns", [])))
         safe_chunksize = SQLITE_SAFE_MAX_VARIABLES // column_count
         return max(1, min(DEFAULT_TO_SQL_CHUNKSIZE, safe_chunksize))
@@ -540,7 +516,7 @@ class CVMDatabase:
         """
         with self._engine.begin() as conn:
             # 0. Persistir metadados na tabela companies
-            # Use nested transaction so metadata failures don't abort main data writes on PostgreSQL.
+            # Nested transaction so a metadata failure doesn't abort the main data writes.
             try:
                 with conn.begin_nested():
                     self._upsert_company_metadata(

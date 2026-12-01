@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -12,8 +10,6 @@ from sqlalchemy import text
 from apps.api.app.main import create_app
 from src.platform.db import build_engine
 from src.platform.settings import AppSettings, build_settings
-
-API_TEST_DATABASE_URL_ENV = "API_TEST_DATABASE_URL"
 
 
 class _EmptyCompanyCatalog:
@@ -52,28 +48,9 @@ def _write_canonical_accounts(settings: AppSettings) -> None:
     )
 
 
-def _drop_seed_tables(settings: AppSettings) -> None:
-    engine = build_engine(settings)
-    with engine.begin() as conn:
-        conn.execute(text("DROP TABLE IF EXISTS refresh_jobs"))
-        conn.execute(text("DROP TABLE IF EXISTS company_refresh_status"))
-        conn.execute(text("DROP TABLE IF EXISTS financial_reports"))
-        conn.execute(text("DROP TABLE IF EXISTS companies"))
-
-
-def _reset_seed_database(settings: AppSettings) -> None:
-    if not settings.database_url:
-        if settings.paths.db_path.exists():
-            settings.paths.db_path.unlink(missing_ok=True)
-        return
-    _drop_seed_tables(settings)
-
-
 def _seed_database(settings: AppSettings) -> None:
-    if not settings.database_url:
-        settings.paths.db_path.parent.mkdir(parents=True, exist_ok=True)
-
-    _reset_seed_database(settings)
+    settings.paths.db_path.parent.mkdir(parents=True, exist_ok=True)
+    settings.paths.db_path.unlink(missing_ok=True)
     engine = build_engine(settings)
 
     company_rows = [
@@ -331,16 +308,10 @@ def _seed_database(settings: AppSettings) -> None:
 @pytest.fixture
 def api_settings(tmp_path: Path) -> AppSettings:
     settings = build_settings(project_root=tmp_path)
-    explicit_database_url = os.getenv(API_TEST_DATABASE_URL_ENV)
-    if explicit_database_url:
-        settings = replace(settings, database_url=explicit_database_url)
-
     _write_canonical_accounts(settings)
     _write_active_universe_cache(settings)
     _seed_database(settings)
     yield settings
-    if settings.database_url:
-        _drop_seed_tables(settings)
 
 
 @pytest.fixture
