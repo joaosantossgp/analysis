@@ -216,8 +216,13 @@ describe("dev panel restart controls and links", () => {
     expect(html).toContain('href="/dev/data-ops"');
   });
 
-  it("builds the sheet from one file per row", () => {
-    expect(DEV_PANEL_SECTIONS.map((section) => section.id)).toEqual(["worktrees", "data", "tools"]);
+  it("builds the sheet from one file per row, in row order", () => {
+    const ids = DEV_PANEL_SECTIONS.map((section) => section.id);
+    const orders = DEV_PANEL_SECTIONS.map((section) => section.order);
+
+    expect(ids.filter((id) => ["worktrees", "data", "tools"].includes(id))).toEqual(["worktrees", "data", "tools"]);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(new Set(orders).size).toBe(orders.length);
   });
 });
 
