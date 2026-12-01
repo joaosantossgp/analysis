@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Regression tests for cross-dialect behavior in src/financials/database.py.
+Regression tests for SQLite write behavior in src/financials/database.py.
 """
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.financials.database import CVMDatabase
-from src.companies.entity_registry_schema import ensure_entity_registry_schema
 
 
 class _RecorderConn:
@@ -93,25 +92,6 @@ def test_init_db_applies_pragmas_for_sqlite_only(mock_backfill):
     assert "CONCURRENTLY" not in ddl_sql
 
 
-@patch("src.financials.database._backfill_companies_metadata")
-def test_init_db_skips_pragmas_for_postgresql(mock_backfill):
-    db = _new_db_with_engine(_FakeEngine("postgresql"))
-    db._init_db()
-
-    # connect() is called once for CONCURRENTLY index creation (outside transaction)
-    assert db._engine.connect_calls == 1
-    ddl_sql = "\n".join(sql for sql, _ in db._engine.begin_conn.calls)
-    assert "PRAGMA" not in ddl_sql
-    assert "CREATE TABLE IF NOT EXISTS financial_reports" in ddl_sql
-
-    idx_sql = "\n".join(sql for sql, _ in db._engine.connect_conn.calls)
-    assert "CONCURRENTLY" in idx_sql
-    assert "idx_fr_cd_cvm" in idx_sql
-    assert "idx_fr_cd_cvm_stmt_year" in idx_sql
-    assert "idx_companies_ticker" in idx_sql
-    assert "idx_qa_logs_scope" in idx_sql
-
-
 def test_startup_keeps_only_the_financial_reports_indexes_reads_use(tmp_path):
     from sqlalchemy import create_engine, text
 
@@ -149,7 +129,7 @@ def test_scoped_qa_replacement_uses_an_index_on_a_legacy_database(tmp_path):
 
 
 def test_upsert_company_metadata_uses_dialect_safe_sql():
-    db = _new_db_with_engine(_FakeEngine("postgresql"))
+    db = _new_db_with_engine(_FakeEngine("sqlite"))
     conn = _RecorderConn()
 
     db._upsert_company_metadata(
@@ -202,24 +182,3 @@ def test_to_sql_with_retry_scales_chunksize_for_sqlite_variable_limit():
 
     assert len(frame.calls) == 1
     assert frame.calls[0]["chunksize"] == 75
-
-
-def test_to_sql_with_retry_keeps_default_chunksize_for_postgresql():
-    db = _new_db_with_engine(_FakeEngine("postgresql"))
-    frame = _FakeFrame(["a", "b", "c"])
-
-    db._to_sql_with_retry("financial_reports", frame, _RecorderConn())
-
-    assert len(frame.calls) == 1
-    assert frame.calls[0]["chunksize"] == 2000
-
-
-def test_registry_schema_uses_portable_ddl_without_startup_integration():
-    engine = _FakeEngine("postgresql")
-
-    ensure_entity_registry_schema(engine)
-
-    ddl_sql = "\n".join(sql for sql, _ in engine.begin_conn.calls)
-    assert "CREATE TABLE IF NOT EXISTS entity_registry_entities" in ddl_sql
-    assert "PRAGMA" not in ddl_sql
-    assert "entity_registry_prevent_entity_id_update" in ddl_sql

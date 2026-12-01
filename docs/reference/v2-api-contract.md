@@ -649,7 +649,7 @@ Parametros:
 
 DTO de saida:
 - `src.contracts.HealthSnapshot`
-- campos agregados extras na raiz do JSON (painel **Atualizar base**), sempre derivados do SQLite/Postgres:
+- extra aggregate fields at the JSON root (**Atualizar base** panel), always derived from the local SQLite database:
   - `companies_with_any_local_financial_report`: empresas com pelo menos uma linha em `financial_reports`
   - `companies_partial_local`: ha dados locais, mas nenhum ano fecha como DFP anual computavel (mesmo filtro de `get_company_years_map`)
   - `companies_with_refresh_status_recorded`: empresas ativas que possuem linha em `company_refresh_status` (para contextualizar cobertura do historico de refresh)

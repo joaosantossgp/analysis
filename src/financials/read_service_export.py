@@ -35,8 +35,6 @@ from src.platform.contracts import (
     CompanySuggestionDTO,
     HealthSnapshot,
     KPIBundle,
-    RankedRefreshQueueItem,
-    RankedRefreshQueueResult,
     RefreshBatchSelection,
     RefreshDispatchDTO,
     RefreshRequest,

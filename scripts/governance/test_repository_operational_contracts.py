@@ -1,77 +1,15 @@
 from __future__ import annotations
 
-import ast
-import importlib
 import json
 import re
 import shutil
 import subprocess
-import textwrap
 from pathlib import Path
 from urllib.parse import unquote
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-
-
-def _extract_python_heredoc(workflow: str) -> str:
-    pattern = re.compile(
-        r"(?ms)^[ \t]*python - <<'PY'[ \t]*\n(?P<body>.*?)^[ \t]*PY[ \t]*$"
-    )
-    matches = list(pattern.finditer(workflow))
-    assert len(matches) == 1, "expected exactly one embedded Python heredoc"
-    return textwrap.dedent(matches[0].group("body"))
-
-
-def _import_from_symbols(source: str) -> set[tuple[str, str]]:
-    tree = ast.parse(source)
-    return {
-        (node.module, alias.name)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and node.module is not None
-        for alias in node.names
-    }
-
-
-def test_seed_import_inventory_ignores_textual_decoys() -> None:
-    source = """
-message = "from src.platform.db import build_engine"
-# from src.platform.settings import build_settings
-from src.platform.settings import build_settings
-"""
-
-    assert _import_from_symbols(source) == {
-        ("src.platform.settings", "build_settings")
-    }
-
-
-def test_seed_catalog_smoke_uses_resolvable_platform_modules() -> None:
-    workflow = (ROOT / ".github/workflows/seed_catalog.yml").read_text(
-        encoding="utf-8"
-    )
-    imports = _import_from_symbols(_extract_python_heredoc(workflow))
-    expected_imports = {
-        ("src.platform.db", "build_engine"),
-        ("src.platform.settings", "build_settings"),
-    }
-    stale_imports = {
-        ("src.db", "build_engine"),
-        ("src.settings", "build_settings"),
-    }
-
-    violations = [
-        f"stale seed import: from {module_name} import {symbol_name}"
-        for module_name, symbol_name in sorted(imports & stale_imports)
-    ]
-    violations.extend(
-        f"missing active seed import: from {module_name} import {symbol_name}"
-        for module_name, symbol_name in sorted(expected_imports - imports)
-    )
-    assert not violations, "\n".join(violations)
-    for module_name, symbol_name in expected_imports:
-        symbol = getattr(importlib.import_module(module_name), symbol_name)
-        assert callable(symbol)
 
 
 def test_worktree_lifecycle_scripts_default_to_main() -> None:

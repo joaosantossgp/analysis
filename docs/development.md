@@ -66,8 +66,7 @@ per-session temp folder, so default data paths never resolve to the installed
 app's `Documents\CVMAnalytics` or `%LOCALAPPDATA%\CVMAnalytics`. The run fails if
 a test opens, creates or removes a file under those real folders. A test that
 needs specific paths sets them itself (`monkeypatch.setenv`, or
-`build_settings(project_root=tmp_path)`); API tests against Postgres use
-`API_TEST_DATABASE_URL`. Do not clear these settings globally or change the
+`build_settings(project_root=tmp_path)`). Do not clear these settings globally or change the
 user's configured database.
 
 ## Isolated Worktree Bootstrap
@@ -331,10 +330,6 @@ Runtime diagnostics:
 .\.venv\Scripts\python.exe scripts/diagnostics/runtime_doctor.py --require-db --table financial_reports --table companies --require-canonical
 .\.venv\Scripts\python.exe scripts/data/canonicalize_data_layout.py
 .\.venv\Scripts\python.exe scripts/diagnostics/db_portability_smoke.py --write-check
-
-# PostgreSQL, without exporting a variable
-.\.venv\Scripts\python.exe scripts/diagnostics/runtime_doctor.py --database-url postgresql://user:pass@host:5432/db --require-db --table financial_reports --table companies
-.\.venv\Scripts\python.exe scripts/diagnostics/db_portability_smoke.py --database-url postgresql://user:pass@host:5432/db --write-check
 ```
 
 Legacy workbook QA (manual; not part of setup or CI). These scripts read the

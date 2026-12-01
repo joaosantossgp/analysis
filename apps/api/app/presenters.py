@@ -22,7 +22,6 @@ from src.platform.contracts import (
     CompanySuggestionDTO,
     HealthSnapshot,
     KPIBundle,
-    RankedRefreshQueueResult,
     RefreshDispatchDTO,
     RefreshStatusDTO,
     SectorDetailDTO,
@@ -251,30 +250,6 @@ class RefreshDispatchPayload(BaseModel):
     is_retry_allowed: bool = False
 
 
-class RankedRefreshQueueItemPayload(BaseModel):
-    cd_cvm: int
-    company_name: str
-    coverage_rank: int | None = None
-    status: str
-    last_status: str | None = None
-    missing_years_count: int
-    years_missing: list[int]
-    note: str
-
-
-class RankedRefreshQueuePayload(BaseModel):
-    start_year: int
-    end_year: int
-    requested_limit: int
-    total_ranked: int
-    queued_count: int
-    already_queued_count: int
-    no_data_excluded_count: int
-    already_complete_count: int
-    dispatch_failed_count: int
-    items: list[RankedRefreshQueueItemPayload]
-
-
 class RefreshStatusPayload(BaseModel):
     cd_cvm: int
     company_name: str
@@ -461,10 +436,6 @@ def present_refresh_dispatch(dto: RefreshDispatchDTO) -> RefreshDispatchPayload:
 
 def present_refresh_status(rows: list[RefreshStatusDTO]) -> list[RefreshStatusPayload]:
     return [RefreshStatusPayload(**row.to_dict()) for row in rows]
-
-
-def present_ranked_refresh_queue(dto: RankedRefreshQueueResult) -> RankedRefreshQueuePayload:
-    return RankedRefreshQueuePayload(**dto.to_dict())
 
 
 def present_health_snapshot(dto: HealthSnapshot) -> HealthSnapshotPayload:

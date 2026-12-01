@@ -593,27 +593,6 @@ def ensure_entity_registry_schema(engine: Engine) -> None:
                     SELECT RAISE(ABORT, 'entity_id is immutable');
                 END
             """))
-        elif dialect == "postgresql":
-            conn.execute(text("""
-                CREATE OR REPLACE FUNCTION entity_registry_prevent_entity_id_update()
-                RETURNS trigger LANGUAGE plpgsql AS $$
-                BEGIN
-                    IF NEW.entity_id IS DISTINCT FROM OLD.entity_id THEN
-                        RAISE EXCEPTION 'entity_id is immutable';
-                    END IF;
-                    RETURN NEW;
-                END;
-                $$
-            """))
-            conn.execute(text("""
-                DROP TRIGGER IF EXISTS entity_registry_entities_no_id_update
-                ON entity_registry_entities
-            """))
-            conn.execute(text("""
-                CREATE TRIGGER entity_registry_entities_no_id_update
-                BEFORE UPDATE OF entity_id ON entity_registry_entities
-                FOR EACH ROW EXECUTE FUNCTION entity_registry_prevent_entity_id_update()
-            """))
 
 
 def validate_entity_registry_schema(engine: Engine) -> None:
@@ -682,7 +661,7 @@ def validate_entity_registry_schema(engine: Engine) -> None:
     if guard_pk != {"guard_key"}:
         raise ValueError("entity registry schema is incomplete: identifier guard key")
     _validate_indexes(inspector)
-    _validate_check_constraints(inspector, engine.dialect.name)
+    _validate_check_constraints(inspector)
 
     if engine.dialect.name == "sqlite":
         with engine.connect() as conn:
@@ -692,8 +671,6 @@ def validate_entity_registry_schema(engine: Engine) -> None:
             """)).scalar_one_or_none()
         if trigger is None or "entity_id is immutable" not in trigger:
             raise ValueError("entity registry schema is incomplete: immutable entity trigger")
-    elif engine.dialect.name == "postgresql":
-        validate_postgresql_registry_safety(engine)
 
 
 def _validate_foreign_keys(engine: Engine, inspector) -> None:
@@ -744,14 +721,14 @@ def _validate_indexes(inspector) -> None:
             raise ValueError("entity registry schema is incomplete: required indexes")
 
 
-def _validate_check_constraints(inspector, dialect: str) -> None:
+def _validate_check_constraints(inspector) -> None:
     for table_name, expected_fragments in _REQUIRED_CHECK_FRAGMENTS.items():
         actual = tuple(
             _normalize_sql(constraint.get("sqltext", ""))
             for constraint in inspector.get_check_constraints(table_name)
         )
         if any(
-            not _has_required_check_expression(_normalize_sql(fragment), actual, dialect)
+            not _has_required_check_expression(_normalize_sql(fragment), actual)
             for fragment in expected_fragments
         ):
             raise ValueError("entity registry schema is incomplete: check constraints")
@@ -761,22 +738,19 @@ def _normalize_sql(value: str) -> str:
     return " ".join(value.lower().split()).replace("( ", "(").replace(" )", ")")
 
 
-def _has_required_check_expression(expected: str, actual: tuple[str, ...], dialect: str) -> bool:
-    expected_expression = _canonicalize_check_expression(expected, dialect)
+def _has_required_check_expression(expected: str, actual: tuple[str, ...]) -> bool:
+    expected_expression = _canonicalize_check_expression(expected)
     return any(
-        _canonicalize_check_expression(expression, dialect) == expected_expression
+        _canonicalize_check_expression(expression) == expected_expression
         for expression in actual
     )
 
 
-def _canonicalize_check_expression(expression: str, dialect: str) -> str:
+def _canonicalize_check_expression(expression: str) -> str:
     normalized = _normalize_sql(expression)
     if normalized.startswith("check "):
         normalized = normalized[6:]
     normalized = _strip_outer_parentheses(normalized)
-    if dialect == "postgresql":
-        normalized = re.sub(r"::(?:text|character varying|varchar)(?:\[\])?", "", normalized)
-        normalized = re.sub(r"= any \(array\[([^\]]+)\]\)", r"in (\1)", normalized)
     normalized = re.sub(r"\(([^()]+)\)", r"\1", normalized)
     return _normalize_sql(normalized)
 
@@ -797,57 +771,3 @@ def _strip_outer_parentheses(expression: str) -> str:
             break
         expression = expression[1:-1].strip()
     return expression
-
-
-def validate_postgresql_registry_safety(engine: Engine) -> None:
-    """Validate PostgreSQL trigger/function safety when an operator supplies a live engine."""
-    with engine.connect() as conn:
-        trigger = conn.execute(text("""
-            WITH expected_registry AS (
-                SELECT registry_table.oid AS table_oid, registry_schema.nspname AS table_schema,
-                       registry_function.oid AS function_oid,
-                       function_schema.nspname AS function_schema
-                FROM pg_class AS registry_table
-                JOIN pg_namespace AS registry_schema ON registry_schema.oid = registry_table.relnamespace
-                JOIN pg_proc AS registry_function
-                  ON registry_function.proname = 'entity_registry_prevent_entity_id_update'
-                 AND registry_function.pronamespace = registry_schema.oid
-                 AND registry_function.proargtypes = ''::oidvector
-                JOIN pg_namespace AS function_schema ON function_schema.oid = registry_function.pronamespace
-                WHERE registry_table.oid = to_regclass('entity_registry_entities')
-            )
-            SELECT registry.table_oid, registry.table_schema, registry.function_oid, registry.function_schema,
-                   trigger.tgenabled, trigger.tgtype,
-                   EXISTS (
-                       SELECT 1 FROM unnest(trigger.tgattr) AS attribute_number
-                       JOIN pg_attribute AS attribute
-                         ON attribute.attrelid = registry.table_oid
-                        AND attribute.attnum = attribute_number
-                       WHERE attribute.attname = 'entity_id'
-                   ) AS updates_entity_id,
-                   pg_get_triggerdef(trigger.oid) AS trigger_definition,
-                   pg_get_functiondef(registry.function_oid) AS function_definition
-            FROM expected_registry AS registry
-            JOIN pg_trigger AS trigger
-              ON trigger.tgrelid = registry.table_oid
-             AND trigger.tgfoid = registry.function_oid
-             AND trigger.tgname = 'entity_registry_entities_no_id_update'
-             AND NOT trigger.tgisinternal
-        """)).mappings().one_or_none()
-    if trigger is None or trigger["tgenabled"] != "O" or not trigger["updates_entity_id"]:
-        raise ValueError("entity registry schema is incomplete: PostgreSQL immutable entity trigger")
-    trigger_definition = _normalize_sql(trigger["trigger_definition"])
-    function_definition = _normalize_sql(trigger["function_definition"])
-    if (
-        "before update of entity_id" not in trigger_definition
-        or "for each row" not in trigger_definition
-        or "execute function" not in trigger_definition
-        or _postgresql_function_body(function_definition)
-        != "begin if new.entity_id is distinct from old.entity_id then raise exception 'entity_id is immutable'; end if; return new; end;"
-    ):
-        raise ValueError("entity registry schema is incomplete: PostgreSQL immutable entity trigger")
-
-
-def _postgresql_function_body(function_definition: str) -> str | None:
-    match = re.search(r"\bas\s+\$[a-z0-9_]*\$\s*(.*?)\s*\$[a-z0-9_]*\$", function_definition, re.DOTALL)
-    return _normalize_sql(match.group(1)) if match else None

@@ -64,10 +64,7 @@ def _execute_multi(conn, sqls: list[str]) -> None:
         return
 
     combined = ";\n".join(sqls)
-    if conn.dialect.name == "postgresql":
-        # PostgreSQL (psycopg2) suporta múltiplas instruções em um único execute()
-        conn.execute(text(combined))
-    elif conn.dialect.name == "sqlite":
+    if conn.dialect.name == "sqlite":
         # SQLite: executescript é eficiente para múltiplas instruções DDL
         # Tenta obter a conexão bruta para usar executescript
         raw_conn = getattr(conn, "driver_connection", getattr(conn, "connection", None))
@@ -82,7 +79,7 @@ def _execute_multi(conn, sqls: list[str]) -> None:
 
 
 def _identity_pk(dialect: str) -> str:
-    return "INTEGER PRIMARY KEY AUTOINCREMENT" if dialect == "sqlite" else "SERIAL PRIMARY KEY"
+    return "INTEGER PRIMARY KEY AUTOINCREMENT"
 
 
 def _companies_ddl() -> str:

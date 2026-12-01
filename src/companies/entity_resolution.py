@@ -472,15 +472,13 @@ class EntityResolutionRepository:
 
     @contextmanager
     def _policy_write(self, policy_id: str):
-        """Serialise activation writes by policy key across supported dialects."""
+        """Serialise activation writes by policy key."""
         conn = self._engine.connect()
         try:
             if self._engine.dialect.name == "sqlite":
                 conn.exec_driver_sql("BEGIN IMMEDIATE")
             else:
                 conn.begin()
-                if self._engine.dialect.name == "postgresql":
-                    conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:policy_id))"), {"policy_id": policy_id})
             try:
                 yield conn
             except Exception:
@@ -507,8 +505,6 @@ class EntityResolutionRepository:
                 conn.exec_driver_sql("BEGIN IMMEDIATE")
             else:
                 conn.begin()
-                if self._engine.dialect.name == "postgresql":
-                    conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:override_key))"), {"override_key": override_key})
             try:
                 yield conn
             except Exception:
@@ -535,8 +531,6 @@ class EntityResolutionRepository:
                 conn.exec_driver_sql("BEGIN IMMEDIATE")
             else:
                 conn.begin()
-                if self._engine.dialect.name == "postgresql":
-                    conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:conflict_id))"), {"conflict_id": conflict_id})
             try:
                 yield conn
             except Exception:
