@@ -473,6 +473,7 @@ with its label, its state and its main action in place; details stay in folds.
 |---|---|
 | Header | Worktree, branch and "uncommitted changes"; a Shared / Isolated / Installed-app / Custom data chip; restart (↻) and close (×); "● N changed Python files not loaded · Restart" while automatic restart holds changes back. Hovering the name shows the commit and paths. The **Details** fold holds the commit, worktree path (and whether it is the main checkout), data mode, data path and the "Restart automatically" switch. Missing git values stay `—` with the git error. Restart is disabled without the dev supervisor. |
 | Worktree | A select of the other git worktrees (branch, isolated data, dependencies differ) and "Switch" / "Install & switch", which installs the worktree's own dependencies first when they differ (current step and elapsed time; a failed install shows its command and output). See [worktree switch](#worktree-switch). Disabled without the dev supervisor. |
+| Simulate | One toggle chip per [state simulation](#state-simulations) (Offline, Data update fails, App update available, First run, Stale data); hovering a chip shows what it does. While any is on, the status strip names them ("▲ Simulating: Offline"). |
 | Dev data | The **Data paths, backups and delete** fold: size, path and backup of the database, the downloaded CVM files and everything, with "Move to backup", "Restore backup" and "Delete" for each. The outcome of the last action stays visible outside the fold. See [dev data actions](#dev-data-actions). |
 | Tools | Links to the design system page and the `/dev/data-ops` page (opening it from the panel sets its `cvm_dev_tools` flag). |
 
@@ -513,6 +514,36 @@ switch is `{"action": "switch_worktree", "path": ...}` (see
 [worktree switch](#worktree-switch)). A data action and a switch queued
 together are both done in one restart, and a refused switch does not drop the
 data action.
+
+### State simulations
+
+A **state simulation** makes the app show a condition that is not really
+happening, so its screens can be checked without breaking the network or the
+data. Code:
+[`apps/desktop-web/src/lib/bridge/simulations.ts`](../apps/desktop-web/src/lib/bridge/simulations.ts).
+`callBridge` passes every call through the active simulations, in list order,
+before the bridge (or the mock bridge); each simulation declares the bridge
+methods it answers and can ask the next one, then the bridge, for the real
+answer. Screens and API facades are unchanged.
+
+| Simulation | Answers | What shows |
+|---|---|---|
+| Offline | The browser's `navigator.onLine` reads false (screens read it, not the bridge); `start_data_update`, `request_refresh`, `apply_update`, `check_update` with `force`, and the market, B3, news and energy refreshes fail with "Simulated offline" without reaching the bridge | "· OFFLINE" in the data pill, "Offline — connect to download" |
+| Data update fails | `start_data_update` starts nothing and answers accepted; from then on `get_local_database_state` reads `failed` with "Simulated failure" | "Data update failed" in the data pill and Home |
+| App update available | `check_update` reads an available release named "simulated"; `apply_update` and `snooze_update` refuse | The top bar update pill and panel |
+| First run | `get_local_database_state` reads an empty database; `start_data_update` refuses | Home's empty-database hero, "EMPTY" pill |
+| Stale data | `get_local_database_state` reads `stale` with a "Simulated" deadline of today, keeping the real last update; a running data update stays visible | "STALE" pill and Home's stale notice |
+
+- **Never mistaken for real.** The status strip shows "▲ Simulating: …"
+  while any simulation is on, and simulated values say "Simulated" or
+  "simulated". A local database state the bridge could not read (`unknown`)
+  is never rewritten. The badge lists every kind of active dev override from
+  `useDevOverrides()` in
+  [`DevOverridesBadge.tsx`](../apps/desktop-web/src/components/shell/DevOverridesBadge.tsx).
+- **In memory.** Toggling refetches open queries, so screens follow at once;
+  an app restart or reload turns every simulation off.
+- **Dev builds only.** `callBridge` and the status strip use them only when
+  `import.meta.env.DEV`; a production build contains none of this code.
 
 ### Dev data actions
 
