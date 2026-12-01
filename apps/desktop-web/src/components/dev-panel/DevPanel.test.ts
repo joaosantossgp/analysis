@@ -209,11 +209,12 @@ describe("dev panel restart controls and links", () => {
     expect(fold(html, "Details")).toMatch(/<input[^>]*type="checkbox"[^>]*disabled=""/);
   });
 
-  it("links to the design system and the data-ops dev pages", () => {
+  it("links to the design system page and keeps the data tools in the panel", () => {
     const html = render(client());
 
     expect(html).toContain('href="/dev/design-system"');
-    expect(html).toContain('href="/dev/data-ops"');
+    expect(html).not.toContain("/dev/data-ops");
+    expect(html).toContain('aria-label="Data update"');
   });
 
   it("builds the sheet from one file per row, in row order", () => {
