@@ -73,6 +73,44 @@ Keep upstream files byte-exact. Record project adaptations in `AGENTS.md` or
 this document, not inside downloaded skills. Installing these files does not
 install Ponytail plugin hooks or execute downloaded scripts.
 
+## UI prototypes
+
+The vendored `prototype` skill's UI branch switches variants with a `?variant=`
+URL param and a floating bottom bar. In this repo, register the prototype for
+the [dev panel](../dev-runtime-and-data-paths.md#dev-panel) instead and add
+neither: the HashRouter keeps a `?variant=` inside the hash, so the next
+navigation drops it, and the panel already switches variants on every route.
+
+1. Next to the prototyped screen, add `<Screen>.prototype.ts` (any file under
+   `apps/desktop-web/src/` named `*.prototype.ts` that exports `prototype`):
+
+   ```ts
+   import type { Prototype } from "@/lib/prototypes";
+
+   export const prototype: Prototype = {
+     id: "companies-density",
+     screen: "Companies directory",
+     route: "/empresas",
+     question: "Which row density reads best at laptop width?",
+     variants: ["A", "B", "C"],
+   };
+   ```
+
+2. In the screen, render the active variant:
+   `const variant = usePrototypeVariant("companies-density");` (from
+   `@/hooks/usePrototypeVariant`). The first key is the default. `undefined`
+   means the id is not registered, which is always the case in production
+   builds: render the current screen then.
+3. Hand over: the owner picks the prototype in the panel's **Prototype** row
+   and steps through the variants with ‹ ›; the choice survives reloads and
+   route changes.
+
+No other wiring: the registry
+([`src/lib/prototypes.ts`](../../apps/desktop-web/src/lib/prototypes.ts)) finds
+the file in dev builds only. The rest of the skill still applies; the
+registration file and the variants go to the throwaway branch with the
+prototype.
+
 ## Verification and manual updates
 
 From the repository root:
