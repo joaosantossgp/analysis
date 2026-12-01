@@ -113,7 +113,7 @@ def test_move_to_backup_keeps_only_the_latest_backup(repo: dict[str, Path], envi
     write(repo["shared"] / "db" / "cvm_financials.db", "shared db v2")
     second = actions.perform(request(dev, "backup", "db"), environ)
 
-    assert second == {"operation": "backup", "target": "db", "ok": True,
+    assert second == {"operation": "backup", "targets": ["db"], "ok": True,
                       "message": f"Moved Database to backup ({repo['shared'] / 'db'})."}
     assert read_tree(backups / "db") == {"cvm_financials.db": "shared db v2"}, "the older backup is deleted"
     assert leftovers(backups) == []
@@ -171,6 +171,79 @@ def test_isolated_downloads_target_backs_up_the_shared_folder(repo: dict[str, Pa
     assert not (repo["shared"] / "input").exists()
     assert (repo["main"] / "data" / "dev-runtime.backup" / "input" / "raw" / "dfp_2024.zip").exists()
     assert read_tree(repo["own"]) == {"db/cvm_financials.db": "own db"}
+
+
+# --- several targets in one action (fresh-start test, #690) --------------------
+
+
+def several(dev: DevData, operation: str, targets: list[str]) -> dict[str, object]:
+    return {"operation": operation, "targets": targets, "mode": dev.mode,
+            "data_root": str(dev.data_root), "shared_root": str(dev.shared_root)}
+
+
+def test_isolated_fresh_start_moves_its_own_database_and_the_shared_downloads_together(
+    repo: dict[str, Path], environ: dict[str, str]
+) -> None:
+    write(repo["own"] / "db" / "cvm_financials.db", "own db")
+    dev = DevData(ISOLATED, repo["own"], repo["shared"])
+
+    result = actions.perform(several(dev, "backup", ["db", "input"]), environ)
+
+    assert result == {
+        "operation": "backup", "targets": ["db", "input"], "ok": True,
+        "message": f"Moved Database to backup ({repo['own'] / 'db'}). "
+                   f"Moved Downloaded CVM files to backup ({repo['shared'] / 'input'}).",
+    }
+    assert not (repo["own"] / "db").exists()
+    assert not (repo["shared"] / "input").exists()
+    assert read_tree(repo["worktree"] / "data" / "dev-runtime.backup" / "db") == {"cvm_financials.db": "own db"}
+    assert read_tree(repo["main"] / "data" / "dev-runtime.backup" / "input") == {"raw/dfp_2024.zip": "zip bytes"}
+    assert read_tree(repo["shared"] / "db") == {"cvm_financials.db": "shared db v1"}, "shared database untouched"
+
+
+def test_restore_puts_every_requested_backup_back(repo: dict[str, Path], environ: dict[str, str]) -> None:
+    dev = shared_dev(repo)
+    before = read_tree(repo["shared"])
+    assert actions.perform(several(dev, "backup", ["db", "input"]), environ)["ok"]
+    write(repo["shared"] / "db" / "cvm_financials.db", "first-run db")
+
+    result = actions.perform(several(dev, "restore", ["db", "input"]), environ)
+
+    assert result["ok"] is True, result["message"]
+    assert result["message"].count("Restored the") == 2
+    assert read_tree(repo["shared"]) == before
+    assert leftovers(repo["main"] / "data" / "dev-runtime.backup") == []
+
+
+def test_several_targets_are_all_checked_before_anything_moves(repo: dict[str, Path], environ: dict[str, str]) -> None:
+    dev = DevData(FULL_COPY, repo["own"], repo["shared"])
+    write(repo["own"] / "db" / "cvm_financials.db", "own db")  # no own downloads
+
+    result = actions.perform(several(dev, "backup", ["db", "input"]), environ)
+
+    assert result["ok"] is False
+    assert "nothing to move" in result["message"]
+    assert read_tree(repo["own"]) == {"db/cvm_financials.db": "own db"}
+
+
+@pytest.mark.parametrize("targets", [["db", "all"], ["all", "input"], ["db", "db"], [], "db", None])
+def test_overlapping_repeated_or_malformed_targets_are_refused(
+    repo: dict[str, Path], environ: dict[str, str], targets: object
+) -> None:
+    """Restoring Everything and the database together would delete one of the two backups."""
+    dev = shared_dev(repo)
+    before = read_tree(repo["shared"])
+
+    assert actions.check_all(dev, "backup", targets, own_pid=os.getpid()) is not None
+    assert actions.perform(several(dev, "backup", targets), environ)["ok"] is False
+    assert read_tree(repo["shared"]) == before
+
+
+def test_isolated_everything_and_shared_downloads_do_not_overlap(repo: dict[str, Path]) -> None:
+    write(repo["own"] / "db" / "cvm_financials.db", "own db")
+    dev = DevData(ISOLATED, repo["own"], repo["shared"])
+
+    assert actions.check_all(dev, "backup", ["all", "input"], own_pid=os.getpid()) is None
 
 
 # --- failures leave data as it was --------------------------------------------
@@ -272,6 +345,21 @@ def test_a_leftover_that_cannot_be_removed_is_a_warning(
     assert result["ok"] is True, "the data is out of the app's way"
     assert "delete it by hand" in result["message"]
     assert not (repo["shared"] / "db").exists()
+
+
+def test_a_failure_after_the_first_target_says_what_was_already_done(
+    repo: dict[str, Path], environ: dict[str, str], failing_rename: list[Path]
+) -> None:
+    dev = shared_dev(repo)
+    failing_rename.append(repo["shared"] / "input")
+
+    result = actions.perform(several(dev, "backup", ["db", "input"]), environ)
+
+    assert result["ok"] is False
+    assert result["message"].startswith("Data action failed: Could not move")
+    assert f"Done before the failure: Moved Database to backup ({repo['shared'] / 'db'})." in result["message"]
+    assert read_tree(repo["main"] / "data" / "dev-runtime.backup" / "db") == {"cvm_financials.db": "shared db v1"}
+    assert read_tree(repo["shared"] / "input") == {"raw/dfp_2024.zip": "zip bytes"}, "the failed target is untouched"
 
 
 # --- refusals: installed-app data, custom data, outside a checkout, in use ----

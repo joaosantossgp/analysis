@@ -404,8 +404,9 @@ export interface BridgeApi {
   dev_list_worktrees(params?: Record<string, unknown>): Promise<DevWorktreesResponse>;
   dev_switch_worktree(params: { path: string }): Promise<DevSwitchWorktreeResponse>;
   dev_get_data_info(params?: Record<string, unknown>): Promise<DevDataInfoResponse>;
-  dev_move_data_to_backup(params: { target: DevDataTarget }): Promise<DevDataActionResponse>;
-  dev_restore_data_backup(params: { target: DevDataTarget }): Promise<DevDataActionResponse>;
+  /** `targets`: several targets in one restart (fresh-start test). */
+  dev_move_data_to_backup(params: { target: DevDataTarget } | { targets: DevDataTarget[] }): Promise<DevDataActionResponse>;
+  dev_restore_data_backup(params: { target: DevDataTarget } | { targets: DevDataTarget[] }): Promise<DevDataActionResponse>;
   /** `confirm` must repeat the target. */
   dev_delete_data(params: { target: DevDataTarget; confirm: string }): Promise<DevDataActionResponse>;
   // Energy KPI — country-level macro layer

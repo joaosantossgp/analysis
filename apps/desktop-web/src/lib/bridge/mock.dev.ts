@@ -289,45 +289,54 @@ export function createMockDevDataMethods(): Pick<
     return info;
   };
 
-  function act(operation: DevDataOperation, target: DevDataTarget, confirm?: string): DevDataActionResponse {
+  function act(operation: DevDataOperation, targets: DevDataTarget[], confirm?: string): DevDataActionResponse {
     const state = current();
     if (state.unavailable_reason) return { ok: false, status: "blocked", error: state.unavailable_reason };
-    const item = state.targets.find((candidate) => candidate.target === target);
-    if (!item) return { ok: false, error: `Unknown data target '${target}'.` };
-    if (operation === "restore" ? !item.backup_exists : !item.exists) {
-      return { ok: false, error: operation === "restore" ? `There is no ${LABEL[target]} backup.` : `${item.path} does not exist.` };
+    const items: DevDataTargetInfo[] = [];
+    for (const target of targets) {
+      const item = state.targets.find((candidate) => candidate.target === target);
+      if (!item) return { ok: false, error: `Unknown data target '${target}'.` };
+      if (operation === "restore" ? !item.backup_exists : !item.exists) {
+        return { ok: false, error: operation === "restore" ? `There is no ${LABEL[target]} backup.` : `${item.path} does not exist.` };
+      }
+      items.push(item);
     }
-    if (operation === "delete" && confirm !== target) return { ok: false, error: `Type ${target} to confirm the permanent delete.` };
-    if (operation === "backup") {
-      Object.assign(item, { backup_exists: true, backup_size_bytes: item.size_bytes, exists: false, size_bytes: null });
-    } else if (operation === "restore") {
-      Object.assign(item, { exists: true, size_bytes: item.backup_size_bytes, backup_exists: false, backup_size_bytes: null });
-    } else {
-      Object.assign(item, { exists: false, size_bytes: null });
+    if (operation === "delete" && confirm !== targets[0]) return { ok: false, error: `Type ${targets[0]} to confirm the permanent delete.` };
+    for (const item of items) {
+      if (operation === "backup") {
+        Object.assign(item, { backup_exists: true, backup_size_bytes: item.size_bytes, exists: false, size_bytes: null });
+      } else if (operation === "restore") {
+        Object.assign(item, { exists: true, size_bytes: item.backup_size_bytes, backup_exists: false, backup_size_bytes: null });
+      } else {
+        Object.assign(item, { exists: false, size_bytes: null });
+      }
     }
     state.last_action = {
       operation,
-      target,
+      targets,
       ok: true,
-      message: `${DONE[operation].replace("{label}", LABEL[target])} (${item.path}).`,
+      message: items.map((item) => `${DONE[operation].replace("{label}", LABEL[item.target])} (${item.path}).`).join(" "),
       finished_at: new Date().toISOString().slice(0, 19).replace("T", " "),
     };
     return { ok: true };
   }
+
+  const requested = (params: { target: DevDataTarget } | { targets: DevDataTarget[] }) =>
+    "targets" in params ? params.targets : [params.target];
 
   return {
     async dev_get_data_info() {
       if (scenario() === "error") return { ok: false, error: "Mock failure: dev data could not be read." };
       return structuredClone(current());
     },
-    async dev_move_data_to_backup({ target }) {
-      return act("backup", target);
+    async dev_move_data_to_backup(params) {
+      return act("backup", requested(params));
     },
-    async dev_restore_data_backup({ target }) {
-      return act("restore", target);
+    async dev_restore_data_backup(params) {
+      return act("restore", requested(params));
     },
     async dev_delete_data({ target, confirm }) {
-      return act("delete", target, confirm);
+      return act("delete", [target], confirm);
     },
   };
 }

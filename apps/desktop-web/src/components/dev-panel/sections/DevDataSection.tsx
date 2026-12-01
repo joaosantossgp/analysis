@@ -10,7 +10,7 @@ import type { DevDataInfo, DevDataOperation, DevDataTarget, DevDataTargetInfo } 
 import { SectionFrame } from "../SectionFrame";
 import type { DevPanelSection } from "../sections";
 
-const TARGET_LABEL: Record<DevDataTarget, string> = {
+export const TARGET_LABEL: Record<DevDataTarget, string> = {
   db: "Database",
   input: "Downloaded CVM files",
   all: "Everything",

@@ -66,3 +66,15 @@ export async function runDevDataAction(operation: DevDataOperation, target: DevD
         : await callBridge("dev_delete_data", { target, confirm });
   if (!response.ok) throw new Error(response.error);
 }
+
+/**
+ * Moves or restores several targets in one app restart (fresh-start test);
+ * the window closes right after it resolves.
+ */
+export async function runDevDataActions(operation: "backup" | "restore", targets: DevDataTarget[]): Promise<void> {
+  const response =
+    operation === "backup"
+      ? await callBridge("dev_move_data_to_backup", { targets })
+      : await callBridge("dev_restore_data_backup", { targets });
+  if (!response.ok) throw new Error(response.error);
+}

@@ -204,28 +204,37 @@ class DevBridgeMixin:
             return {"ok": False, "error": str(exc)}
 
     def _dev_data_action(self, operation: str, params: dict | None) -> dict:
-        """Check the action, then hand it to the dev supervisor; the window closes right after."""
+        """Check the action, then hand it to the dev supervisor; the window closes right after.
+
+        `params` names one `target`, or several `targets` done in one restart.
+        """
         refusal = self._dev_refusal()
         if refusal:
             return refusal
-        target = (params or {}).get("target")
+        params = params or {}
+        requested = params["targets"] if "targets" in params else [params.get("target")]
         try:
             from desktop import dev_data_actions  # noqa: PLC0415
 
             dev, reason = self._dev_data_state()
             if reason:
                 return {"ok": False, "status": "blocked", "status_reason_code": "dev_data_actions_unavailable", "error": reason}
-            problem = dev_data_actions.check(dev, operation, target, own_pid=os.getpid())
+            problem = dev_data_actions.check_all(dev, operation, requested, own_pid=os.getpid())
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
         if problem:
             return {"ok": False, "error": problem}
-        if operation == "delete" and (params or {}).get("confirm") != target:
-            return {"ok": False, "error": f"Type {target} to confirm the permanent delete."}
+        if operation == "delete" and requested != [params.get("confirm")]:
+            if len(requested) > 1:
+                return {"ok": False, "error": "A permanent delete takes one target at a time."}
+            return {"ok": False, "error": f"Type {requested[0]} to confirm the permanent delete."}
+        # One target goes as `target`: a supervisor launched from older code reads only that, and
+        # refuses `targets` instead of moving one of them.
+        named = {"target": requested[0]} if len(requested) == 1 else {"targets": requested}
         failure = self._dev_request(
             "data_action",
             operation=operation,
-            target=target,
+            **named,
             mode=dev.mode,
             data_root=str(dev.data_root),
             shared_root=str(dev.shared_root),
@@ -233,11 +242,11 @@ class DevBridgeMixin:
         return failure or {"ok": True}
 
     def dev_move_data_to_backup(self, params=None) -> dict:
-        """Move a data target (`db`, `input`, `all`) to its single backup slot."""
+        """Move a data target (`db`, `input`, `all`), or several `targets`, to their single backup slots."""
         return self._dev_data_action("backup", params)
 
     def dev_restore_data_backup(self, params=None) -> dict:
-        """Replace a data target with its backup; current data is removed."""
+        """Replace a data target, or several `targets`, with their backups; current data is removed."""
         return self._dev_data_action("restore", params)
 
     def dev_delete_data(self, params=None) -> dict:
