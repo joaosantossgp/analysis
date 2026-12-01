@@ -6,6 +6,8 @@
  * this module. State lives in memory: an app restart turns every one off.
  */
 
+import { useSyncExternalStore } from "react";
+
 import type { BridgeApi } from "./types";
 import type { LocalDatabaseState } from "./types.localDatabase";
 
@@ -166,6 +168,10 @@ export function subscribeSimulations(listener: () => void): () => void {
   return () => {
     listeners.delete(listener);
   };
+}
+
+export function useActiveSimulations(): readonly string[] {
+  return useSyncExternalStore(subscribeSimulations, activeSimulations, activeSimulations);
 }
 
 export function setSimulation(id: string, on: boolean): void {
