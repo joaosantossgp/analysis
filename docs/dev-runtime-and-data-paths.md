@@ -474,8 +474,9 @@ with its label, its state and its main action in place; details stay in folds.
 | Header | Worktree, branch and "uncommitted changes"; a Shared / Isolated / Installed-app / Custom data chip; restart (↻) and close (×); "● N changed Python files not loaded · Restart" while automatic restart holds changes back. Hovering the name shows the commit and paths. The **Details** fold holds the commit, worktree path (and whether it is the main checkout), data mode, data path and the "Restart automatically" switch. Missing git values stay `—` with the git error. Restart is disabled without the dev supervisor. |
 | Worktree | A select of the other git worktrees (branch, isolated data, dependencies differ) and "Switch" / "Install & switch", which installs the worktree's own dependencies first when they differ (current step and elapsed time; a failed install shows its command and output). See [worktree switch](#worktree-switch). Disabled without the dev supervisor. |
 | Fresh start | The [fresh-start test](#fresh-start-test): database and downloaded CVM file sizes, the backups waiting, and "Empty database", "+ downloaded files" and, while any backup exists, "Restore my data", each done in one app restart. Warns when the data is shared. Unavailable (with the reason) on installed-app or custom data; disabled without the dev supervisor. |
+| Data update | "Simulate:" Success / Partial / Failed / Slow adds synthetic refresh jobs that end that way (Slow moves through every stage in about 14 seconds); "Reset universe" deletes the `company_universe` rows and "Reset jobs" the `refresh_jobs` and `company_refresh_status` rows of the window's database, with no confirmation; "Setup" with 1-10 companies refreshes missing data for the first N companies already in the local database. The outcome or error shows under the buttons. The **Job inspector** fold lists the last 30 refresh jobs (state, stage, company, progress, error) and the `app_settings` rows, read again every 2 seconds only while the fold is open. |
 | Dev data | The **Data paths, backups and delete** fold: size, path and backup of the database, the downloaded CVM files and everything, with "Move to backup", "Restore backup" and "Delete" for each. The outcome of the last action stays visible outside the fold. See [dev data actions](#dev-data-actions). |
-| Tools | Links to the design system page and the `/dev/data-ops` page (opening it from the panel sets its `cvm_dev_tools` flag). |
+| Tools | Link to the design system page. |
 
 Data modes: `shared`, `isolated`, `full-copy` (see
 [isolated dev data](#isolated-dev-data-data-sensitive-worktree)),
@@ -494,7 +495,12 @@ scenarios (`localStorage.cvm_mock_dev_context` = `isolated` or `error`;
 `localStorage.cvm_mock_dev_data` = `unavailable`; a switch to the mock
 `612-own-dependencies` worktree simulates a 12-second install, and
 `localStorage.cvm_mock_dev_install` = `fail` makes it fail) in
-[`mock.dev.ts`](../apps/desktop-web/src/lib/bridge/mock.dev.ts).
+[`mock.dev.ts`](../apps/desktop-web/src/lib/bridge/mock.dev.ts). The Data update
+row calls `dev_simulate_refresh`, `dev_reset_universe`, `dev_reset_jobs`,
+`dev_start_small_setup` and `dev_get_raw_state` in
+[`desktop/bridge_api/refresh.py`](../desktop/bridge_api/refresh.py) through
+[`devTools.ts`](../apps/desktop-web/src/lib/api/devTools.ts); they write only
+when dev writes are allowed, and the browser mock answers them with success.
 
 **Request channel.** The app cannot restart itself, so the bridge asks the dev
 supervisor. The supervisor creates a temporary control directory and passes it
