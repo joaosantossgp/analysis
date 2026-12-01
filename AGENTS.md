@@ -142,7 +142,9 @@ ticket lands.
   Track execution.
 - **Targeted skills:** Bug -> `systematic-debugging` + regression test +
   `verification-before-completion`; unclear domain/tech -> `research`,
-  `prototype`, or `domain-modeling`; issue queue -> `/triage`.
+  `prototype` (UI variants register for the dev panel, never a floating
+  switcher: `docs/agents/skills.md#ui-prototypes`), or `domain-modeling`;
+  issue queue -> `/triage`.
 - **Ponytail in this repo:** Section 8 validation overrides Ponytail's test rule.
   Never cut loading/empty/error/partial/stale/failed states, source/unit labels,
   or lineage. Mark deliberate shortcuts with `shortcut: <limit>, <when to revisit>`.
