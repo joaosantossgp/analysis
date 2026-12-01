@@ -104,3 +104,23 @@ A worktree whose issue touches database schema, migrations, ingestion, refresh o
 
 **Dev data backup**:
 The single previous copy of dev data kept when the current one is reset from the dev panel.
+
+**Fresh-start test**:
+Running dev mode on an empty dev database, optionally without downloaded CVM files, while the previous content waits in the dev data backup to be restored.
+_Avoid_: Empty-database test, wipe, reset test
+
+**Prototype**:
+A throwaway set of variants of an existing screen, kept in a worktree to answer one design question before the chosen variant is built properly.
+_Avoid_: Mockup, demo, preview
+
+**Prototype variant**:
+One alternative rendering of a prototype's screen, picked by its key.
+_Avoid_: Option, version
+
+**State simulation**:
+A dev-only override that makes the app show a condition, such as offline or a failed data update, that is not really happening.
+_Avoid_: Mock state, fake mode
+
+**Dev flag**:
+A dev-only switch that makes an unfinished, otherwise unreachable feature reachable in dev mode.
+_Avoid_: Feature flag, toggle

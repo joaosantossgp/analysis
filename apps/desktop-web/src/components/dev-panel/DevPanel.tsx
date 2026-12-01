@@ -1,10 +1,9 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent } from "react";
 
-import { IconButton } from "@/components/ui/IconButton";
-import { Kbd } from "@/components/ui/Kbd";
 import { useGlobalHotkeys } from "@/lib/keyboard/useGlobalHotkeys";
 
+import { ContextHeader } from "./ContextHeader";
 import { devPanelOpenReducer, resolveDevPanelKey } from "./devPanelState";
 import { DEV_PANEL_SECTIONS } from "./sections";
 
@@ -30,7 +29,8 @@ function loadPosition(): Position | null {
 /**
  * Dev panel: a floating dot that opens the owner's dev functions. Dev mode
  * only; mounted through `./index`, which resolves to nothing in a production
- * build. Sections live in `./sections/*Section.tsx`.
+ * build. The body is a control sheet: the context header, then one row per
+ * section in `./sections/*Section.tsx`.
  */
 export function DevPanel({ defaultOpen = false }: { defaultOpen?: boolean }) {
   const [open, dispatch] = useReducer(devPanelOpenReducer, defaultOpen);
@@ -157,7 +157,7 @@ export function DevPanel({ defaultOpen = false }: { defaultOpen?: boolean }) {
             position: "absolute",
             [alignLeft ? "left" : "right"]: 0,
             [below ? "top" : "bottom"]: DOT + GAP,
-            width: `min(380px, calc(100vw - ${2 * MARGIN}px))`,
+            width: `min(420px, calc(100vw - ${2 * MARGIN}px))`,
             maxHeight,
             overflow: "auto",
             background: "var(--color-surface-2)",
@@ -166,23 +166,7 @@ export function DevPanel({ defaultOpen = false }: { defaultOpen?: boolean }) {
             boxShadow: "var(--shadow-overlay)",
           }}
         >
-          <div className="flex items-center gap-2 px-3 py-2">
-            <h2 className="text-sm font-semibold" style={{ color: "var(--color-text-primary)", margin: 0 }}>
-              Dev panel
-            </h2>
-            <span
-              className="rounded-sm border px-1 font-mono text-2xs uppercase tracking-wider"
-              style={{ borderColor: "var(--color-border-strong)", color: "var(--color-text-tertiary)" }}
-            >
-              Dev mode only
-            </span>
-            <span className="ml-auto flex items-center gap-2">
-              <Kbd>Ctrl+Shift+D</Kbd>
-              <IconButton aria-label="Close dev panel" title="Close (Esc)" onClick={() => dispatch("close")}>
-                ×
-              </IconButton>
-            </span>
-          </div>
+          <ContextHeader closePanel={() => dispatch("close")} />
           {DEV_PANEL_SECTIONS.map(({ id, Component }) => (
             <Component key={id} closePanel={() => dispatch("close")} />
           ))}

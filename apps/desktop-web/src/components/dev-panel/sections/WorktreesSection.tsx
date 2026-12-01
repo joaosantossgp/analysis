@@ -3,16 +3,15 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { StateBanner } from "@/components/feedback/StateBanner";
 import { Button } from "@/components/ui/Button";
+import { Select } from "@/components/ui/Select";
 import { DEV_WORKTREES_QUERY_KEY, fetchDevWorktrees, switchDevWorktree } from "@/lib/api/devPanel";
 import type { DevInstallProgress, DevNoticeDetail, DevWorktree } from "@/lib/bridge/types.dev";
 
-import { SectionFrame, Tag } from "../SectionFrame";
+import { SectionFrame } from "../SectionFrame";
 import type { DevPanelSection } from "../sections";
 
 export const INSTALL_DURATION = "about 1-2 minutes";
 
-/** The list scrolls past this height so the sections below stay in reach at laptop height (1366x768). */
-const LIST_MAX_HEIGHT = 200;
 /** How often the list is read again while an install runs, for its current step. */
 const INSTALL_POLL_MS = 1000;
 
@@ -31,68 +30,84 @@ function useElapsedSeconds(startedAt: number): number {
   return Math.max(0, Math.floor(now / 1000 - startedAt));
 }
 
-type RowProps = {
-  worktree: DevWorktree;
+/** One option of the worktree select: name, branch and what sets it apart. */
+function optionLabel(worktree: DevWorktree): string {
+  const flags = [
+    worktree.isolated_data ? "isolated data" : null,
+    worktree.dependency_differences.length > 0 ? "dependencies differ" : null,
+  ].filter(Boolean);
+  return `${worktree.name} — ${worktree.branch ?? "Detached HEAD"}${flags.length > 0 ? ` (${flags.join(", ")})` : ""}`;
+}
+
+/** What switching to the chosen worktree means: its data and its dependencies. */
+function switchNote(worktree: DevWorktree): string | null {
+  const differences = worktree.dependency_differences;
+  const notes = [
+    worktree.isolated_data ? "Runs on isolated dev data." : null,
+    differences.length > 0
+      ? `${
+          worktree.installs_needed.length > 0
+            ? `Switching installs its own dependencies first (${INSTALL_DURATION}).`
+            : "Runs on its own installed dependencies."
+        } Differs: ${differences.join(", ")}.`
+      : null,
+  ].filter(Boolean);
+  return notes.length > 0 ? notes.join(" ") : null;
+}
+
+type PickerProps = {
+  others: DevWorktree[];
   supervised: boolean;
   /** A switch or install is under way: no second one. */
   busy: boolean;
   onSwitch: (worktree: DevWorktree) => void;
 };
 
-function WorktreeRow({ worktree, supervised, busy, onSwitch }: RowProps) {
-  const differences = worktree.dependency_differences;
-  const installs = worktree.installs_needed;
+function WorktreePicker({ others, supervised, busy, onSwitch }: PickerProps) {
+  const [picked, setPicked] = useState<string | null>(null);
+  const chosen = others.find((worktree) => worktree.path === picked) ?? others[0];
+  const installs = chosen.installs_needed;
   const installing = installs.length > 0;
+  const note = switchNote(chosen);
   return (
-    <li className="flex items-start gap-2 py-1" style={{ borderTop: "1px solid var(--color-border-subtle)" }}>
-      <div className="min-w-0 flex-1">
-        <div className="font-mono text-sm" style={{ color: "var(--color-text-primary)", overflowWrap: "anywhere" }}>
-          {worktree.name}
-          {worktree.is_main_checkout ? <Tag color="var(--color-text-secondary)">Main checkout</Tag> : null}
-          {worktree.active ? <Tag color="var(--color-action-primary)">Active</Tag> : null}
-          {worktree.isolated_data ? (
-            <Tag color="var(--color-state-warn)">
-              <span aria-hidden="true">▲</span>
-              Isolated data
-            </Tag>
-          ) : null}
-          {differences.length > 0 ? (
-            <Tag color="var(--color-state-warn)">
-              <span aria-hidden="true">●</span>
-              Dependencies differ
-            </Tag>
-          ) : null}
-        </div>
-        <div className="font-mono text-2xs" style={{ color: "var(--color-text-tertiary)", overflowWrap: "anywhere" }}>
-          {worktree.branch ?? "Detached HEAD"}
-        </div>
-        {differences.length > 0 ? (
-          <div className="text-2xs" style={{ color: "var(--color-text-secondary)" }}>
-            {installing
-              ? `Switching installs its own dependencies first (${INSTALL_DURATION}).`
-              : "Runs on its own installed dependencies."}{" "}
-            Differs: {differences.join(", ")}.
-          </div>
-        ) : null}
-      </div>
-      {worktree.active ? null : (
+    <>
+      <div className="flex items-center gap-1.5">
+        <Select
+          aria-label="Worktree to switch to"
+          value={chosen.path}
+          disabled={busy}
+          onChange={(event) => setPicked(event.target.value)}
+          style={{ fontSize: "var(--text-sm)", padding: "3px 6px", minWidth: 0 }}
+        >
+          {others.map((worktree) => (
+            <option key={worktree.path} value={worktree.path}>
+              {optionLabel(worktree)}
+            </option>
+          ))}
+        </Select>
         <Button
-          size="xs"
+          variant="primary"
           disabled={!supervised || busy}
           title={
             !supervised
               ? "No dev supervisor: switching is unavailable."
               : installing
-                ? `Installs ${installs.join(" and ")} for ${worktree.name} (${INSTALL_DURATION}), then reopens the window on it`
-                : `Reopen the window running ${worktree.name}`
+                ? `Installs ${installs.join(" and ")} for ${chosen.name} (${INSTALL_DURATION}), then reopens the window on it`
+                : `Reopen the window running ${chosen.name}`
           }
-          aria-label={installing ? `Install dependencies and switch to ${worktree.name}` : `Switch to ${worktree.name}`}
-          onClick={() => onSwitch(worktree)}
+          aria-label={installing ? `Install dependencies and switch to ${chosen.name}` : `Switch to ${chosen.name}`}
+          onClick={() => onSwitch(chosen)}
+          style={{ flexShrink: 0 }}
         >
           {installing ? "Install & switch" : "Switch"}
         </Button>
-      )}
-    </li>
+      </div>
+      {note ? (
+        <p className="text-sm" style={{ margin: 0, color: "var(--color-text-secondary)" }}>
+          {note}
+        </p>
+      ) : null}
+    </>
   );
 }
 
@@ -170,16 +185,10 @@ function WorktreesSection() {
   const reopening =
     switching.isSuccess && (!switching.data.installing || (install === null && !list.data?.notice_detail));
   const current = list.data?.worktrees.find((worktree) => worktree.active)?.name;
+  const others = list.data?.worktrees.filter((worktree) => !worktree.active) ?? [];
 
   return (
-    <SectionFrame
-      title="Worktrees"
-      action={
-        <Button variant="ghost" size="xs" onClick={() => void list.refetch()} disabled={list.isFetching || install !== null}>
-          {list.isFetching && install === null ? "Refreshing…" : "Refresh"}
-        </Button>
-      }
-    >
+    <SectionFrame title="Worktree">
       {list.isPending ? (
         <StateBanner variant="loading" size="dense" title="Listing worktrees…" />
       ) : list.isError ? (
@@ -205,33 +214,32 @@ function WorktreesSection() {
           ) : null}
           {list.data.worktrees.length === 0 ? (
             <StateBanner variant="empty" size="dense" title="Git listed no worktrees." />
+          ) : others.length === 0 ? (
+            <p className="pt-1 text-sm" style={{ margin: 0, color: "var(--color-text-secondary)" }}>
+              No other worktree.
+            </p>
           ) : (
-            <ul className="flex flex-col" style={{ margin: 0, padding: 0, listStyle: "none", maxHeight: LIST_MAX_HEIGHT, overflowY: "auto" }}>
-              {list.data.worktrees.map((worktree) => (
-                <WorktreeRow
-                  key={worktree.path}
-                  worktree={worktree}
-                  supervised={list.data.supervised}
-                  busy={switching.isPending || install !== null || reopening}
-                  onSwitch={(chosen) => switching.mutate(chosen)}
-                />
-              ))}
-            </ul>
+            <WorktreePicker
+              others={others}
+              supervised={list.data.supervised}
+              busy={switching.isPending || install !== null || reopening}
+              onSwitch={(chosen) => switching.mutate(chosen)}
+            />
           )}
           {!list.data.supervised ? (
-            <p className="text-xs" style={{ margin: 0, color: "var(--color-text-secondary)" }}>
+            <p className="text-sm" style={{ margin: 0, color: "var(--color-text-secondary)" }}>
               No dev supervisor: switching is unavailable.
             </p>
           ) : null}
         </>
       )}
       {switching.isPending || reopening ? (
-        <p className="text-xs" role="status" style={{ color: "var(--color-text-secondary)", margin: 0 }}>
+        <p className="text-sm" role="status" style={{ color: "var(--color-text-secondary)", margin: 0 }}>
           {switching.isPending ? `Switching to ${target}…` : `Switching to ${target}: the window reopens there.`}
         </p>
       ) : null}
       {switching.error ? (
-        <p className="text-xs" role="alert" style={{ color: "var(--color-state-err)", margin: 0 }}>
+        <p className="text-sm" role="alert" style={{ color: "var(--color-state-err)", margin: 0 }}>
           ! {switching.error.message}
         </p>
       ) : null}
@@ -239,4 +247,4 @@ function WorktreesSection() {
   );
 }
 
-export const section: DevPanelSection = { id: "worktrees", order: 150, Component: WorktreesSection };
+export const section: DevPanelSection = { id: "worktrees", order: 100, Component: WorktreesSection };

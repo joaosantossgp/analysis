@@ -39,12 +39,19 @@ function renderWith(list: Partial<DevWorktreeList> = {}): string {
   return render(queryClient);
 }
 
-const OWN = MOCK_DEV_WORKTREES[2];
+const [MAIN, ISOLATED, OWN, DETACHED] = MOCK_DEV_WORKTREES;
 
-/** The `<li>` of one worktree. */
-function row(html: string, name: string): string {
-  const match = html.match(new RegExp(`<li[^>]*>(?:(?!</li>).)*?${name}(?:(?!</li>).)*</li>`));
-  if (!match) throw new Error(`no row for ${name}`);
+/** The `<option>` of one worktree. */
+function option(html: string, name: string): string {
+  const match = html.match(new RegExp(`<option[^>]*>[^<]*${name}[^<]*</option>`));
+  if (!match) throw new Error(`no option for ${name}`);
+  return match[0];
+}
+
+/** The opening tag of the switch button. */
+function switchButton(html: string): string {
+  const match = html.match(/<button[^>]*aria-label="(?:Switch to|Install dependencies and switch to) [^"]*"[^>]*>/);
+  if (!match) throw new Error("no switch button");
   return match[0];
 }
 
@@ -55,52 +62,49 @@ afterEach(() => {
 });
 
 describe("dev panel worktrees section", () => {
-  it("lists every worktree with its branch, main checkout first", () => {
+  it("offers every other worktree with its branch, in git order", () => {
     const html = renderWith();
 
-    const names = MOCK_DEV_WORKTREES.map((worktree) => html.indexOf(worktree.name));
-    expect(names.every((position) => position >= 0)).toBe(true);
+    const names = [ISOLATED, OWN, DETACHED].map((worktree) => html.indexOf(option(html, worktree.name)));
     expect([...names].sort((a, b) => a - b)).toEqual(names);
-    expect(row(html, "analisys")).toContain("Main checkout");
-    expect(row(html, "610-dev-panel")).toContain("feat/610-dev-panel");
-    expect(row(html, "review-pr-640")).toContain("Detached HEAD");
+    expect(html).not.toMatch(/<option[^>]*>analisys/);
+    expect(option(html, "610-dev-panel")).toContain("feat/610-dev-panel");
+    expect(option(html, "review-pr-640")).toContain("Detached HEAD");
   });
 
-  it("marks the active worktree and gives it no switch button", () => {
-    const active = row(renderWith(), "analisys");
+  it("flags isolated dev data and switches to the chosen worktree", () => {
+    const html = renderWith();
 
-    expect(active).toContain("Active");
-    expect(active).not.toContain("Switch to analisys");
+    expect(option(html, "610-dev-panel")).toContain("isolated data");
+    expect(html).toContain("Runs on isolated dev data.");
+    expect(switchButton(html)).toContain('aria-label="Switch to 610-dev-panel"');
+    expect(switchButton(html)).not.toContain("disabled");
   });
 
-  it("flags isolated dev data and lets a matching worktree be switched to", () => {
-    const isolated = row(renderWith(), "610-dev-panel");
+  it("offers to install the dependencies of a chosen worktree whose dependencies differ, and says how long it takes", () => {
+    const html = renderWith({ worktrees: [MAIN, OWN, ISOLATED, DETACHED] });
 
-    expect(isolated).toContain("Isolated data");
-    expect(isolated).toMatch(/<button(?![^>]*disabled)[^>]*aria-label="Switch to 610-dev-panel"/);
-  });
-
-  it("offers to install the dependencies of a worktree whose dependencies differ, and says how long it takes", () => {
-    const differs = row(renderWith(), "612-own-dependencies");
-
-    expect(differs).toContain("Dependencies differ");
-    expect(differs).toContain(`Switching installs its own dependencies first (${INSTALL_DURATION}).`);
-    expect(differs).toContain("requirements.txt, apps/desktop-web/package-lock.json");
-    expect(differs).toMatch(
+    expect(option(html, "612-own-dependencies")).toContain("dependencies differ");
+    expect(html).toContain(`Switching installs its own dependencies first (${INSTALL_DURATION}).`);
+    expect(html).toContain("requirements.txt, apps/desktop-web/package-lock.json");
+    expect(html).toMatch(
       /<button(?![^>]*disabled)[^>]*aria-label="Install dependencies and switch to 612-own-dependencies"[^>]*>Install &amp; switch</,
     );
-    expect(differs).not.toContain("later version");
+    expect(html).not.toContain("later version");
   });
 
   it("switches right away to a worktree whose own dependencies are already installed", () => {
-    const html = renderWith({
-      worktrees: MOCK_DEV_WORKTREES.map((worktree) => (worktree === OWN ? { ...worktree, installs_needed: [] } : worktree)),
-    });
-    const differs = row(html, "612-own-dependencies");
+    const html = renderWith({ worktrees: [MAIN, { ...OWN, installs_needed: [] }, ISOLATED, DETACHED] });
 
-    expect(differs).toContain("Dependencies differ");
-    expect(differs).toContain("Runs on its own installed dependencies.");
-    expect(differs).toMatch(/<button(?![^>]*disabled)[^>]*aria-label="Switch to 612-own-dependencies"[^>]*>Switch</);
+    expect(html).toContain("Runs on its own installed dependencies.");
+    expect(html).toMatch(/<button(?![^>]*disabled)[^>]*aria-label="Switch to 612-own-dependencies"[^>]*>Switch</);
+  });
+
+  it("says so when there is no other worktree", () => {
+    const html = renderWith({ worktrees: [MAIN] });
+
+    expect(html).toContain("No other worktree.");
+    expect(html).not.toContain("<select");
   });
 
   it("shows the install's current step and elapsed time, and holds every switch meanwhile", () => {
@@ -113,8 +117,8 @@ describe("dev panel worktrees section", () => {
     expect(html).toContain("1:15 elapsed");
     expect(html).toContain("The window stays on analisys and reopens on 612-own-dependencies");
     expect(html).toMatch(/role="status"/);
-    expect(row(html, "610-dev-panel")).toMatch(/<button[^>]*disabled=""/);
-    expect(row(html, "612-own-dependencies")).toMatch(/<button[^>]*disabled=""/);
+    expect(html).toMatch(/<select[^>]*disabled=""/);
+    expect(switchButton(html)).toContain('disabled=""');
   });
 
   it("shows the failed command and the end of its output after a failed install", () => {
@@ -130,7 +134,7 @@ describe("dev panel worktrees section", () => {
     expect(html).toContain("npm.cmd ci");
     expect(html).toContain("(exit code 1)");
     expect(html).toMatch(/<pre[^>]*aria-label="Output of the failed install"[^>]*>npm ERR! code ETARGET\nnpm ERR! notarget left-pad@99<\/pre>/);
-    expect(row(html, "612-own-dependencies")).toMatch(/<button(?![^>]*disabled)[^>]*aria-label="Install dependencies/);
+    expect(switchButton(html)).not.toContain("disabled");
   });
 
   it("formats elapsed seconds as minutes and seconds", () => {
@@ -141,7 +145,7 @@ describe("dev panel worktrees section", () => {
     const html = renderWith({ supervised: false });
 
     expect(html).toContain("No dev supervisor: switching is unavailable.");
-    expect(row(html, "610-dev-panel")).toMatch(/<button[^>]*disabled=""/);
+    expect(switchButton(html)).toContain('disabled=""');
   });
 
   it("shows why the last switch did not happen", () => {
