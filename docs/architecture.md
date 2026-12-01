@@ -85,7 +85,7 @@ does not introduce a public cancellation API for persistent jobs.
 
 ## Active Routes
 
-Verified on 2026-11-16 against [App.tsx:108](../apps/desktop-web/src/App.tsx#L108),
+Verified on 2026-11-16 against [App.tsx:105](../apps/desktop-web/src/App.tsx#L105),
 [ModuleNav.tsx:16](../apps/desktop-web/src/components/shell/ModuleNav.tsx#L16) and
 [SubNav.tsx:16](../apps/desktop-web/src/components/shell/SubNav.tsx#L16).
 The HashRouter paths below appear after `#` in the desktop URL. Primary
@@ -121,14 +121,12 @@ Assets & Mapping and Indicator Sources are exported from
 [CountryKpisPage.tsx:109](../apps/desktop-web/src/routes/CountryKpisPage.tsx#L109),
 but their owning workspaces are Companies and Settings, respectively.
 
-Developer surfaces are outside primary navigation: `/dev/data-ops` requires a
-DEV build and `localStorage.cvm_dev_tools = "1"`
-([page gate](../apps/desktop-web/src/routes/DevDataOpsPage.tsx#L15)), which
-the dev panel's link sets. The [dev panel](dev-runtime-and-data-paths.md#dev-panel)
-is mounted at the app shell in DEV builds only
-([shell mount](../apps/desktop-web/src/components/dev-panel/index.ts));
-`/dev/design-system` is registered only in DEV builds
-([route registration](../apps/desktop-web/src/App.tsx#L159)).
+Developer surfaces are outside primary navigation. The
+[dev panel](dev-runtime-and-data-paths.md#dev-panel) is mounted at the app shell
+in DEV builds only ([shell mount](../apps/desktop-web/src/components/dev-panel/index.ts))
+and holds the data tools (simulated data updates, resets, small setup, job
+inspector); `/dev/design-system` is registered only in DEV builds
+([route registration](../apps/desktop-web/src/App.tsx#L153)).
 
 ### Compatibility routes
 

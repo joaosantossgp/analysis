@@ -391,11 +391,11 @@ export interface BridgeApi {
   apply_update(params?: Record<string, unknown>): Promise<{ started: boolean; error?: string }>;
   get_update_progress(params?: Record<string, unknown>): Promise<UpdateProgressStatus>;
   snooze_update(params?: Record<string, unknown>): Promise<{ ok: boolean; error?: string }>;
-  // Dev tools — only callable from /dev/data-ops (DEV build + flag)
+  // Dev tools: the dev panel's Data update row (DEV build only)
   dev_reset_universe(params?: Record<string, unknown>): Promise<{ ok: boolean; error?: string }>;
   dev_reset_jobs(params?: Record<string, unknown>): Promise<{ ok: boolean; error?: string }>;
   dev_simulate_refresh(params: { mode: "success" | "partial" | "fail" | "slow" }): Promise<{ ok: boolean; mode: string; job_id?: string; error?: string }>;
-  dev_start_small_setup(params?: { count?: number }): Promise<{ status: string; job_id?: string; message?: string }>;
+  dev_start_small_setup(params?: { count?: number }): Promise<{ status: string; job_id?: string; message?: string; error?: string }>;
   dev_get_raw_state(params?: Record<string, unknown>): Promise<{ app_settings?: Array<{ key: string; value: string | null; updated_at: string | null }>; refresh_jobs?: Array<Record<string, unknown>>; error?: string }>;
   // Dev panel: dev mode only, refused in the packaged app (types.dev.ts)
   dev_get_context(params?: Record<string, unknown>): Promise<DevContextResponse>;
