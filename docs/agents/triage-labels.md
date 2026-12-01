@@ -34,7 +34,9 @@ merge publishes ([ADR 0011](../decisions/0011-build-once-publications-and-update
 - **Large implementations:** only the ticket that makes the work reachable in
   the app carries `ships:release`. Earlier parts carry `ships:none` and must stay
   unreachable in the app until that ticket lands; the PR template asks the
-  author to confirm this and `/ponytail-review` checks it.
+  author to confirm this and `/ponytail-review` checks it. A
+  [dev flag](../dev-runtime-and-data-paths.md#dev-flags) makes such a part
+  reachable in dev mode only.
 - **PR check:** `.github/workflows/pr-issue-guardrails.yml` resolves a PR's class
   as the highest label among the issues it closes
   (`hotfix` > `release` > `pre` > `none`) and fails when no closed issue has

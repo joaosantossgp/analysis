@@ -475,6 +475,7 @@ with its label, its state and its main action in place; details stay in folds.
 | Worktree | A select of the other git worktrees (branch, isolated data, dependencies differ) and "Switch" / "Install & switch", which installs the worktree's own dependencies first when they differ (current step and elapsed time; a failed install shows its command and output). See [worktree switch](#worktree-switch). Disabled without the dev supervisor. |
 | Prototype | The [UI prototypes](agents/skills.md#ui-prototypes) registered in the running worktree's code (`<Screen>.prototype.ts` files, found by [`src/lib/prototypes.ts`](../apps/desktop-web/src/lib/prototypes.ts)): a select of them, ‹ › to open the prototype's route on the previous / next variant, the active variant (opens the route on it) and the prototype's question. The choice is kept per prototype in local storage (`cvm_prototype_variant.<id>`), so it survives reloads and route changes; the screen reads it with `usePrototypeVariant`. Without a registered prototype the row says how to add one. |
 | Simulate | One toggle chip per [state simulation](#state-simulations) (Offline, Data update fails, App update available, First run, Stale data); hovering a chip shows what it does. While any is on, the status strip names them ("▲ Simulating: Offline"). |
+| Dev flags | One toggle chip per [dev flag](#dev-flags) declared in [`src/lib/devFlags.ts`](../apps/desktop-web/src/lib/devFlags.ts); hovering a chip shows its owning issue. A flag stays on across reloads and restarts until turned off; while any is on, the status strip names them ("▲ Dev flags: …"). Without a declared flag the row says how to declare one. |
 | Data update | "Simulate:" Success / Partial / Failed / Slow adds synthetic refresh jobs that end that way (Slow moves through every stage in about 14 seconds); "Reset universe" deletes the `company_universe` rows and "Reset jobs" the `refresh_jobs` and `company_refresh_status` rows of the window's database, with no confirmation; "Setup" with 1-10 companies refreshes missing data for the first N companies already in the local database. The outcome or error shows under the buttons. The **Job inspector** fold lists the last 30 refresh jobs (state, stage, company, progress, error) and the `app_settings` rows, read again every 2 seconds only while the fold is open. |
 | Dev data | The **Data paths, backups and delete** fold: size, path and backup of the database, the downloaded CVM files and everything, with "Move to backup", "Restore backup" and "Delete" for each. The outcome of the last action stays visible outside the fold. See [dev data actions](#dev-data-actions). |
 | Tools | Link to the design system page. |
@@ -551,6 +552,34 @@ answer. Screens and API facades are unchanged.
   an app restart or reload turns every simulation off.
 - **Dev builds only.** `callBridge` and the status strip use them only when
   `import.meta.env.DEV`; a production build contains none of this code.
+
+### Dev flags
+
+A **dev flag** makes an unfinished, otherwise unreachable part of a large
+implementation reachable in dev mode. Such a part carries `ships:none` and must
+stay unreachable in the app until its `ships:release` ticket lands
+([shipping class](agents/triage-labels.md#shipping-class)); a dev flag lets the
+owner reach it in the meantime.
+
+1. Declare the flag in `DEV_FLAGS` in
+   [`apps/desktop-web/src/lib/devFlags.ts`](../apps/desktop-web/src/lib/devFlags.ts):
+   `{ id, label, issue }`, where `issue` is the GitHub issue that owns the
+   unfinished feature.
+2. Gate every way in (route, menu entry, command, button) on
+   `useDevFlag(id)` from
+   [`src/hooks/useDevFlag.ts`](../apps/desktop-web/src/hooks/useDevFlag.ts).
+3. Turn it on from the dev panel's **Dev flags** row.
+4. The `ships:release` ticket removes the flag and its checks, which makes the
+   feature reachable.
+
+- **Kept until turned off.** On/off lives in local storage
+  (`cvm_dev_flag.<id>`), so a flag survives reloads and app restarts. A stored
+  flag that is no longer declared reads off.
+- **Never mistaken for real.** While any flag is on, the status strip badge
+  names it ("▲ Dev flags: …", after any "Simulating: …").
+- **Dev builds only.** `useDevFlag` is always false when
+  `import.meta.env.DEV` is false, so a production build has no flag state or
+  flag UI, and the gated feature stays unreachable.
 
 ### Dev data actions
 

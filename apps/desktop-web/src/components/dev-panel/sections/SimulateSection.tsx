@@ -4,6 +4,7 @@ import { activeSimulations, setSimulation, SIMULATIONS, useActiveSimulations } f
 
 import { SectionFrame } from "../SectionFrame";
 import type { DevPanelSection } from "../sections";
+import { ToggleChip } from "../ToggleChip";
 
 /** Turns a state simulation on or off and refetches open screens, so they follow without a restart. */
 export function toggleSimulation(client: QueryClient, id: string): void {
@@ -18,25 +19,15 @@ function SimulateSection() {
     <SectionFrame title="Simulate">
       <div className="flex flex-wrap gap-1">
         {SIMULATIONS.map((simulation) => {
-          const on = active.includes(simulation.id);
           return (
-            <button
+            <ToggleChip
               key={simulation.id}
-              type="button"
-              aria-pressed={on}
+              on={active.includes(simulation.id)}
               title={simulation.hint}
               onClick={() => toggleSimulation(client, simulation.id)}
-              className="rounded-full px-2.5 text-sm"
-              style={{
-                lineHeight: "22px",
-                cursor: "pointer",
-                border: `1px solid ${on ? "var(--color-action-primary)" : "var(--color-border-default)"}`,
-                background: on ? "var(--color-action-primary)" : "transparent",
-                color: on ? "var(--color-text-inverse)" : "var(--color-text-primary)",
-              }}
             >
               {simulation.label}
-            </button>
+            </ToggleChip>
           );
         })}
       </div>
