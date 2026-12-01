@@ -1,19 +1,16 @@
 # Project Status
 
-Current snapshot, updated when release state, active work or a major decision changes.
+Current snapshot, updated when active work or a major decision changes.
 Keep detail in the owning contract or dated evidence. Last updated: 2026-12-01.
 
 ## Version and releases
 
-- Latest release: `v0.30.3` (2026-11-27, promoted from the pre-release of the
-  same day; ships `CVMAnalytics-Setup.exe`). Pre-releases on 2026-11-27:
-  `v0.30.0` (first publication under ADR 0011, owner-approved after packaged
-  checks), `v0.30.1` (no approval: no risk paths), `v0.30.2` (owner-approved:
-  updater fix #671), `v0.30.3` (no approval). Previous release `v0.29.2`
-  (2026-07-09). Packaged evidence: #633.
-- Latest pre-release: `v0.30.4` (2026-12-01, owner-approved: risk paths from
-  retiring the external PostgreSQL path, #682/#683; not checked in the packaged
-  app).
+- Versions are not recorded here (#686): the build-once workflow decides each
+  number after merge, so any copy in this file goes stale. Current releases and
+  pre-releases, with dates and notes, are on
+  [GitHub Releases](https://github.com/joaosantossgp/analysis/releases)
+  (`gh release list --limit 5`). Packaged evidence for the first ADR 0011
+  publication: #633.
 - The version is stamped into each publication at build time;
   `desktop/__version__.py` is the source-tree fallback only.
 - Publishing follows [ADR 0011](decisions/0011-build-once-publications-and-update-channels.md)

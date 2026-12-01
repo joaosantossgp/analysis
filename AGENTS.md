@@ -5,8 +5,8 @@ in the linked docs. English-only.
 
 ## 1. Start here
 
-- Read this file once per session, `docs/STATUS.md` for current version/state/active
-  work, `README.md` ("Canonical Documentation") as doc index, and
+- Read this file once per session, `docs/STATUS.md` for current state/active
+  work (versions: `gh release list --limit 5`), `README.md` ("Canonical Documentation") as doc index, and
   `docs/reference/repository-map.md` for paths and what is historical.
 - Docs marked withdrawn, historical, or superseded, and `docs/archive/`, are
   reference only, not active contracts.
@@ -117,8 +117,9 @@ work, PRs deliver it.
   mode the window runs) is free to run anytime. Both exit 1 with the reason
   when no dev mode is running (`docs/dev-runtime-and-data-paths.md#agent-command`).
 - **Plans & status:** `docs/superpowers/` working files are git-ignored; the
-  GitHub issue is the spec of record. Update `docs/STATUS.md` when version,
-  release state, active work, or a major decision changes.
+  GitHub issue is the spec of record. Update `docs/STATUS.md` when active
+  work or a major decision changes; never record version numbers there (GitHub
+  Releases owns them).
 
 ### Skill tracks (choose the smallest track that fits)
 
