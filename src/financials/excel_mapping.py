@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -310,6 +311,122 @@ def ensure_excel_mapping_tables_for_connection(conn: Any) -> None:
     )
 
 
+# The ADR 0012 shape of the tables above (analyst work): STRICT, declared keys, overrides keyed by
+# cd_cvm with the period label split (a null year and period is today's GLOBAL: every period).
+# Aliases and overrides name a model target, which may exist only in code (the system default), so
+# target_id has no key. No migration creates these yet: the cutover (#728) replaces the tables
+# above with them, and the upgrade (#727) fills them with copy_excel_mappings.
+EXCEL_MAPPING_TABLES_ADR_0012 = (
+    """CREATE TABLE excel_mapping_presets (
+        preset_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT,
+        origin TEXT NOT NULL,
+        default_mapping_version TEXT NOT NULL,
+        sector_tags TEXT NOT NULL DEFAULT '[]',
+        notes TEXT,
+        validation_status TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    ) STRICT""",
+    """CREATE TABLE excel_mapping_entries (
+        preset_id TEXT NOT NULL REFERENCES excel_mapping_presets (preset_id) ON DELETE CASCADE,
+        target_id TEXT NOT NULL,
+        target_label TEXT NOT NULL,
+        group_name TEXT NOT NULL,
+        statement_type TEXT NOT NULL,
+        display_order INTEGER NOT NULL,
+        indent_level INTEGER NOT NULL DEFAULT 0,
+        required INTEGER NOT NULL DEFAULT 0 CHECK (required IN (0, 1)),
+        operation TEXT NOT NULL,
+        is_subtotal INTEGER NOT NULL DEFAULT 0 CHECK (is_subtotal IN (0, 1)),
+        PRIMARY KEY (preset_id, target_id)
+    ) STRICT""",
+    """CREATE TABLE excel_mapping_sources (
+        preset_id TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        statement_type TEXT NOT NULL,
+        line_id_base TEXT NOT NULL,
+        cd_conta TEXT,
+        label_snapshot TEXT,
+        sign INTEGER NOT NULL DEFAULT 1 CHECK (sign IN (-1, 1)),
+        PRIMARY KEY (preset_id, target_id, position),
+        FOREIGN KEY (preset_id, target_id)
+            REFERENCES excel_mapping_entries (preset_id, target_id) ON DELETE CASCADE
+    ) STRICT""",
+    """CREATE TABLE excel_mapping_company_defaults (
+        cd_cvm INTEGER PRIMARY KEY REFERENCES companies (cd_cvm),
+        preset_id TEXT NOT NULL REFERENCES excel_mapping_presets (preset_id),
+        updated_at TEXT NOT NULL
+    ) STRICT""",
+    """CREATE TABLE excel_mapping_aliases (
+        target_id TEXT NOT NULL,
+        normalized_phrase TEXT NOT NULL,
+        match_type TEXT NOT NULL,
+        scope TEXT NOT NULL DEFAULT 'global',
+        PRIMARY KEY (target_id, normalized_phrase)
+    ) STRICT""",
+    """CREATE TABLE excel_mapping_overrides (
+        cd_cvm INTEGER NOT NULL REFERENCES companies (cd_cvm),
+        target_id TEXT NOT NULL,
+        fiscal_year INTEGER,
+        period TEXT CHECK (period IN ('Q1', 'Q2', 'Q3', 'Q4', 'FY')),
+        source_code TEXT NOT NULL,
+        source_desc TEXT,
+        sign INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL,
+        CHECK ((fiscal_year IS NULL) = (period IS NULL))
+    ) STRICT""",
+    # One override per company, target and period; STRICT keys cannot hold the null of GLOBAL.
+    """CREATE UNIQUE INDEX idx_excel_mapping_overrides_company
+        ON excel_mapping_overrides (cd_cvm, target_id, ifnull(fiscal_year, 0), ifnull(period, ''))""",
+    "CREATE INDEX idx_excel_mapping_presets_name ON excel_mapping_presets (name)",
+    "CREATE INDEX idx_excel_mapping_sources_line ON excel_mapping_sources (statement_type, line_id_base)",
+    "CREATE INDEX idx_excel_mapping_aliases_target ON excel_mapping_aliases (target_id)",
+)
+_SAME_COLUMNS = ("excel_mapping_presets", "excel_mapping_entries", "excel_mapping_sources",
+                 "excel_mapping_company_defaults", "excel_mapping_aliases")
+
+
+def copy_excel_mappings(legacy: Any, target: Any) -> dict[str, int]:
+    """Copy every Excel mapping row of a current database into the ADR 0012 tables; rows copied per table.
+
+    ``legacy`` and ``target`` are connections; ``target`` is in a transaction its caller rolls back on error.
+    Raises ValueError, before anything commits, for a row the new tables cannot hold: an override period
+    label that is neither ``GLOBAL`` nor a period label, or a row the declared keys reject (a company not
+    in ``target``'s ``companies``, a source without its entry, a default naming a missing preset).
+    """
+    from sqlalchemy import inspect
+
+    from src.financials.financial_tables import label_year, period_code
+
+    present = set(inspect(legacy).get_table_names())
+    target.exec_driver_sql("PRAGMA defer_foreign_keys = ON")  # check every key once, below
+    counts = {}
+    for table in (*_SAME_COLUMNS, "excel_mapping_overrides"):
+        rows = [dict(row) for row in legacy.execute(text(f"SELECT * FROM {table}")).mappings()] if table in present else []
+        if table == "excel_mapping_overrides":
+            for row in rows:
+                label = row.pop("period_label")
+                row["cd_cvm"] = row.pop("company_id")
+                row["fiscal_year"], row["period"] = None, None  # GLOBAL: every period
+                if label != "GLOBAL":
+                    if not re.fullmatch(r"\d{4}|[1-4]Q\d{2}", label or ""):
+                        raise ValueError(f"excel_mapping_overrides: period label {label!r} is not GLOBAL or a period")
+                    row["fiscal_year"], row["period"] = label_year(label), period_code(label)
+        if rows:
+            columns = list(rows[0])
+            target.execute(text(f"INSERT INTO {table} ({', '.join(columns)}) "
+                                f"VALUES ({', '.join(':' + column for column in columns)})"), rows)
+        counts[table] = len(rows)
+    violations = [row for table in counts for row in target.exec_driver_sql(f"PRAGMA foreign_key_check({table})")]
+    if violations:
+        raise ValueError("rows the declared keys reject (table, rowid, parent): "
+                         + ", ".join(f"{table} {rowid} -> {parent}" for table, rowid, parent, _ in violations[:20]))
+    return counts
+
+
 def system_default_preset_summary(
     *,
     company_default: bool = False,
@@ -494,10 +611,7 @@ class ExcelMappingRepository:
                 text("DELETE FROM excel_mapping_entries WHERE preset_id = :preset_id"),
                 {"preset_id": preset_id},
             )
-            conn.execute(
-                text("DELETE FROM excel_mapping_presets WHERE preset_id = :preset_id"),
-                {"preset_id": preset_id},
-            )
+            # Updated in place, not deleted: company defaults reference the preset (ADR 0012 keys).
             conn.execute(
                 text(
                     """
@@ -511,6 +625,12 @@ class ExcelMappingRepository:
                         :default_mapping_version, :sector_tags, :notes,
                         :validation_status, :created_at, :updated_at
                     )
+                    ON CONFLICT (preset_id) DO UPDATE SET
+                        name = excluded.name, description = excluded.description,
+                        origin = excluded.origin, default_mapping_version = excluded.default_mapping_version,
+                        sector_tags = excluded.sector_tags, notes = excluded.notes,
+                        validation_status = excluded.validation_status,
+                        created_at = excluded.created_at, updated_at = excluded.updated_at
                     """
                 ),
                 {
