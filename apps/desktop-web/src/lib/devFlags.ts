@@ -17,4 +17,4 @@ export type DevFlag = {
   issue: number;
 };
 
-export const DEV_FLAGS: DevFlag[] = [];
+export const DEV_FLAGS: DevFlag[] = [{ id: "settings-v2", label: "Settings v2", issue: 701 }];

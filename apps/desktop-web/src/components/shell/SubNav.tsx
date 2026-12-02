@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { NavLink, useLocation, useParams } from "react-router-dom";
 
+import { useDevFlag } from "@/hooks/useDevFlag";
 import { SETTINGS_NAV_ITEMS } from "@/lib/settingsNav";
 
 /**
@@ -75,7 +76,9 @@ export function SubNav() {
     };
   }, []);
 
-  const tabs = subNavFor(pathname, params, activeUniverseId);
+  // Settings v2 (#701) is one screen with no tabs.
+  const settingsSheet = useDevFlag("settings-v2");
+  const tabs = settingsSheet && pathname.startsWith("/settings") ? [] : subNavFor(pathname, params, activeUniverseId);
 
   if (tabs.length === 0) {
     return (

@@ -35,6 +35,19 @@ Whether the local database holds usable statements for a given company and
 period.
 _Avoid_: coverage (for this meaning), health, gaps
 
+**Data source**:
+One origin of data the app stores locally (CVM statements, B3 sectors, market
+caps, ANEEL, ONS, CCEE files...), listed once in Settings with its status,
+settings and size on disk.
+_Avoid_: feed, connector (until a source is connected through one), integration
+
+**Source class**:
+How far a data source can be trusted as published: official (a regulator or the
+exchange), external (a public third-party dataset), unofficial (an unofficial
+API or page), or manual import (files the analyst brings). Always shown with the
+source, never mixed without a label.
+_Avoid_: source type, tier
+
 ### Analyst work
 
 **Coverage universe**:

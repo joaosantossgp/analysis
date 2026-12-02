@@ -3,7 +3,10 @@ import { Link, NavLink } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { PageHeader } from "@/components/PageHeader";
+import { queryState } from "@/components/settings/sheet/model";
+import { SettingsSheetScreen } from "@/components/settings/sheet/SettingsSheetScreen";
 import { UpdateChannelPanel } from "@/components/settings/UpdateChannelPanel";
+import { useDevFlag } from "@/hooks/useDevFlag";
 import { StateBanner } from "@/components/feedback/StateBanner";
 import { Panel } from "@/components/surface/Panel";
 import { Button } from "@/components/ui/Button";
@@ -83,6 +86,33 @@ export function SettingsModule({ section }: SettingsModuleProps) {
   const browserReason = result?.mode === "browser" ? result.reason : null;
   const loading = !bridgeReady || summaryQuery.isLoading;
   const navSection = getSettingsNavSection(section);
+  const sheet = useDevFlag("settings-v2");
+
+  const banners = (
+    <>
+      {browserReason ? <StateBanner variant="browser-only" message={browserReason} /> : null}
+      {summaryQuery.isError ? (
+        <StateBanner
+          variant="error"
+          title="Could not load Settings health"
+          message={summaryQuery.error instanceof Error ? summaryQuery.error.message : String(summaryQuery.error)}
+          onRetry={() => { void summaryQuery.refetch(); }}
+        />
+      ) : null}
+    </>
+  );
+
+  if (sheet) {
+    return (
+      <SettingsSheetScreen
+        section={section}
+        summary={summary}
+        summaryRead={queryState(summaryQuery, bridgeReady)}
+        bridgeReady={bridgeReady}
+        banners={banners}
+      />
+    );
+  }
 
   return (
     <section className="space-y-5">
@@ -96,15 +126,7 @@ export function SettingsModule({ section }: SettingsModuleProps) {
         }
       />
 
-      {browserReason ? <StateBanner variant="browser-only" message={browserReason} /> : null}
-      {summaryQuery.isError ? (
-        <StateBanner
-          variant="error"
-          title="Could not load Settings health"
-          message={summaryQuery.error instanceof Error ? summaryQuery.error.message : String(summaryQuery.error)}
-          onRetry={() => { void summaryQuery.refetch(); }}
-        />
-      ) : null}
+      {banners}
 
       <div className="grid gap-5 xl:grid-cols-[240px_minmax(0,1fr)]">
         <SettingsNav current={navSection} />
