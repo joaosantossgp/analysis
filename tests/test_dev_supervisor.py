@@ -526,7 +526,8 @@ def test_oversized_or_deeply_nested_request_files_are_reported_and_ignored(tmp_p
 
     assert len(messages) == 2
     assert "0-big.json" in messages[0] and "64 KB" in messages[0]
-    assert "1-deep.json" in messages[1] and "recursion" in messages[1]
+    # RecursionError wording differs across Python versions (3.14: "Stack overflow ..."), so match only the file.
+    assert "Ignored" in messages[1] and "1-deep.json" in messages[1]
     assert list(requests.iterdir()) == [], "bad requests are dropped, not retried"
 
 
