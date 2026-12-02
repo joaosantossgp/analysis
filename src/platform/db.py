@@ -18,13 +18,31 @@ from src.platform.settings import AppSettings, get_settings
 
 def build_engine(settings: AppSettings | None = None) -> Engine:
     cfg = settings or get_settings()
-    url = _resolve_url(cfg)
+    return create_sqlite_engine(_resolve_url(cfg))
+
+
+def create_sqlite_engine(url: str) -> Engine:
+    """The one factory for ``cvm_financials.db`` engines (ADR 0012 rule 7)."""
     if not url.startswith("sqlite"):
         # Never echo the URL: it may carry credentials.
         raise ValueError("DATABASE_URL must be a sqlite:/// URL; CVMAnalytics supports only SQLite.")
     engine = create_engine(url, connect_args={"check_same_thread": False})
+    event.listen(engine, "connect", _set_connection_pragmas)
     configure_sqlite_foreign_keys(engine)
     return engine
+
+
+def _set_connection_pragmas(dbapi_connection, _connection_record) -> None:
+    cursor = dbapi_connection.cursor()
+    try:
+        # busy_timeout first: switching a database to WAL waits for its lock.
+        cursor.execute("PRAGMA busy_timeout = 5000")
+        cursor.execute("PRAGMA journal_mode = WAL")
+        cursor.execute("PRAGMA synchronous = NORMAL")
+        cursor.execute("PRAGMA temp_store = MEMORY")
+        cursor.execute("PRAGMA cache_size = -64000")
+    finally:
+        cursor.close()
 
 
 def configure_sqlite_foreign_keys(engine: Engine) -> None:

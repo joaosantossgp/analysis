@@ -41,7 +41,10 @@ Keep detail in the owning contract or dated evidence. Last updated: 2026-12-02.
 - Financial database redesign (goal #717): the owner approved the direction on
   2026-12-02, as an exception to the storage-migration line above, for
   `cvm_financials.db` only. [ADR 0012](decisions/0012-financial-database-redesign.md)
-  is accepted and not yet implemented; tickets are under #717. Related bug: #716.
+  is accepted; tickets are under #717. Related bug: #716. #720 adds the single
+  engine factory and schema versioning on the current schema
+  ([Schema Versioning](architecture.md#schema-versioning)); modules that still
+  create tables lazily are left for #723. The rest is not yet implemented.
 - The [maintenance audit](research/2026-11-16-documentation-architecture-governance-audit.md)
   records the first round (#509-#511). Later CI/refactoring recommendations remain proposals.
 - Canonical company classification delivered (#516, #517-#525): one curated GICS
