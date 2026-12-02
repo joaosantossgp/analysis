@@ -703,89 +703,6 @@ class CoverageUniverseService:
                 }
             )
 
-    def _get_news_workload_for_universe(self, universe_id: str) -> dict[int, dict[str, Any]]:
-        """
-        Returns per-cd_cvm news workload from the local news database.
-        Uses a separate news engine; always local/offline — no network calls.
-        Falls back gracefully if tables do not exist or news DB is unavailable.
-
-        Returns:
-            dict mapping cd_cvm -> {article_count_30d, article_count_60d, article_count_90d,
-                                     latest_article_date, mapping_available}
-            On failure: {"_unavailable": True, "reason": str}
-        """
-        try:
-            from src.platform.settings import get_settings  # noqa: PLC0415
-            from src.news.schema import get_news_engine  # noqa: PLC0415
-            settings = get_settings()
-            news_engine = get_news_engine(settings)
-        except Exception as exc:
-            return {"_unavailable": True, "reason": f"news engine unavailable: {exc}"}
-
-        # Fetch all cd_cvm values in this universe to scope the news query
-        try:
-            with self.engine.connect() as conn:
-                cvm_rows = conn.execute(
-                    text("SELECT cd_cvm FROM universe_companies WHERE universe_id = :u_id"),
-                    {"u_id": universe_id}
-                ).fetchall()
-        except Exception as exc:
-            return {"_unavailable": True, "reason": f"failed reading universe companies: {exc}"}
-
-        if not cvm_rows:
-            return {}
-
-        cd_cvms = [row[0] for row in cvm_rows]
-        placeholders = ", ".join(str(c) for c in cd_cvms)
-
-        # Query news DB directly — separate SQLite file, no cross-DB join
-        # news_article_companies: (article_id, cd_cvm, match_method, match_reason, ...)
-        # news_articles: (article_id, published_at, ...)
-        try:
-            with news_engine.connect() as nconn:
-                rows = nconn.execute(
-                    text(
-                        f"""
-                        SELECT
-                            nac.cd_cvm,
-                            COUNT(DISTINCT CASE WHEN a.published_at >= datetime('now', '-30 days')
-                                               THEN a.article_id END) AS count_30d,
-                            COUNT(DISTINCT CASE WHEN a.published_at >= datetime('now', '-60 days')
-                                               THEN a.article_id END) AS count_60d,
-                            COUNT(DISTINCT CASE WHEN a.published_at >= datetime('now', '-90 days')
-                                               THEN a.article_id END) AS count_90d,
-                            MAX(a.published_at) AS latest_article_date
-                        FROM news_article_companies nac
-                        JOIN news_articles a ON a.article_id = nac.article_id
-                        WHERE nac.cd_cvm IN ({placeholders})
-                        GROUP BY nac.cd_cvm
-                        """
-                    )
-                ).fetchall()
-        except Exception as exc:
-            return {"_unavailable": True, "reason": f"news query failed: {exc}"}
-
-        result: dict[int, dict[str, Any]] = {}
-        for cd_cvm in cd_cvms:
-            result[cd_cvm] = {
-                "article_count_30d": 0,
-                "article_count_60d": 0,
-                "article_count_90d": 0,
-                "latest_article_date": None,
-                "mapping_available": False,
-            }
-        for row in rows:
-            cd_cvm = row[0]
-            if cd_cvm in result:
-                result[cd_cvm] = {
-                    "article_count_30d": row[1] or 0,
-                    "article_count_60d": row[2] or 0,
-                    "article_count_90d": row[3] or 0,
-                    "latest_article_date": row[4],
-                    "mapping_available": True,
-                }
-        return result
-
     def get_recommendation_summary(self, universe_id: str) -> dict[str, Any]:
         """
         Derives a recommendation package from existing priority scores.
@@ -1435,7 +1352,7 @@ class CoverageUniverseService:
         Batch reads — no N+1 per-company queries.
 
         Performance note: For universes of ~500 companies this runs 4 SQL queries
-        (company data batch, checklist batch, market cap batch, news batch) plus
+        (company data batch, checklist batch, market cap batch, liquidity batch) plus
         in-memory derivation. Expect ~200-500ms depending on disk speed.
         """
         self._ensure_schema()
@@ -1497,19 +1414,13 @@ class CoverageUniverseService:
             except Exception:
                 liq_map = {}
 
-        # --- 5. News workload batch (separate DB, local-only) ---
-        news_map = self._get_news_workload_for_universe(universe_id)
-        news_unavailable = isinstance(news_map, dict) and news_map.get("_unavailable") is True
-        if news_unavailable:
-            news_map = {}
-
-        # --- 6. Build checklist task index: cd_cvm -> list of item_keys ---
+        # --- 5. Build checklist task index: cd_cvm -> list of item_keys ---
         from collections import defaultdict  # noqa: PLC0415
         checklist_gaps: dict[int, list[str]] = defaultdict(list)
         for chk in checklists:
             checklist_gaps[chk[0]].append(chk[1])
 
-        # --- 7. Derive tasks in memory ---
+        # --- 6. Derive tasks in memory ---
         tasks: list[dict[str, Any]] = []
         TIER_SEVERITY = {
             "must_cover": "high",
@@ -1599,40 +1510,6 @@ class CoverageUniverseService:
                     "suggested_action": f"Complete required coverage task: {item_key}.",
                     "source": "checklist",
                 })
-
-            # News workload (local only, no network call)
-            if not news_unavailable:
-                news = news_map.get(cd_cvm, {})
-                if not news.get("mapping_available"):
-                    tasks.append(_task(
-                        reason="Company not yet mapped to any local news articles.",
-                        severity="low",
-                        task_type="news_mapping_unavailable",
-                        suggested_action="Review news mapping configuration for this company.",
-                    ))
-                elif news.get("article_count_30d", 0) == 0 and tier in ("must_cover", "core"):
-                    tasks.append(_task(
-                        reason="No local news articles in the last 30 days for a high-priority company.",
-                        severity="medium",
-                        task_type="news_gap",
-                        suggested_action="Verify news sources cover this company or check RSS configuration.",
-                    ))
-
-        # If news DB was entirely unavailable, add a single banner task
-        if news_unavailable and any(True for comp in companies):
-            tasks.append({
-                "cd_cvm": None,
-                "company_name": None,
-                "ticker_b3": None,
-                "identifier": None,
-                "tier": None,
-                "owner": None,
-                "reason": "News workload unavailable — local news database could not be read.",
-                "severity": "low",
-                "task_type": "news_db_unavailable",
-                "suggested_action": "Check news database path and ensure news has been collected.",
-                "source": "system",
-            })
 
         # Sort: high severity first, then medium, then low; within severity by tier then company name
         severity_order = {"high": 0, "medium": 1, "low": 2}
@@ -2296,11 +2173,6 @@ class CoverageUniverseService:
             ("MARKET CAP SOURCE PRIORITY", f_section),
             ("official_b3 > official_cvm > imported_official > yahoo_finance > imported_user_data > unknown", f_body),
             ("Market cap conflicts (same source+date, different values) are exposed as missing — not silently resolved.", f_body),
-            ("", f_body),
-            ("NEWS WORKLOAD", f_section),
-            ("News workload is derived from local cached news only. No live network calls are made.", f_body),
-            ("Source: news_article_companies table in news.db, joined to news_articles.published_at.", f_body),
-            ("If news database is unavailable or company-to-article mapping is absent, this is shown explicitly.", f_body),
             ("", f_body),
             ("DATA CAVEATS", f_section),
             ("Market cap from Yahoo Finance is unofficial and may lag or differ from B3 official data.", f_body),

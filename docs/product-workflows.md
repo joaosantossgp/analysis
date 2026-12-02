@@ -39,12 +39,12 @@ compatibility behavior.
 | Inspect storage/runtime | Settings storage and diagnostics sections |
 | Update the software | Status/diagnostics updater bridge and helper script |
 
-News is retired from the active interface. Existing `/news/*` URLs show a
-[retirement notice](../apps/desktop-web/src/App.tsx#L154), and saved Home News
-widgets show the same state without querying news. The backend, saved settings
-and downloaded News database remain preserved; they do not constitute an active
-news-reading workflow. See [retired News UI](architecture.md#retired-news-ui) and
-the retained [News source contract](data-sources.md#news-data).
+News was removed. Existing `/news/*` URLs show a
+[retirement notice](../apps/desktop-web/src/App.tsx#L144), and saved Home News
+widgets show the same state without querying news. There is no News backend or
+database; a `news.db` from an earlier version is left on disk and reported in
+Settings · Storage as removable. See [retired News UI](architecture.md#retired-news-ui)
+and [News Data](data-sources.md#news-data).
 
 ## Planned Or Aspirational Context
 
@@ -75,15 +75,12 @@ coverage.
 - **Work Queue**: Automatically derives and ranks tasks for data-quality, checklist items, and owner assignments.
 - **Capacity Simulator**: Models analyst hours and workload distribution using GICS sector slug complexities.
 - **Owner Responsibility**: Assign coverage owners to companies in a universe with audit-grade rationales.
-- **Local News Workload Gaps**: Retain local news counts, mapping gaps and database-unavailable evidence; News task handoffs are unsupported after UI retirement.
 - **Recommendation Package / Manager Decision**: Propose list actions and track manager review status (`draft`, `pending_review`, `approved`, `rejected`) in the decision history.
 - **Audit-Grade Excel Export**: Comprehensive 7-sheet export with Summary, Priorities, Priority Factors, Work Queue, Capacity, Decision History, and Methodology.
 
-The [Coverage service](../src/companies/coverage.py#L706) still reads local News
-workload and [emits gap tasks](../src/companies/coverage.py#L1605). The
-[handoff resolver](../apps/desktop-web/src/components/coverage/workQueueHandoffs.ts#L130)
-marks `news_gap`, `news_mapping_unavailable` and `news_db_unavailable` unsupported;
-the work queue preserves the evidence without offering an active News workflow.
+The work queue no longer reads News workload: the `news_gap`,
+`news_mapping_unavailable` and `news_db_unavailable` tasks, their handoffs and
+the export's News methodology section were removed with News (#721).
 
 ### Planned features (v2 / Proposed)
 - **Stock Correlation Matrix**: Statistical correlation of prices.

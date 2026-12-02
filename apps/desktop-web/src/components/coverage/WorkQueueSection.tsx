@@ -25,46 +25,17 @@ export function WorkQueueSection({ universeId, onOpenMethodology }: { universeId
   if (queueQuery.isLoading) return <StateBanner variant="loading" title="Compiling coverage tasks..." />;
   const allTasks = queueQuery.data || [];
 
-  // News DB unavailable banner (single system task with type=news_db_unavailable)
-  const newsBannerTask = allTasks.find((t: any) => t.task_type === "news_db_unavailable");
-  const newsBannerHandoff = newsBannerTask
-    ? resolveCoverageWorkQueueHandoff(newsBannerTask, { universeId })
-    : null;
-  const visibleTasks = allTasks.filter((t: any) => t.task_type !== "news_db_unavailable");
-
   const filteredTasks = severityFilter === "all"
-    ? visibleTasks
-    : visibleTasks.filter((t: any) => t.severity === severityFilter);
+    ? allTasks
+    : allTasks.filter((t: any) => t.severity === severityFilter);
 
-  const countBySev = (sev: string) => visibleTasks.filter((t: any) => t.severity === sev).length;
+  const countBySev = (sev: string) => allTasks.filter((t: any) => t.severity === sev).length;
 
   return (
     <div className="space-y-4 font-mono text-xs">
       <CapacityWidget universeId={universeId} onOpenMethodology={onOpenMethodology} />
 
-      {/* News unavailable banner */}
-      {newsBannerTask && newsBannerHandoff ? (
-        <div className="flex items-start gap-3 p-3 border border-amber-800/40 bg-amber-950/10 rounded text-amber-400 text-xs">
-          <span className="font-bold shrink-0">News Workload:</span>
-          <div className="min-w-0 flex-1 space-y-1">
-            <span className="block">{newsBannerTask.reason}</span>
-            <span className="block text-amber-600">{newsBannerTask.suggested_action}</span>
-            <span className="block text-amber-300/80">{newsBannerHandoff.completionSignal}</span>
-          </div>
-          {newsBannerHandoff.supported && newsBannerHandoff.destination ? (
-            <Link
-              to={newsBannerHandoff.destination}
-              className="shrink-0 px-2 py-0.5 bg-[var(--color-surface-3)] border border-amber-800/50 rounded text-2xs hover:border-amber-600 transition-colors text-amber-100 font-medium"
-            >
-              {newsBannerHandoff.actionLabel}
-            </Link>
-          ) : (
-            <span className="shrink-0 text-2xs text-amber-700">{newsBannerHandoff.unsupportedReason}</span>
-          )}
-        </div>
-      ) : null}
-
-      <Panel title="Active Tasks" subtitle={`${visibleTasks.length} task(s) — data-quality, checklist, and news workload gaps`}>
+      <Panel title="Active Tasks" subtitle={`${allTasks.length} task(s) — data-quality and checklist gaps`}>
         {/* Filter chips */}
         <div className="flex items-center gap-2 mb-3">
           {(["all", "high", "medium", "low"] as const).map((f) => (
@@ -78,7 +49,7 @@ export function WorkQueueSection({ universeId, onOpenMethodology }: { universeId
                   : "border-zinc-700/60 bg-zinc-900/20 text-zinc-500 hover:border-zinc-600"
               }`}
             >
-              {f === "all" ? `All (${visibleTasks.length})` : `${f} (${countBySev(f)})`}
+              {f === "all" ? `All (${allTasks.length})` : `${f} (${countBySev(f)})`}
             </button>
           ))}
         </div>

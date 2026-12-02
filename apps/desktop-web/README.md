@@ -37,7 +37,7 @@ The canonical route table is `src/App.tsx`. Current areas include:
   coverage status;
 - `/setores` and sector/subsector details;
 - `/coverage`, prioritization, and work queue;
-- `/news`;
+- `/news/*` (retirement notice only; News was removed);
 - `/indicators`;
 - `/settings` with health, storage, sources/imports, updates, coverage, and
   diagnostics;

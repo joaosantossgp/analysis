@@ -48,7 +48,7 @@ export const SIMULATIONS: Simulation[] = [
       else Reflect.deleteProperty(navigator, "onLine");
       window.dispatchEvent(new Event(on ? "offline" : "online"));
     },
-    // The methods that contact CVM, B3, GitHub, news or energy sources.
+    // The methods that contact CVM, B3, GitHub or energy sources.
     overrides: {
       // Without `force` the stored result of the last check is read locally.
       check_update: async (params, next) => (params?.force ? unreachable("check_update") : next()),
@@ -59,8 +59,6 @@ export const SIMULATIONS: Simulation[] = [
       refresh_company_market_history: async () => unreachable("refresh_company_market_history"),
       refresh_all_company_market_history: async () => unreachable("refresh_all_company_market_history"),
       refresh_b3_classification: async () => unreachable("refresh_b3_classification"),
-      refresh_news_sources: async () => unreachable("refresh_news_sources"),
-      backfill_news_article_content: async () => unreachable("backfill_news_article_content"),
       refresh_energy_kpis: async () => unreachable("refresh_energy_kpis"),
       refresh_sin_kpis: async () => unreachable("refresh_sin_kpis"),
       refresh_plant_parcel_source: async () => unreachable("refresh_plant_parcel_source"),

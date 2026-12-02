@@ -20,14 +20,12 @@ import { createMockDevDataMethods, createMockDevMethods, createMockDevWorktreeMe
 import { createMockDistributionMethods } from "./mock.distribution";
 import { createMockEnergyMethods } from "./mock.energy";
 import { createMockExcelMethods } from "./mock.excel";
-import { createMockNewsMethods } from "./mock.news";
 import { createMockRefreshMethods } from "./mock.refresh";
 import { createMockStatusMethods } from "./mock.status";
 
 export function createMockBridge(): Partial<BridgeApi> {
   return {
     ...createMockStatusMethods(),
-    ...createMockNewsMethods(),
     ...createMockEnergyMethods(),
     ...createMockCompaniesMethods(),
     ...createMockRefreshMethods(),

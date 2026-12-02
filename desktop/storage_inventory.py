@@ -25,6 +25,10 @@ LOW_FREE_BYTES = 5 * 1024**3
 CRITICAL_FREE_PERCENT = 3.0
 CRITICAL_FREE_BYTES = 1 * 1024**3
 LARGE_WAL_RATIO = 0.5
+# News was removed (#721). A news.db left by an older version is reported as
+# removable; it is never opened, changed or deleted.
+RETIRED_NEWS_ID = "retired_news"
+RETIRED_NEWS_REASON = "News was removed from CVMAnalytics; this file is no longer read. Delete it by hand if you no longer need the downloaded articles."
 
 
 @dataclass(frozen=True)
@@ -388,9 +392,9 @@ class StorageInventoryManager:
             RootSpec("cvm_financials", "CVM financials", Path(p.db_path), "databases", "Databases", "cvm_financials", "CVM financial statements", "sqlite"),
             RootSpec("energy_kpis", "Energy KPIs", Path(p.energy_kpi_db_path), "databases", "Databases", "energy_macro", "Energy macro / SIN / CCEE / Distribution", "sqlite"),
         ]
-        news_db_path = getattr(p, "news_db_path", None)
-        if news_db_path is not None:
-            specs.append(RootSpec("news", "News", Path(news_db_path), "databases", "Databases", "news", "Financial news", "sqlite"))
+        retired_news = _retired_news_db(self.settings)
+        if retired_news.exists():
+            specs.append(RootSpec(RETIRED_NEWS_ID, "News (retired, removable)", retired_news, "databases", "Databases", RETIRED_NEWS_ID, "Retired News", "sqlite"))
         dedup: dict[str, RootSpec] = {}
         for spec in specs:
             dedup.setdefault(str(spec.path.resolve()).casefold(), spec)
@@ -418,6 +422,10 @@ class StorageInventoryManager:
         if not exists:
             payload["readable"] = False
             payload["warnings"].append("Database file is missing.")
+            return payload
+        if spec.id == RETIRED_NEWS_ID:
+            # Opening a WAL database, even read-only, can create sidecar files.
+            payload["warnings"].append(RETIRED_NEWS_REASON)
             return payload
         try:
             conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1.0)
@@ -597,15 +605,15 @@ class StorageInventoryManager:
         }
 
     def _backup_candidates(self) -> list[dict[str, Any]]:
+        candidates = self._retired_news_candidates()
         backup_root = Path(self.settings.paths.data_dir) / "backup"
         if not backup_root.exists():
-            return []
+            return candidates
 
-        candidates: list[dict[str, Any]] = []
         try:
             entries = sorted(backup_root.iterdir(), key=lambda item: item.name.casefold())
         except OSError:
-            return []
+            return candidates
 
         for entry in entries:
             if entry.is_symlink() or not entry.exists():
@@ -645,6 +653,25 @@ class StorageInventoryManager:
 
         candidates.sort(key=lambda row: int(row.get("logical_bytes") or 0), reverse=True)
         return candidates
+
+    def _retired_news_candidates(self) -> list[dict[str, Any]]:
+        path = _retired_news_db(self.settings)
+        if not path.is_file():
+            return []
+        files = [f for f in (path, *(Path(f"{path}{s}") for s in ("-wal", "-shm", "-journal"))) if f.is_file()]
+        total = sum(_file_size(f) for f in files)
+        return [{
+            "id": path.name,
+            "label": "Retired News database",
+            "path": str(path),
+            "logical_bytes": total,
+            "file_count": len(files),
+            "modified_at": _mtime_iso(path),
+            "reclaimable_bytes": total,
+            "requires_confirmation": True,
+            "destructive": True,
+            "reason": RETIRED_NEWS_REASON,
+        }]
 
     def _managed_snapshot_history(self) -> list[dict[str, Any]]:
         analytics_root = Path(self.settings.paths.data_dir) / "analytics"
@@ -789,6 +816,10 @@ def _backup_candidate_label(name: str) -> str:
     if name.startswith("energy_kpis_swap_"):
         return "Energy KPI rollback backup"
     return name.replace("_", " ").strip() or "Rollback backup"
+
+
+def _retired_news_db(settings: Any) -> Path:
+    return Path(settings.paths.db_dir) / "news.db"
 
 
 def _add_aggregate(rows: dict[str, dict[str, Any]], row_id: str, label: str, size: int, root_id: str, storage_type: str) -> None:

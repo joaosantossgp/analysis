@@ -26,9 +26,6 @@ export const SUPPORTED_COVERAGE_WORK_QUEUE_TYPES = [
   "unassigned_owner",
   "incomplete_checklist",
   "checklist_gap",
-  "news_mapping_unavailable",
-  "news_gap",
-  "news_db_unavailable",
 ] as const;
 
 type SupportedCoverageWorkQueueType = (typeof SUPPORTED_COVERAGE_WORK_QUEUE_TYPES)[number];
@@ -95,30 +92,6 @@ const HANDOFFS: Record<SupportedCoverageWorkQueueType, HandoffDefinition> = {
     destination: (task) => companyRoute(task, "/coverage"),
     requiresCompany: true,
   },
-  news_mapping_unavailable: {
-    analystQuestion: "Can local news evidence be associated with this company?",
-    evidenceSurface: "Settings · Data sources",
-    actionLabel: "Open data sources",
-    completionSignal:
-      "The company is mapped to local news evidence, or source configuration continues to show an explicit gap.",
-    destination: () => "/settings",
-  },
-  news_gap: {
-    analystQuestion: "Is recent local news coverage available for this high-priority company?",
-    evidenceSurface: "News workspace",
-    actionLabel: "Open news",
-    completionSignal:
-      "Recent local articles appear for the company, or the source/RSS failure remains visible.",
-    destination: () => "/news",
-  },
-  news_db_unavailable: {
-    analystQuestion: "Is the local news database readable?",
-    evidenceSurface: "News workspace",
-    actionLabel: "Open news",
-    completionSignal:
-      "The news database loads successfully, or the unavailable database state remains explicit.",
-    destination: () => "/news",
-  },
 };
 
 export function resolveCoverageWorkQueueHandoff(
@@ -127,10 +100,6 @@ export function resolveCoverageWorkQueueHandoff(
 ): CoverageWorkQueueHandoff {
   const taskType = normalizeTaskType(task.task_type);
   const definition = getHandoffDefinition(taskType);
-  if (["news_gap", "news_mapping_unavailable", "news_db_unavailable"].includes(taskType)) {
-    return unsupportedHandoff("News has been retired from the interface. Existing queue evidence and downloaded data are preserved.", definition ?? undefined);
-  }
-
 
   if (!definition) {
     return unsupportedHandoff(

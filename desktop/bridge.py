@@ -10,7 +10,6 @@ import time
 from desktop.bridge_api.base import BaseBridgeMixin
 from desktop.bridge_api.companies import CompanyBridgeMixin
 from desktop.bridge_api.energy import EnergyBridgeMixin
-from desktop.bridge_api.news import NewsBridgeMixin
 from desktop.bridge_api.refresh import RefreshBridgeMixin
 from desktop.bridge_api.status import StatusBridgeMixin
 from desktop.bridge_api.distribution import DistributionBridgeMixin
@@ -24,7 +23,6 @@ class CVMBridge(
     RefreshBridgeMixin,
     StatusBridgeMixin,
     EnergyBridgeMixin,
-    NewsBridgeMixin,
     DistributionBridgeMixin,
     CoverageBridgeMixin,
     DevBridgeMixin,

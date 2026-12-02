@@ -29,7 +29,6 @@ def _settings(root: Path):
             db_dir=data / "db",
             db_path=data / "db" / "cvm_financials.db",
             energy_kpi_db_path=data / "db" / "energy_kpis.db",
-            news_db_path=data / "db" / "news.db",
             energy_kpi_raw_dir=data / "raw" / "energy",
         )
     )
@@ -69,30 +68,34 @@ def test_storage_inventory_deduplicates_nested_roots_and_counts_sidecars(tmp_pat
     assert cvm_db["shm_bytes"] == 10
     assert cvm_db["sqlite"]["page_size"] > 0
     assert cvm_db["sqlite"]["estimated_internal_free_bytes"] >= 0
-    assert any(db["id"] == "news" for db in inventory["databases"])
+    assert {db["id"] for db in inventory["databases"]} == {"cvm_financials", "energy_kpis"}
+    assert inventory["backup_candidates"] == []
+    assert not paths.db_dir.joinpath("news.db").exists()
 
 
-def test_storage_inventory_reports_news_db_as_separate_readable_database(tmp_path):
+def test_storage_inventory_reports_leftover_news_db_as_removable_without_touching_it(tmp_path):
     settings = _settings(tmp_path)
     paths = settings.paths
     paths.db_dir.mkdir(parents=True)
+    news_db = paths.db_dir / "news.db"
+    conn = sqlite3.connect(news_db)
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("CREATE TABLE news_articles(article_id TEXT PRIMARY KEY)")
+    conn.commit()
+    conn.close()
+    before = {p.name: p.read_bytes() for p in paths.db_dir.iterdir()}
 
-    for db_path in (paths.db_path, paths.energy_kpi_db_path, paths.news_db_path):
-        with sqlite3.connect(db_path) as conn:
-            conn.execute("CREATE TABLE sample(id INTEGER PRIMARY KEY, value TEXT)")
-            conn.execute("INSERT INTO sample(value) VALUES ('x')")
+    inventory = StorageInventoryManager(settings).scan()
 
-    manager = StorageInventoryManager(settings)
-    inventory = manager.scan()
-    databases = {db["id"]: db for db in inventory["databases"]}
-
-    assert set(databases) >= {"cvm_financials", "energy_kpis", "news"}
-    assert databases["news"]["label"] == "News"
-    assert databases["news"]["segment_id"] == "news"
-    assert databases["news"]["segment_label"] == "Financial news"
-    assert databases["news"]["exists"] is True
-    assert databases["news"]["readable"] is True
-    assert databases["news"]["sqlite"]["page_size"] > 0
+    assert {p.name: p.read_bytes() for p in paths.db_dir.iterdir()} == before
+    news = next(db for db in inventory["databases"] if db["id"] == "retired_news")
+    assert news["label"] == "News (retired, removable)"
+    assert news["exists"] is True
+    assert news["sqlite"] is None
+    [candidate] = [c for c in inventory["backup_candidates"] if c["path"] == str(news_db)]
+    assert candidate["label"] == "Retired News database"
+    assert candidate["reclaimable_bytes"] == sum(len(data) for data in before.values())
+    assert candidate["requires_confirmation"] is True
 
 
 def test_storage_inventory_classifies_analytical_stores_and_backups(tmp_path):

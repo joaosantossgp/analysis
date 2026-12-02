@@ -24,7 +24,6 @@ function installDesktopBridge(): Api {
     check_update: vi.fn(async () => REAL_CHECK),
     apply_update: vi.fn(async () => ({ started: true })),
     snooze_update: vi.fn(async () => ({ ok: true })),
-    refresh_news_sources: vi.fn(async () => ({ status: "running" })),
   };
   const testWindow = Object.assign(new EventTarget(), { pywebview: { api }, setInterval, clearInterval, setTimeout, clearTimeout });
   vi.stubGlobal("window", testWindow);
