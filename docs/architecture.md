@@ -169,6 +169,36 @@ SQLite databases, source files, caches, logs, and Excel outputs are local
 artifacts. The bridge exposes explicit loading, empty, error, and blocked states
 instead of silently falling back to remote services.
 
+## Schema Versioning
+
+`cvm_financials.db` follows rules 7 and 8 of
+[ADR 0012](decisions/0012-financial-database-redesign.md) (#720):
+
+- **One engine factory.** `create_sqlite_engine` in `src/platform/db.py`
+  (`build_engine` resolves the settings URL and calls it; `CVMDatabase` uses it
+  too) sets `busy_timeout = 5000`, `journal_mode = WAL`, `synchronous = NORMAL`,
+  `foreign_keys = ON`, `temp_store = MEMORY` and `cache_size` on every new
+  connection. Exceptions: the read-only probe in `get_local_database_state`
+  (`desktop/bridge_api/status.py`) cannot switch a database to WAL, and the
+  background CNPJ enrichment in `desktop/app.py` uses raw `sqlite3`.
+- **Versioned schema.** `src/financials/migrations.py` holds `MIGRATIONS`, an
+  ordered, forward-only list. Migration 1 (`baseline`) is the schema
+  `init_db_tables` created before versioning; it is idempotent, so it adopts an
+  existing database (`user_version = 0`) without changing data.
+  `init_db_tables` runs `migrate_schema`, which applies each pending migration
+  in one transaction and records it in `schema_migrations` and
+  `PRAGMA user_version`.
+- **To change the schema,** append a migration; never edit an applied one.
+  `tests/test_schema_migrations.py` fails on a new `CREATE TABLE` or
+  `ALTER TABLE` outside the migrations module. Modules that still create their
+  tables lazily at first use are listed there and are removed by the schema
+  rebuild (#723).
+- **A database newer than the app** (`user_version` above the latest
+  migration) is never changed: `init_db_tables` raises `SchemaVersionError`,
+  desktop startup writes `init_db_tables failed` to `recovery.log`, the HTTP
+  API `/health` reports `database-schema-newer`, and a CVM import stops before
+  writing.
+
 ## Legacy And Historical Areas
 
 See "Historical / Non-Canonical" in

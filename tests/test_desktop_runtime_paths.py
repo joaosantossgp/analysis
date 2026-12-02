@@ -112,6 +112,30 @@ def test_ensure_db_initialized_creates_db_in_an_empty_explicit_data_dir(
     assert not (explicit_data / "recovery.log").exists()
 
 
+def test_ensure_db_initialized_logs_a_database_newer_than_the_app_and_leaves_it_untouched(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    from src.financials.migrations import LATEST_VERSION
+
+    explicit_data = tmp_path / "newer"
+    db_path = explicit_data / "db" / "cvm_financials.db"
+    db_path.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute(f"PRAGMA user_version = {LATEST_VERSION + 1}")
+    monkeypatch.setattr(app.sys, "frozen", False, raising=False)
+
+    with patch.dict(environ, {"USERPROFILE": str(tmp_path), "CVM_DATA_DIR": str(explicit_data)}, clear=True):
+        app._configure_bundled_data_paths()
+        app._ensure_db_initialized()
+
+    log = (explicit_data / "recovery.log").read_text(encoding="utf-8")
+    assert "init_db_tables failed: SchemaVersionError" in log
+    with closing(sqlite3.connect(db_path)) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone() == (LATEST_VERSION + 1,)
+        assert conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall() == []
+
+
 def test_configure_dev_data_paths_preserves_explicit_data_dir(
     monkeypatch,
     tmp_path: Path,
