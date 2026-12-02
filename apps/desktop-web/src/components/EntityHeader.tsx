@@ -107,7 +107,7 @@ export function getCompanySourceSectorBadges(
     badges.push({
       label: "B3 sector",
       value: b3.b3_segment || b3.b3_subsector || b3.b3_sector || "—",
-      title: `${path}\nSource: B3 listed companies, fetched ${b3.fetched_at.slice(0, 10)}${b3.stale ? " (stale: refresh in Settings → Sources)" : ""}`,
+      title: `${path}\nSource: B3 listed companies, fetched ${b3.fetched_at.slice(0, 10)}${b3.stale ? " (stale: refresh in Settings › B3 sectors)" : ""}`,
     });
   }
   return badges;

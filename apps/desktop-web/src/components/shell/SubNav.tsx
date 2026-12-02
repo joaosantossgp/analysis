@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react";
 import { NavLink, useLocation, useParams } from "react-router-dom";
 
-import { useDevFlag } from "@/hooks/useDevFlag";
-import { SETTINGS_NAV_ITEMS } from "@/lib/settingsNav";
 
 /**
  * Contextual sub-navigation under the top bar. Renders a horizontal tab
@@ -41,17 +39,8 @@ export function subNavFor(pathname: string, params: Record<string, string | unde
     ];
   }
 
-  if (
-    pathname.startsWith("/settings") ||
-    pathname.startsWith("/status") ||
-    pathname.startsWith("/data-coverage") ||
-    pathname.startsWith("/atualizar-base")
-  ) {
-    return SETTINGS_NAV_ITEMS.map(({ id, label, to, activeOn }) => ({ to, label, activeOn, end: id === "overview" }));
-  }
-
-  // Setores hub keeps breadcrumb-based navigation inside the page itself;
-  // no top-level sub-nav for now.
+  // Settings is one sheet with no tabs (#701). Setores hub keeps
+  // breadcrumb-based navigation inside the page itself.
   return [];
 }
 
@@ -76,9 +65,7 @@ export function SubNav() {
     };
   }, []);
 
-  // Settings v2 (#701) is one screen with no tabs.
-  const settingsSheet = useDevFlag("settings-v2");
-  const tabs = settingsSheet && pathname.startsWith("/settings") ? [] : subNavFor(pathname, params, activeUniverseId);
+  const tabs = subNavFor(pathname, params, activeUniverseId);
 
   if (tabs.length === 0) {
     return (

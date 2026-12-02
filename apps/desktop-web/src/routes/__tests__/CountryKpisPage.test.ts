@@ -141,7 +141,7 @@ describe("CountryKpisPage indicators navigation", () => {
   it("moves legacy entity and health links without losing contextual params", () => {
     expect(indicatorSectionRedirect(new URLSearchParams("section=entities&tab=mapping&q=power"))).toBe("/empresas/assets?tab=mapping&q=power");
     expect(indicatorSectionRedirect(new URLSearchParams("section=discover&company=1"))).toBe("/empresas/assets?company=1");
-    expect(indicatorSectionRedirect(new URLSearchParams("section=health&source=aneel"))).toBe("/settings/indicator-sources?source=aneel");
+    expect(indicatorSectionRedirect(new URLSearchParams("section=health&source=aneel"))).toBe("/settings/aneel_distribution?source=aneel");
     expect(indicatorSectionRedirect(new URLSearchParams("section=energy&sub=matrix"))).toBeNull();
   });
 

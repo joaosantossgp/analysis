@@ -106,17 +106,10 @@ function AppShellWithPalette() {
             <Route path="/" element={<HomePage />} />
             <Route path="/empresas" element={<CompaniesPage />} />
             <Route path="/empresas/assets" element={<CompaniesAssetsPage />} />
-            <Route path="/settings" element={<SettingsModule section="overview" />} />
-            <Route path="/settings/data" element={<SettingsModule section="data" />} />
-            <Route path="/settings/storage" element={<SettingsModule section="storage" />} />
-            <Route path="/settings/sources" element={<SettingsModule section="sources" />} />
-            <Route path="/settings/imports" element={<SettingsModule section="imports" />} />
-            <Route path="/settings/indicator-sources" element={<SettingsModule section="indicator-sources" />} />
-            <Route path="/settings/app" element={<SettingsModule section="app" />} />
-            <Route path="/settings/diagnostics" element={<SettingsModule section="diagnostics" />} />
-            {/* Settings v2 rows (`/settings/<row id>`); today's Settings shows its overview there. */}
-            <Route path="/settings/:item" element={<SettingsModule section="overview" />} />
-            {/* Backwards compatibility redirects */}
+            {/* Settings is one sheet: `/settings/<row id>` opens that row's Details. */}
+            <Route path="/settings" element={<SettingsModule />} />
+            <Route path="/settings/:item" element={<SettingsModule />} />
+            {/* Retired routes open their row (static paths win over `:item`) */}
             {Object.entries(SETTINGS_REDIRECTS).map(([from, to]) => (
               <Route key={from} path={from} element={<Navigate to={to} replace />} />
             ))}

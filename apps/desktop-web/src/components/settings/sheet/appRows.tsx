@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { checkLabel, newestLabel } from "@/components/settings/UpdateChannelPanel";
 import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Select";
 import {
@@ -39,6 +38,32 @@ import {
 type ReadState = { state: string; tone: Tone } | null;
 
 // ---------- App updates
+
+export function checkLabel(check: UpdateCheckResult): string {
+  switch (check.status) {
+    case "available":
+      return "Update available";
+    case "available_cached":
+      return "Update available (found before the last failed check)";
+    case "up_to_date":
+      return "Up to date";
+    case "check_failed":
+      return "Update check failed";
+    case "asset_missing":
+      return "Publication package missing";
+    case "no_release":
+      return "No publication for this channel";
+    case "snoozed":
+      return "Update postponed";
+    default:
+      return "Not checked yet";
+  }
+}
+
+export function newestLabel(check: UpdateCheckResult): string {
+  if (!check.latest_version) return "unknown";
+  return check.publication_kind ? `${check.latest_version} (${check.publication_kind})` : check.latest_version;
+}
 
 export type UpdatesInput = {
   read: ReadState;
@@ -241,10 +266,7 @@ export function storageRow({ read, inventory, paths, desktop, scanning, scanErro
 
 const REBUILD_CONFIRMATION = "REBUILD";
 
-/**
- * The energy KPI mart rebuild and the database rebuild. Mounted only while the Storage fold is open.
- * shortcut: copies today's RebuildDatabasePanel (SettingsModule) and EnergyMartMaintenanceCard (StatusPage); #707 deletes those.
- */
+/** The energy KPI mart rebuild and the database rebuild. Mounted only while the Storage fold is open. */
 function StorageMaintenance({ desktop }: { desktop: boolean }) {
   const queryClient = useQueryClient();
   const martQuery = useQuery({
@@ -471,7 +493,6 @@ export function useAppRows({
     },
   });
 
-  // shortcut: the inventory read and scan copy today's SettingsStorage (SettingsModule); #707 deletes it.
   const inventoryQuery = useQuery({
     queryKey: ["storage-inventory"],
     queryFn: fetchStorageInventory,

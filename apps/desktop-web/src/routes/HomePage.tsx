@@ -589,7 +589,7 @@ export function HomePage() {
 
         {/* Status Dashboard Summary: the shell indicator owns database and job state. */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-3xs text-zinc-400 font-mono bg-zinc-950/30 border border-zinc-900 rounded-md px-3 py-1.5">
-          <Link to="/settings/coverage" className="flex items-center gap-1 hover:text-zinc-200 transition-colors">
+          <Link to="/settings/cvm_financials" className="flex items-center gap-1 hover:text-zinc-200 transition-colors">
             <span className="text-zinc-500">COMPLETENESS:</span><span className="text-zinc-200 font-bold">{health && !databaseEmpty ? `${health.pct.toFixed(1)}%` : "—"}</span>
           </Link>
           <div className="h-3 w-px bg-zinc-900" />

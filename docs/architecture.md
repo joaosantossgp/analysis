@@ -101,9 +101,7 @@ navigation contains Home, Companies, Sectors, Indicators and Settings.
 | Companies Assets & Mapping | `/empresas/assets` | Company/asset mapping tools |
 | Sectors | `/setores`, `/setores/:slug`, `/setores/:sectorSlug/:subSectorSlug` | Sector directory and detail |
 | Indicators | `/indicators` | Indicator Library and Energy sections |
-| Settings data | `/settings`, `/settings/data` | Overview, History range and Data completeness |
-| Settings sources | `/settings/sources`, `/settings/imports`, `/settings/indicator-sources` | Sources, imports and indicator source health |
-| Settings system | `/settings/storage`, `/settings/app`, `/settings/diagnostics` | Storage, app settings and diagnostics |
+| Settings | `/settings`, `/settings/<row id>` | One sheet of data sources and the app ([settings-module.md](settings-module.md)) |
 
 The Companies directory, Coverage and Assets & Mapping surfaces offer those
 three tabs. Company detail instead offers Directory, Overview, Financial
@@ -111,7 +109,7 @@ Statements and Coverage Status. Coverage's Prioritization, Work Queue and
 Capacity tabs appear when a universe is selected; direct links to those sections
 return to Coverage overview if the universe query succeeds without an active
 universe ([selection guard](../apps/desktop-web/src/routes/CoveragePage.tsx#L77)).
-Data completeness (`/settings/data`) is a local-data audit surface; it is separate
+Data completeness (`/settings/cvm_financials`, under CVM statements) is a local-data audit surface; it is separate
 from the analyst Coverage workflow under Companies. The data update itself is owned
 by the app shell ([database-updates.md](database-updates.md)). Excel Mapping remains a registered
 route and dedicated window, rather than a company sub-navigation tab
@@ -134,8 +132,8 @@ inspector); `/dev/design-system` is registered only in DEV builds
 |---|---|
 | `/coverage/*` | Redirects to the matching `/empresas/coverage/*` path, including the base `/coverage` route; preserves suffix, query and fragment |
 | `/indicators?section=entities` (also `section=discover`) | Redirects to `/empresas/assets` |
-| `/indicators?section=health` | Redirects to `/settings/indicator-sources` |
-| `/settings/updates`, `/settings/health`, `/settings/coverage`, `/atualizar-base`, `/company-universe`, `/data-coverage` | Redirect to `/settings/data` |
+| `/indicators?section=health` | Redirects to `/settings/aneel_distribution` |
+| `/settings/updates`, `/settings/health`, `/settings/coverage`, `/atualizar-base`, `/company-universe`, `/data-coverage` | Redirect to `/settings/cvm_financials` |
 | `/status` | Redirects to `/settings/diagnostics` |
 | `/country-kpis` | Redirects to `/indicators` |
 | `/empresas/:cdCvm/indicadores` | Redirects to that company's overview at `/empresas/:cdCvm` |

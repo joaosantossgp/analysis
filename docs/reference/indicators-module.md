@@ -14,14 +14,14 @@ Active reference for the desktop `Indicators` module at
 Top-level sections are `Indicator Library` and `Energy`. Energy retains all
 five specialist subviews. Companies & Assets now belongs to Companies at
 `/empresas/assets`; distribution source health and its full snapshot/refresh
-audit belongs to Settings at `/settings/indicator-sources`.
+audit belongs to Settings at `/settings/aneel_distribution`.
 
 Compatibility:
 
 - Missing `section`, `overview`, `favorites`, and the old `exports` section open
   Indicator Library, where compact inline export/source-check help is available.
 - `section=entities` and legacy `section=discover` redirect to `/empresas/assets`.
-- `section=health` redirects to `/settings/indicator-sources`.
+- `section=health` redirects to `/settings/aneel_distribution`.
 - Redirects preserve all query parameters other than the old `section` selector.
 - Missing `sub` or legacy `sub=overview` inside Energy defaults to Distribution.
 - Existing `section=energy&sub=...` links remain valid.
@@ -200,7 +200,7 @@ Current limitations:
 
 ## Data Health & Sources
 
-At `/settings/indicator-sources`, centralized health currently covers ANEEL distribution through
+At `/settings/aneel_distribution`, centralized health currently covers ANEEL distribution through
 `get_distribution_health`.
 
 Other source health is still shown inside specialist views:

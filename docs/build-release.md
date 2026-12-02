@@ -263,7 +263,7 @@ sync when extending this contract.
   same `channel` and `publication_kind` and never contacts GitHub because of a
   channel change. Besides those user actions, the only check is the one at
   startup.
-- Settings -> App shows the channel choice, the pre-release notice, the current
+- Settings › App updates shows the channel choice, the installed
   version and the last check.
 - Unchanged: package asset names, checksum validation, staging, the allowlisted
   swap and rollback.
@@ -278,10 +278,10 @@ sync when extending this contract.
 - The shell reads only the stored check (`check_update` without `force`), every
   5 s until the startup check has a result, then once a minute; it never
   contacts GitHub. A failed, offline, not-yet-run, up-to-date or postponed check
-  shows nothing in the shell; Settings -> App and Advanced -> Software update keep
+  shows nothing in the shell; Settings › App updates keeps
   the detailed status.
-- Nothing is downloaded before **Update now**. It runs the same `apply_update`
-  flow as the diagnostics card (shared `useUpdateApply` hook): the pill shows
+- Nothing is downloaded before **Update now**. It runs the `apply_update`
+  flow (`useUpdateApply` hook): the pill shows
   `Updating N%`, the panel shows the step (download, checksum, files, restart),
   and the helper restarts the app into the new version. A failure before the
   swap shows `Update failed` with the updater's error; the installed version
