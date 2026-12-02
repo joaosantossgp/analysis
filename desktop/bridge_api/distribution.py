@@ -713,12 +713,15 @@ class DistributionBridgeMixin:
     def get_conglomerates(self, params=None) -> dict:
         try:
             from sqlalchemy import text  # noqa: PLC0415
+
+            from src.companies.sector_taxonomy import company_classification_sql  # noqa: PLC0415
             cvm_engine = self._svc().engine
             energy_engine = self._dist_svc()._engine()
             
             with cvm_engine.connect() as cvm_conn:
-                companies = cvm_conn.execute(text("""
-                    SELECT cd_cvm, company_name, ticker_b3, cnpj, setor_cvm, gics_sector 
+                companies = cvm_conn.execute(text(f"""
+                    SELECT cd_cvm, company_name, ticker_b3, cnpj, setor_cvm,
+                           {company_classification_sql("gics_sector", None)} AS gics_sector
                     FROM companies
                     WHERE is_active = 1
                 """)).fetchall()
@@ -973,14 +976,16 @@ class DistributionBridgeMixin:
         try:
             from sqlalchemy import text  # noqa: PLC0415
 
+            from src.companies.sector_taxonomy import company_classification_sql  # noqa: PLC0415
             from src.financials.financial_tables import reports_table  # noqa: PLC0415
             cvm_engine = self._svc().engine
             energy_engine = self._dist_svc()._engine()
 
             # 1. Fetch all active companies from CVM financials DB
             with cvm_engine.connect() as cvm_conn:
-                companies = cvm_conn.execute(text("""
-                    SELECT cd_cvm, company_name, ticker_b3, cnpj, setor_cvm, gics_sector
+                companies = cvm_conn.execute(text(f"""
+                    SELECT cd_cvm, company_name, ticker_b3, cnpj, setor_cvm,
+                           {company_classification_sql("gics_sector", None)} AS gics_sector
                     FROM companies
                     WHERE is_active = 1
                     ORDER BY company_name

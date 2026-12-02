@@ -46,8 +46,11 @@ def run_automatic_asset_mapping(energy_conn, cvm_conn) -> dict:
     t0 = datetime.utcnow().isoformat()
     
     # 1. Load CVM Companies
-    companies_query = text("""
-        SELECT cd_cvm, company_name, ticker_b3, cnpj, setor_cvm, gics_sector
+    from src.companies.sector_taxonomy import company_classification_sql  # dev flag (#724)
+
+    companies_query = text(f"""
+        SELECT cd_cvm, company_name, ticker_b3, cnpj, setor_cvm,
+               {company_classification_sql("gics_sector", None)} AS gics_sector
         FROM companies
         WHERE is_active = 1
     """)
