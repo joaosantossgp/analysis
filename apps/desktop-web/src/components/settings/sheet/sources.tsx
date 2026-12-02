@@ -1,17 +1,26 @@
 import type { ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Select";
+import { fetchB3ClassificationStatus, refreshB3Classification } from "@/lib/api/b3Classification";
 import { fetchDataCoverage } from "@/lib/api/dataCoverage";
 import { fetchStorageInventory } from "@/lib/api/storageInventory";
-import type { SettingsHealthDimensionStatus, SettingsHealthSegment, SettingsHealthSummary } from "@/lib/bridge/types";
+import { fetchMarketCapSnapshot, fetchMarketCapStatus } from "@/lib/api/updateBase";
+import type {
+  B3RefreshStatus,
+  MarketCapStatus,
+  SettingsHealthDimensionStatus,
+  SettingsHealthSegment,
+  SettingsHealthSummary,
+} from "@/lib/bridge/types";
 import { openDataPanel } from "@/lib/localDatabase/panel";
 import { DataCoveragePage } from "@/routes/DataCoveragePage";
 
 import { Dot, Facts, Issues, Muted } from "./atoms";
 import { HISTORY_RANGE_OPTIONS, useHistoryRange, type HistoryRange } from "./historyRange";
 import {
+  errorText,
   formatAge,
   formatBytes,
   formatCount,
@@ -66,6 +75,26 @@ export const SOURCES: SourceSpec[] = [
     segment: "cvm_financials",
     storage: "cvm_financials",
     help: "DFP and ITR filings in the local database. Companies missing, incomplete, stale or failed are listed below and can be retried.",
+  },
+  {
+    id: "b3_sectors",
+    label: "B3 sectors",
+    provider: "B3",
+    cls: "Official",
+    feeds: "Sector filters and company pages (source metadata, not GICS)",
+    refresh: "button",
+    help: "Setor, subsetor and segmento as published by B3 for local companies. Source metadata only, never the GICS classification. Fetched only when you refresh.",
+  },
+  {
+    id: "market_caps",
+    label: "Market caps",
+    provider: "Yahoo Finance",
+    cls: "Unofficial",
+    feeds: "Market-cap columns and sorting",
+    refresh: "button",
+    segment: "market_data",
+    storage: "market_data",
+    help: "Unofficial external market capitalizations. Never part of CVM statements; companies without one stay empty, never zero. Fetched only when you click.",
   },
 ];
 
@@ -166,7 +195,24 @@ export function useSourceRows({
   summaryRead: { state: string; tone: Tone } | null;
   bridgeReady: boolean;
 }): SettingRow[] {
+  const queryClient = useQueryClient();
   const coverage = useQuery({ queryKey: ["data-coverage"], queryFn: fetchDataCoverage, enabled: bridgeReady, staleTime: 30_000 });
+  const b3 = useQuery({ queryKey: ["b3-classification-status"], queryFn: fetchB3ClassificationStatus, enabled: bridgeReady });
+  const b3Refresh = useMutation({
+    mutationFn: refreshB3Classification,
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["b3-classification-status"] });
+      void queryClient.invalidateQueries({ queryKey: ["company-info"] });
+    },
+  });
+  const caps = useQuery({ queryKey: ["market-cap-status"], queryFn: fetchMarketCapStatus, enabled: bridgeReady, refetchOnWindowFocus: false });
+  const capsFetch = useMutation({
+    mutationFn: fetchMarketCapSnapshot,
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["market-cap-status"] });
+      void queryClient.invalidateQueries({ queryKey: ["companies"] });
+    },
+  });
   const segmentOf = (id?: string) => (id ? summary?.segments.find((s) => s.id === id) ?? null : null);
 
   return SOURCES.map((spec) => {
@@ -178,8 +224,96 @@ export function useSourceRows({
         view: { label: "Companies by data completeness", render: () => <DataCoveragePage /> },
       });
     }
+    if (spec.id === "b3_sectors") {
+      return sourceRow(spec, b3Read(b3, bridgeReady, b3Refresh.error ? errorText(b3Refresh.error) : null), {
+        bridgeReady,
+        action: <RunButton label="Refresh" running={b3Refresh.isPending} disabled={!b3.data} onClick={() => b3Refresh.mutate()} />,
+      });
+    }
+    if (spec.id === "market_caps") {
+      return sourceRow(spec, capsRead(caps, bridgeReady, capsFetch.error ? errorText(capsFetch.error) : null), {
+        bridgeReady,
+        action: <RunButton label="Fetch" running={capsFetch.isPending} disabled={!caps.data} onClick={() => capsFetch.mutate()} />,
+      });
+    }
     return sourceRow(spec, base, { bridgeReady });
   });
+}
+
+function RunButton({ label, running, disabled, onClick }: { label: string; running: boolean; disabled: boolean; onClick: () => void }) {
+  return (
+    <Button size="xs" variant="secondary" disabled={disabled || running} loading={running} onClick={onClick}>
+      {label}
+    </Button>
+  );
+}
+
+type Read<T> = { isLoading: boolean; isError: boolean; error: unknown; data?: T };
+
+/** B3 sectors: the last refresh run, mapped onto the standard read. */
+export function b3Read(query: Read<B3RefreshStatus | null>, bridgeReady: boolean, refreshError: string | null): SourceRead {
+  const pending = queryState(query, bridgeReady);
+  if (pending) return pendingRead(pending.state, pending.tone);
+  const status = query.data!;
+  const run = status.last_run;
+  const runErrors = run?.errors ? (Array.isArray(run.errors) ? run.errors : [run.errors]) : [];
+  return {
+    state: refreshError
+      ? `Refresh failed: ${refreshError}`
+      : !run
+        ? "Never refreshed. Company pages show no B3 sector until you refresh."
+        : run.failed
+          ? `${formatCount(run.failed)} of ${formatCount(run.requested)} failed in the last refresh`
+          : status.stale
+            ? `Older than ${status.stale_after_days} days`
+            : `${formatCount(status.stored_companies)} companies with B3 sectors`,
+    tone: refreshError ? "err" : !run ? "idle" : run.failed || status.stale ? "warn" : "ok",
+    updated: formatAge(secondsSince(run?.finished_at)),
+    status: [
+      ["Last refresh", formatDate(run?.finished_at)],
+      ["Requested", formatCount(run?.requested)],
+      ["Succeeded", formatCount(run?.succeeded)],
+      ["Not listed", formatCount(run?.not_listed)],
+      ["Failed", formatCount(run?.failed)],
+      ["Stored", `${formatCount(status.stored_companies)} companies`],
+      ["Stale after", `${status.stale_after_days} days`],
+    ],
+    errors: refreshError ? [refreshError, ...runErrors] : runErrors,
+    warnings: [],
+  };
+}
+
+/** Market caps: the stored snapshot, mapped onto the standard read. Missing companies stay empty. */
+export function capsRead(query: Read<MarketCapStatus | null>, bridgeReady: boolean, fetchError: string | null): SourceRead {
+  const pending = queryState(query, bridgeReady);
+  if (pending) return pendingRead(pending.state, pending.tone);
+  const caps = query.data!;
+  const errors = [...(fetchError ? [fetchError] : []), ...(caps.error ? [caps.error] : [])];
+  if (!caps.available) {
+    return {
+      ...pendingRead(fetchError ? `Fetch failed: ${fetchError}` : "Not fetched. Market-cap columns stay empty until you fetch.", fetchError ? "err" : "idle"),
+      updated: "never",
+      errors,
+      warnings: caps.warnings,
+    };
+  }
+  return {
+    state: fetchError
+      ? `Fetch failed: ${fetchError}`
+      : `${formatCount(caps.row_count)} ${caps.row_count === 1 ? "company" : "companies"} · as of ${caps.as_of_date ?? "unknown date"}`,
+    tone: fetchError ? "err" : caps.error || caps.warnings.length ? "warn" : "ok",
+    updated: formatAge(secondsSince(caps.downloaded_at)),
+    status: [
+      ["As of", caps.as_of_date ?? "—"],
+      ["Downloaded", formatDate(caps.downloaded_at)],
+      ["Companies", formatCount(caps.row_count)],
+      ["Mapped", formatCount(caps.mapped_count)],
+      ["Not mapped", formatCount(caps.unmapped_count)],
+      ["Method", caps.method ?? "—"],
+    ],
+    errors,
+    warnings: caps.warnings,
+  };
 }
 
 /** CVM statements: the row states data completeness gaps; the health segment stays in Status. */

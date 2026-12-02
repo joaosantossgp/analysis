@@ -261,6 +261,11 @@ export function createMockRefreshMethods(): Partial<BridgeApi> {
 
     get_b3_classification_status: async () => ({ ok: true, ...MOCK_B3_STATUS }),
 
-    refresh_b3_classification: async () => ({ ok: true, ...MOCK_B3_STATUS.last_run }),
+    refresh_b3_classification: async () => {
+      // A refresh is a new run: the status read afterwards reports it.
+      const now = new Date().toISOString();
+      MOCK_B3_STATUS.last_run = { ...MOCK_B3_STATUS.last_run, started_at: now, finished_at: now };
+      return { ok: true, ...MOCK_B3_STATUS.last_run };
+    },
   };
 }
