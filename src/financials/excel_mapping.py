@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import inspect, text
+
+from src.financials.financial_tables import label_year, period_code
 
 DEFAULT_MAPPING_VERSION = "model-mapping-v1"
 SYSTEM_DEFAULT_PRESET_ID = "system:default"
@@ -310,6 +313,49 @@ def ensure_excel_mapping_tables_for_connection(conn: Any) -> None:
     )
 
 
+# Tables whose columns ADR 0012 keeps; overrides change (cd_cvm, period split).
+_SAME_COLUMNS = ("excel_mapping_presets", "excel_mapping_entries", "excel_mapping_sources",
+                 "excel_mapping_company_defaults", "excel_mapping_aliases")
+
+
+def copy_excel_mappings(legacy: Any, target: Any) -> dict[str, int]:
+    """Copy every Excel mapping row of a current database into the ADR 0012 tables; rows copied per table.
+
+    The upgrade (#727) calls it. The target tables (STRICT, declared keys, overrides keyed by ``cd_cvm``
+    with the period label split, a null year and period for GLOBAL) are the SQL in
+    ``tests/test_excel_mapping_upgrade.py``, which the cutover migration (#728) creates.
+
+    ``legacy`` and ``target`` are connections; ``target`` is in a transaction its caller rolls back on error.
+    Raises ValueError, before anything commits, for a row the new tables cannot hold: an override period
+    label that is neither ``GLOBAL`` nor a period label, or a row the declared keys reject (a company not
+    in ``target``'s ``companies``, a source without its entry, a default naming a missing preset).
+    """
+    present = set(inspect(legacy).get_table_names())
+    target.exec_driver_sql("PRAGMA defer_foreign_keys = ON")  # check every key once, below
+    counts = {}
+    for table in (*_SAME_COLUMNS, "excel_mapping_overrides"):
+        rows = [dict(row) for row in legacy.execute(text(f"SELECT * FROM {table}")).mappings()] if table in present else []
+        if table == "excel_mapping_overrides":
+            for row in rows:
+                label = row.pop("period_label")
+                row["cd_cvm"] = row.pop("company_id")
+                row["fiscal_year"], row["period"] = None, None  # GLOBAL: every period
+                if label != "GLOBAL":
+                    if not re.fullmatch(r"\d{4}|[1-4]Q\d{2}", label or ""):
+                        raise ValueError(f"excel_mapping_overrides: period label {label!r} is not GLOBAL or a period")
+                    row["fiscal_year"], row["period"] = label_year(label), period_code(label)
+        if rows:
+            columns = list(rows[0])
+            target.execute(text(f"INSERT INTO {table} ({', '.join(columns)}) "
+                                f"VALUES ({', '.join(':' + column for column in columns)})"), rows)
+        counts[table] = len(rows)
+    violations = [row for table in counts for row in target.exec_driver_sql(f"PRAGMA foreign_key_check({table})")]
+    if violations:
+        raise ValueError("rows the declared keys reject (table, rowid, parent): "
+                         + ", ".join(f"{table} {rowid} -> {parent}" for table, rowid, parent, _ in violations[:20]))
+    return counts
+
+
 def system_default_preset_summary(
     *,
     company_default: bool = False,
@@ -494,10 +540,7 @@ class ExcelMappingRepository:
                 text("DELETE FROM excel_mapping_entries WHERE preset_id = :preset_id"),
                 {"preset_id": preset_id},
             )
-            conn.execute(
-                text("DELETE FROM excel_mapping_presets WHERE preset_id = :preset_id"),
-                {"preset_id": preset_id},
-            )
+            # Updated in place, not deleted: company defaults reference the preset (ADR 0012 keys).
             conn.execute(
                 text(
                     """
@@ -511,6 +554,12 @@ class ExcelMappingRepository:
                         :default_mapping_version, :sector_tags, :notes,
                         :validation_status, :created_at, :updated_at
                     )
+                    ON CONFLICT (preset_id) DO UPDATE SET
+                        name = excluded.name, description = excluded.description,
+                        origin = excluded.origin, default_mapping_version = excluded.default_mapping_version,
+                        sector_tags = excluded.sector_tags, notes = excluded.notes,
+                        validation_status = excluded.validation_status,
+                        created_at = excluded.created_at, updated_at = excluded.updated_at
                     """
                 ),
                 {

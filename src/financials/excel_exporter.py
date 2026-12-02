@@ -80,6 +80,16 @@ from src.financials.statement_summary import build_general_summary_blocks
 
 _DEFAULT_APP_VERSION: str = "unknown"
 
+# The ``source_observations`` audit sheet's columns (docs/excel-exports.md). Stored payload key order
+# followed the first CSV an import read, and the ADR 0012 tables keep no key order (#725): this is the
+# order of a BPA-first import. Keys outside it (older imports) follow, in first-seen order.
+SOURCE_OBSERVATION_COLUMNS = (
+    "CNPJ_CIA", "DT_REFER", "VERSAO", "CD_CVM", "GRUPO_DFP", "MOEDA", "ESCALA_MOEDA", "ORDEM_EXERC",
+    "DT_FIM_EXERC", "CD_CONTA", "DS_CONTA", "VL_CONTA", "ST_CONTA_FIXA", "DS_CONTA_norm", "LINE_ID_BASE",
+    "RAW_VL_CONTA", "PERIOD_TYPE", "STMT_TYPE_INTERNAL", "REPORT_TYPE", "SOURCE_FILE", "COMPANY_TYPE",
+    "DT_INI_EXERC", "STATEMENT_TYPE", "UNIT", "observation_id", "imported_at",
+)
+
 
 def set_default_app_version(version: str) -> None:
     """Register the host runtime version for workbook metadata without coupling src/ to desktop/."""
@@ -252,7 +262,8 @@ period_window : (int, int), optional
                 if 'source_inputs' in row:
                     row['source_ids'] = [source.get('observation_id') for source in row.pop('source_inputs')]
                 rows.append(row)
-            columns = list(dict.fromkeys(column for row in rows for column in row))
+            fixed = SOURCE_OBSERVATION_COLUMNS if key == 'source_observations' else ()
+            columns = list(dict.fromkeys([*fixed, *(column for row in rows for column in row)]))
             ws = self._wb.add_worksheet(sheet_name)
             ws.freeze_panes(1, 0)
             ws.autofilter(0, 0, len(rows), len(columns) - 1)

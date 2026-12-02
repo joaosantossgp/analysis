@@ -691,6 +691,30 @@ def test_scoped_statement_export_is_minimal():
     assert "Model" not in wb.sheetnames
 
 
+def test_source_observations_sheet_has_a_fixed_column_order():
+    """Stored payload key order depended on the first CSV an import read; the sheet does not (#725)."""
+    from src.financials.excel_exporter import SOURCE_OBSERVATION_COLUMNS
+
+    dre_first = {"CD_CVM": 1234, "DT_INI_EXERC": "2024-01-01", "DT_FIM_EXERC": "2024-12-31",
+                 "observation_id": "a", "imported_at": "t"}
+    bpa_first = {"observation_id": "b", "DT_FIM_EXERC": "2024-12-31", "CD_CVM": 1234, "LEGACY_FIELD": "kept"}
+    exporter = ExcelExporter(
+        company_info=_sample_company(),
+        statements=_wide_statements(),
+        kpis_df=_minimal_kpis(),
+        statement_type="DRE",
+        financial_evidence={"source_observations": [dre_first, bpa_first]},
+    )
+    sheet = openpyxl.load_workbook(io.BytesIO(exporter.export()))["source_observations"]
+
+    header = [cell.value for cell in sheet[1]]
+    assert header == [*SOURCE_OBSERVATION_COLUMNS, "LEGACY_FIELD"]
+    assert sheet.cell(2, header.index("DT_INI_EXERC") + 1).value == "2024-01-01"
+    assert sheet.cell(3, header.index("DT_INI_EXERC") + 1).value is None  # absent stays blank
+    assert sheet.cell(3, header.index("LEGACY_FIELD") + 1).value == "kept"
+    assert sheet.sheet_state == "hidden"
+
+
 # ─── period scope: _pick_model_periods ITR-only year inclusion ────────────────
 
 def test_pick_model_periods_itr_only_year_included():
