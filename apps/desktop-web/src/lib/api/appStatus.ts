@@ -1,5 +1,6 @@
 import { callBridge, getBridgeMode, whenBridgeReady } from "../bridge/adapter";
 import type {
+  AppStatusPayload,
   OpenStatusPathResult,
   UpdateChannel,
   UpdateCheckResult,
@@ -10,6 +11,12 @@ const BROWSER_REASON =
   "Running in browser preview: pywebview bridge is unavailable. Launch with python -m desktop.app --vite or CVMAnalytics.exe --vite for local diagnostics.";
 
 export type StatusPathKind = "data" | "database" | "output" | "logs" | "cache";
+
+/** Runtime probes and the recent log tail; null in browser preview. Never forces an update check. */
+export async function fetchAppStatus(): Promise<AppStatusPayload | null> {
+  if (getBridgeMode() === "browser") return null;
+  return callBridge("get_app_status", { force_update_check: false });
+}
 
 export async function openStatusPath(
   kind: StatusPathKind,

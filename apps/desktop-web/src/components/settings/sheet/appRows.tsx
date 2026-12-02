@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Select";
 import {
+  fetchAppStatus,
   fetchStoredUpdateCheck,
   fetchUpdateChannel,
   saveUpdateChannel,
@@ -457,9 +458,44 @@ export function diagnosticsRow({
           <Muted>Not reported.</Muted>
         ),
       },
+      { title: "Probes", body: <RuntimeProbes /> },
       { title: "Logs", body: <FolderButtons paths={paths} kinds={["logs"]} /> },
     ],
   };
+}
+
+/** .NET, WebView2, pythonnet and SQLite probes plus the recent log tail. Read only while Diagnostics is open. */
+function RuntimeProbes() {
+  const status = useQuery({ queryKey: ["app-status"], queryFn: fetchAppStatus, staleTime: 30_000, refetchOnWindowFocus: false });
+  const pending = queryState(status, true);
+  if (pending) return <Muted>{pending.state}</Muted>;
+  const diagnostics = status.data!.diagnostics;
+  const recent = status.data!.recent.slice(0, 5);
+  return (
+    <>
+      <Facts
+        items={[
+          [".NET", diagnostics.dotnet_status ?? "unknown"],
+          ["WebView2", diagnostics.webview2_version ?? "not detected"],
+          ["pythonnet", diagnostics.pythonnet_status ?? "unknown"],
+          ["SQLite", diagnostics.sqlite_status ?? "unknown"],
+        ]}
+      />
+      <Issues errors={diagnostics.errors} warnings={diagnostics.warnings} />
+      {recent.length ? (
+        <ul className="mt-1.5 space-y-0.5" aria-label="Recent log entries">
+          {recent.map((entry, index) => (
+            <li key={index} className="truncate" title={entry.message} style={{ color: "var(--color-text-secondary)" }}>
+              <span style={{ color: entry.severity === "error" ? "var(--color-state-err)" : "var(--color-text-tertiary)" }}>
+                {entry.timestamp ? formatDate(entry.timestamp) : entry.source}
+              </span>{" "}
+              {entry.message}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </>
+  );
 }
 
 // ---------- the hook that wires the reads and actions

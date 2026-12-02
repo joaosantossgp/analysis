@@ -29,7 +29,7 @@ The route owns the open fold: `/settings/<row id>` opens that row.
 | `ccee_plant_files` | Data sources | none (manual import) | Source, Status, Settings, Storage; view: Import files |
 | `app-updates` | App | Update channel select, Check now | Installed, Last check, Channel |
 | `storage` | App | Rescan | Usage, Databases, Folders (Data, Database, Exports), Breakdown, Maintenance (energy KPI mart rebuild, Rebuild database) |
-| `diagnostics` | App | none | Runtime, Problems, Logs (Logs folder) |
+| `diagnostics` | App | none | Runtime, Problems, Probes (.NET, WebView2, pythonnet, SQLite, recent log tail), Logs (Logs folder) |
 
 Retired routes redirect to their row (`apps/desktop-web/src/lib/settingsNav.ts`):
 `/settings/data`, `/settings/updates`, `/settings/health`, `/settings/coverage`,
@@ -75,7 +75,9 @@ launcher: failed rows offer Retry, no-data rows offer Open and Ignore.
   database (typed confirmation, backup first, keeps ignore flags and History
   range, starts nothing afterwards).
 - **Diagnostics:** runtime facts, the errors and warnings the health summary
-  reports, and the Logs folder. Each folder button appears in exactly one row.
+  reports, the runtime probes and recent log tail from `get_app_status` (read
+  only while its Details are open), and the Logs folder. Each folder button
+  appears in exactly one row.
 
 ## Health Status Semantics
 

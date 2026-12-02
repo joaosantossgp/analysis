@@ -144,6 +144,24 @@ describe("Diagnostics row", () => {
   });
 });
 
+describe("Diagnostics probes", () => {
+  it("names the runtime probes and the recent log tail", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(["app-status"], {
+      diagnostics: {
+        ok: false, dotnet_status: "ok", webview2_version: null, pythonnet_status: "ok", sqlite_status: "ok",
+        errors: ["WebView2 runtime missing"], warnings: [],
+      },
+      recent: [{ source: "app", severity: "error", timestamp: null, message: "Bridge call timed out" }],
+    });
+    const probes = diagnosticsRow({ read: null, summary, paths: [] }).sections.find((s) => s.title === "Probes")!.body;
+    const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement("div", null, probes)));
+    expect(html).toContain("not detected");
+    expect(html).toContain("WebView2 runtime missing");
+    expect(html).toContain("Bridge call timed out");
+  });
+});
+
 describe("App rows actions", () => {
   function captureRows(): SettingRow[] {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
