@@ -138,6 +138,9 @@ implementation.
   imported statement-years. Other years and immutable source observations
   survive retries and partial-history imports. QA retains complete input,
   account, year, period, unit, missing-input and reconciliation context.
+- ADR 0012 tables (`financial_values`, `source_observations`, `qa_events` and
+  their reference tables) are written behind a dev flag, not read yet (#723):
+  see the additive persistence contract in `docs/data-sources.md`.
 - company metadata is updated in `companies`
 - refresh status is persisted in `company_refresh_status`
 - the schema is versioned by `src/financials/migrations.py`

@@ -2,8 +2,10 @@
 
 Status: Accepted (2026-12-02). The owner approved the direction and told the
 agent to proceed to implementation in chat on 2026-12-02 (goal #717). Not yet
-implemented. The removal of the withdrawn entity-registry code is still open
-(see "Removed"). It complements [ADR 0007](0007-local-analytical-storage.md) and
+implemented beyond the dev-flagged dual write of #723 (see
+[Implementation notes](#implementation-notes)). The removal of the withdrawn
+entity-registry code is still open (see "Removed"). It complements
+[ADR 0007](0007-local-analytical-storage.md) and
 [ADR 0008](0008-database-alignment-before-app-development.md); it does not
 replace them.
 
@@ -112,7 +114,8 @@ Removed from `companies`: the six `gics_*` columns and
 **`gics_sub_industries`**: loaded from `data/reference/gics_structure.csv`.
 `code` TEXT PK, `name`, `industry_code`, `industry_name`,
 `industry_group_code`, `industry_group_name`, `sector_code`, `sector_name`,
-`sector_slug`, `gics_version`.
+`sector_slug`, `gics_version`, all NOT NULL. Created empty by migration 2;
+loaded with the `company_classification` view.
 
 **`company_classification_curated`** and **`company_classification_user`**:
 unchanged columns; add FK `cd_cvm -> companies`, FK `sub_industry_code ->
@@ -136,7 +139,7 @@ from `gics_sub_industries`. Replaces the copies on `companies`.
 | `source_url` | TEXT NOT NULL | |
 | `zip_sha256` | TEXT NOT NULL | |
 | `zip_size_bytes` | INTEGER NOT NULL | |
-| `downloaded_at` | TEXT NOT NULL | when known; otherwise the import time, flagged by `downloaded_at_is_import_time` |
+| `downloaded_at` | TEXT NOT NULL | known only when this process downloaded the ZIP; otherwise the import time, flagged by `downloaded_at_is_import_time` |
 | `downloaded_at_is_import_time` | INTEGER NOT NULL | 0/1 |
 
 `UQ(member_name, zip_sha256)`: a re-published file is a new row.
@@ -150,11 +153,10 @@ from `gics_sub_industries`. Replaces the copies on `companies`.
 | `cd_conta` | TEXT NOT NULL | as published |
 | `description` | TEXT NOT NULL | `DS_CONTA` as published |
 | `description_norm` | TEXT NOT NULL | `DS_CONTA_norm` rule from `CONTEXT.md` |
-| `is_fixed` | INTEGER NOT NULL | `ST_CONTA_FIXA` |
-| `standard_name` | TEXT | from the canonical dictionary; needs validation that the current standardizer is a function of these columns only |
 
 `UQ(statement, cd_conta, description)`. Different descriptions for one code are
-different rows, which is what the ambiguity rule needs.
+different rows, which is what the ambiguity rule needs. `is_fixed` moved to
+`source_observations` and `standard_name` to `financial_values` (notes below).
 
 #### Evidence
 
@@ -178,13 +180,15 @@ different rows, which is what the ambiguity rule needs.
 | `currency` | TEXT | `MOEDA` |
 | `scale` | TEXT | `ESCALA_MOEDA` |
 | `group_label` | TEXT | `GRUPO_DFP` as published |
+| `is_fixed` | INTEGER | `ST_CONTA_FIXA` (`S` 1, `N` 0); null when not published |
 | `first_imported_at` | TEXT NOT NULL | local ingestion time, not a download claim |
 
 Index: `(cd_cvm, fiscal_year, account_id)`. Fields dropped because another
 table owns them or they are derivable: `CNPJ_CIA`, `COMPANY_TYPE`,
 `STATEMENT_TYPE`/`STMT_TYPE_INTERNAL`, `SOURCE_FILE`, `PERIOD_TYPE`,
 `REPORT_TYPE`, `LINE_ID_BASE`, `DS_CONTA_norm`, `UNIT`, `ORDEM_EXERC` (always
-`ULTIMO` after the import filter).
+`ULTIMO` after the import filter). `value` is the import's normalized value
+(today's `VL_CONTA`: BRL thousands, per-share amounts unscaled).
 
 #### Analytical
 
@@ -201,20 +205,25 @@ the `reported` rows of `financial_value_lineage`.
 | `period` | TEXT NOT NULL | `Q1`, `Q2`, `Q3`, `Q4`, `FY`; the label `1Q25` is formatted on read |
 | `line_id` | TEXT NOT NULL | `LINE_ID_BASE` |
 | `account_id` | INTEGER NOT NULL FK | label shown for the line |
+| `standard_name` | TEXT | canonical dictionary name the import gave the line |
 | `value` | REAL | null when unavailable; never zero-filled |
-| `unit` | TEXT NOT NULL | e.g. `BRL thousands`, `BRL/share` |
+| `unit` | TEXT | e.g. `BRL thousands`, `BRL/share`; null only for a cell with no observation (notes) |
 | `status` | TEXT NOT NULL | `reported`, `calculated`, `unavailable` |
 | `formula` | TEXT | set when `calculated` |
 | `source_observation_id` | INTEGER FK | set when `reported` |
 | `import_run_id` | INTEGER NOT NULL FK | `data_update_runs` |
 
 `UQ(cd_cvm, basis, statement, fiscal_year, period, line_id)`. Today's
-`QA_CONFLICT` flag is `status = 'unavailable'`; needs validation that no other
-case sets it. Index: `(cd_cvm, basis, fiscal_year, period)`; further indexes
+`QA_CONFLICT` flag is `status = 'unavailable'` (validated, notes below).
+`CHECK`s: a null `value` exactly when `unavailable`, `source_observation_id`
+exactly when `reported`, `formula` exactly when `calculated`, a `unit` unless
+`unavailable`. Index: `(cd_cvm, basis, fiscal_year, period)`; further indexes
 only with a query plan that needs them.
 
-**`financial_value_inputs`**: inputs of `calculated` and `unavailable` cells.
-`value_id` FK, `observation_id` FK, `position` INTEGER; PK `(value_id, position)`.
+**`financial_value_inputs`**: inputs of `calculated` and `unavailable` cells,
+and the full list of a `reported` cell whose source list is not exactly its
+`source_observation_id`. `value_id` FK (cascade), `observation_id` FK,
+`position` INTEGER; PK `(value_id, position)`.
 
 **`qa_events`**: one event per problem, not per period.
 
@@ -233,11 +242,14 @@ only with a query plan that needs them.
 | `difference` | REAL | |
 | `import_run_id` | INTEGER NOT NULL FK | |
 
-**`qa_event_periods`**: `event_id` FK, `fiscal_year`, `period`; PK on all
-three. **`qa_event_inputs`**: `event_id` FK, `observation_id` FK, `role`
-(`input` or `missing`); PK `(event_id, observation_id)`. The action text is
-derived from `type` in code. The read contract (`qa_events`,
-`quality_evidence`, `source_inputs`, `evidence_status: missing`) is unchanged.
+Index `(cd_cvm, basis, statement)` for the replacement by statement-year.
+**`qa_event_periods`**: `event_id` FK (cascade), `fiscal_year`, `period`,
+`missing_input` TEXT (the period input that was missing, e.g. `2Q24`); PK
+`(event_id, fiscal_year, period)`. **`qa_event_inputs`**: `event_id` FK
+(cascade), `position` INTEGER, `observation_id` FK; PK `(event_id, position)`.
+The action text is derived from `type` in code. The read contract
+(`qa_events`, `quality_evidence`, `source_inputs`, `evidence_status: missing`)
+is unchanged.
 
 #### Market
 
@@ -270,7 +282,8 @@ Never deleted or rewritten by a data update. Converted on upgrade.
 **`data_update_runs`**: one row per explicit data update or import.
 `id` PK, `kind`, `source_scope`, `start_year`, `end_year`, `state`,
 `requested_at`, `started_at`, `finished_at`, `error_message`,
-`companies_total`, `companies_done`.
+`companies_total`, `companies_done`. Until the job store moves here, each
+company import commits one `company_import` row with its values (#723).
 
 **`data_update_jobs`**: one company inside a run. Replaces `refresh_jobs`,
 `refresh_job_enqueue_counter`, `refresh_jobs.json` and the progress columns of
@@ -343,6 +356,62 @@ same columns as today.
   `data_update_runs`.
 - A failed company import rolls back its statement-years and keeps earlier
   values, observations and QA, as today.
+
+## Implementation notes
+
+**2026-12-02, #723.** Migration 2 creates the reference, evidence, analytical
+and run tables above as `STRICT` tables; no existing table changes. With the
+dev flag `CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES=1` in a source run, the CVM
+import writes them in the transaction that writes the current tables. Nothing
+reads them yet. `scripts/diagnostics/compare_financial_tables.py` rebuilds the
+current tables from them. Changes against the schema as first accepted, from
+the real files (2022-2026 consolidated BPA/BPP/DRE/DFC, 2,489,434 `ULTIMO` rows):
+
+- **`standard_name` is not a property of an account.** The standardizer maps
+  `LINE_ID_BASE` through `data/import/canonical_accounts.csv` filtered by
+  statement, company type (`comercial`, `financeira`, `seguradora`) and
+  consolidated/individual, with fallbacks; the description plays no part. 123
+  of 484 statement-code pairs in the dictionary map to different names by
+  company type or basis (`BPA 1.01` is "Ativo Circulante", or "Caixa e
+  Equivalentes de Caixa" for a consolidated `financeira`). It is stored on
+  `financial_values`, as the import computed it.
+- **`ST_CONTA_FIXA` varies within one account identity.** 124 of 71,371
+  `(statement, cd_conta, description)` identities carry both `S` and `N`, so
+  `is_fixed` is on `source_observations`.
+- **`QA_CONFLICT` is exactly the `unavailable` status.** In the import path the
+  current writer sets it when the lineage status is not `reported` or
+  `calculated`, or when a cell has no lineage record. Those cells, and only
+  those, have a null value. A cell has no lineage record when its line has no
+  observation in one imported year while other lines do: `financial_reports`
+  holds it (null, `QA_CONFLICT`) with no lineage or QA. It is stored as
+  `unavailable` with no unit and no inputs, which is what the comparison expects.
+  The only other writer of the flag, `CVMScraper.coalesce_duplicate_line_ids`,
+  is not called; frames without periodization evidence (tests only) are refused
+  by the new writer.
+- **Basis is known from the scraper's `report_type`.** It selects the `_con_` or
+  `_ind_` CSV members and is copied to every observation as `REPORT_TYPE`
+  (`GRUPO_DFP` also starts with `DF Consolidado`). The writer takes each
+  statement's basis from its observations and refuses a statement that mixes them.
+- **Missing QA inputs are period labels, not observations.** They are
+  `qa_event_periods.missing_input`; `qa_event_inputs` keeps the source list in
+  order (it may repeat an observation), so its key is `(event_id, position)`.
+  An event groups the QA rows of one problem that differ only in year and period.
+- **A reported cell can have more than one source id**: the same CSV row
+  twice. Its full list goes to `financial_value_inputs`.
+- **Not stored per observation:** `CNPJ_CIA` as printed in the CSV (the company
+  CNPJ belongs to `companies`) and the import's `COMPANY_TYPE` guess (it also
+  goes to `companies.company_type`).
+- **`STRICT` needs SQLite 3.37.0.** The packaged build uses CPython 3.11.9
+  (release build log), and every CPython 3.11 Windows build bundles SQLite
+  3.39.4 or newer.
+- **Sample, not a budget** (12 companies including 3 banks, 2022-2026, offline
+  from kept ZIPs): the comparison found no difference in 68,114 cells, 64,230
+  observations and 15,739 QA rows (2,438 events). After `VACUUM` the current
+  tables take 163.1 MB and the new ones 33.8 MB. A company write took 0.26-0.53 s
+  (median 0.34 s) and 0.41-1.01 s (median 0.58 s) with the dual write. 96% of
+  the 250,782 `financial_value_inputs` rows belong to lines with
+  `ACCOUNT_IDENTITY_AMBIGUOUS`: each unavailable cell of such a line lists all
+  of the line's observations, as its lineage record does today.
 
 ## Alternatives considered
 

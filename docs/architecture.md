@@ -188,15 +188,18 @@ instead of silently falling back to remote services.
 - **Versioned schema.** `src/financials/migrations.py` holds `MIGRATIONS`, an
   ordered, forward-only list. Migration 1 (`baseline`) is the schema
   `init_db_tables` created before versioning; it is idempotent, so it adopts an
-  existing database (`user_version = 0`) without changing data.
+  existing database (`user_version = 0`) without changing data. Migration 2
+  (`financial_tables`, #723) adds the ADR 0012 reference, evidence, analytical
+  and run tables as `STRICT` tables (SQLite 3.37+) and changes no existing
+  table; only a dev-flagged import writes them.
   `init_db_tables` runs `migrate_schema`, which applies each pending migration
   in one transaction and records it in `schema_migrations` and
   `PRAGMA user_version`.
 - **To change the schema,** append a migration; never edit an applied one.
   `tests/test_schema_migrations.py` fails on a new `CREATE TABLE` or
   `ALTER TABLE` outside the migrations module. Modules that still create their
-  tables lazily at first use are listed there and are removed by the schema
-  rebuild (#723).
+  tables lazily at first use are listed there and are removed by a later slice
+  of the schema rebuild (#717).
 - **A database newer than the app** (`user_version` above the latest
   migration) is never changed: `init_db_tables` raises `SchemaVersionError`,
   desktop startup writes `init_db_tables failed` to `recovery.log`, the HTTP

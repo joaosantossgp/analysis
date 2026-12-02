@@ -120,7 +120,7 @@ There is no root `package.json`. The active Node package is
 | `scripts/dev/` | Dev mode tooling: isolated dev data for a data-sensitive worktree |
 | `apps/desktop-web/src/components/dev-panel/` | Dev panel (dev builds only): one file per section under `sections/`; bridge methods in `desktop/bridge_api/dev.py` |
 | `desktop/dev_control.py` | Agent command for the open dev mode window: `python -m desktop.dev_control status` / `switch` |
-| `scripts/diagnostics/` | Runtime doctor, smoke validation, read-path benchmarks, bridge method inventory, packaged candidate validation |
+| `scripts/diagnostics/` | Runtime doctor, smoke validation, read-path benchmarks, bridge method inventory, packaged candidate validation, current-vs-ADR 0012 financial table comparison |
 | `scripts/qa/` | Consolidation, line-id, and workbook verification |
 | `scripts/release/` | Desktop dev launchers, MOTW tests, PR helper, publication decision module and the publication workflow glue that calls it (ADR 0011) |
 | `scripts/governance/` | Repository contract tests and legacy worktree helpers |
@@ -176,4 +176,5 @@ Do not copy commands from historical plans.
 | `data/curation/gics_curated.csv` | Curated GICS sub-industry per active CVM company (to be loaded by the app, #518); review evidence and cost reports live beside it |
 | `src/financials/excel_exporter.py` | Financial workbook auditability |
 | `src/financials/migrations.py` | Schema of every installed `cvm_financials.db`; append a migration, never edit an applied one ([Schema Versioning](../architecture.md#schema-versioning)) |
+| `src/financials/financial_tables.py` | Writes the ADR 0012 tables beside the current ones behind a [Python dev flag](../dev-runtime-and-data-paths.md#python-dev-flags) (#723); nothing reads them yet |
 | `apps/api/`, `railway.toml` | HTTP API/deploy surface; still active |

@@ -191,7 +191,153 @@ def _ensure_company_columns(conn) -> None:
         conn.execute(text("ALTER TABLE companies DROP COLUMN setor_analitico"))
 
 
-MIGRATIONS = ((1, "baseline", _baseline),)
+_CHECK_BASIS = "CHECK (basis IN ('consolidated', 'individual'))"
+_CHECK_STATEMENT = "CHECK (statement IN ('BPA', 'BPP', 'DRE', 'DFC'))"
+_CHECK_PERIOD = "CHECK (period IN ('Q1', 'Q2', 'Q3', 'Q4', 'FY'))"
+_FINANCIAL_TABLES = (
+    """CREATE TABLE gics_sub_industries (
+        code                TEXT PRIMARY KEY,
+        name                TEXT NOT NULL,
+        industry_code       TEXT NOT NULL,
+        industry_name       TEXT NOT NULL,
+        industry_group_code TEXT NOT NULL,
+        industry_group_name TEXT NOT NULL,
+        sector_code         TEXT NOT NULL,
+        sector_name         TEXT NOT NULL,
+        sector_slug         TEXT NOT NULL,
+        gics_version        TEXT NOT NULL
+    ) STRICT""",
+    """CREATE TABLE source_files (
+        id                           INTEGER PRIMARY KEY,
+        filing_kind                  TEXT NOT NULL CHECK (filing_kind IN ('DFP', 'ITR')),
+        fiscal_year                  INTEGER NOT NULL,
+        member_name                  TEXT NOT NULL,
+        zip_name                     TEXT NOT NULL,
+        source_url                   TEXT NOT NULL,
+        zip_sha256                   TEXT NOT NULL,
+        zip_size_bytes               INTEGER NOT NULL,
+        downloaded_at                TEXT NOT NULL,
+        downloaded_at_is_import_time INTEGER NOT NULL CHECK (downloaded_at_is_import_time IN (0, 1)),
+        UNIQUE (member_name, zip_sha256)
+    ) STRICT""",
+    f"""CREATE TABLE accounts (
+        id               INTEGER PRIMARY KEY,
+        statement        TEXT NOT NULL {_CHECK_STATEMENT},
+        cd_conta         TEXT NOT NULL,
+        description      TEXT NOT NULL,
+        description_norm TEXT NOT NULL,
+        UNIQUE (statement, cd_conta, description)
+    ) STRICT""",
+    """CREATE TABLE data_update_runs (
+        id              INTEGER PRIMARY KEY,
+        kind            TEXT NOT NULL CHECK (kind IN ('company_import')),
+        source_scope    TEXT,
+        start_year      INTEGER,
+        end_year        INTEGER,
+        state           TEXT NOT NULL CHECK (state IN ('running', 'succeeded', 'failed')),
+        requested_at    TEXT NOT NULL,
+        started_at      TEXT,
+        finished_at     TEXT,
+        error_message   TEXT,
+        companies_total INTEGER,
+        companies_done  INTEGER
+    ) STRICT""",
+    f"""CREATE TABLE source_observations (
+        id                INTEGER PRIMARY KEY,
+        content_hash      BLOB NOT NULL UNIQUE CHECK (length(content_hash) = 32),
+        cd_cvm            INTEGER NOT NULL REFERENCES companies (cd_cvm),
+        source_file_id    INTEGER NOT NULL REFERENCES source_files (id),
+        account_id        INTEGER NOT NULL REFERENCES accounts (id),
+        basis             TEXT NOT NULL {_CHECK_BASIS},
+        filing_version    INTEGER NOT NULL,
+        reference_date    TEXT NOT NULL,
+        period_start      TEXT,
+        period_end        TEXT NOT NULL,
+        fiscal_year       INTEGER NOT NULL,
+        raw_value         TEXT NOT NULL,
+        value             REAL,
+        currency          TEXT,
+        scale             TEXT,
+        group_label       TEXT,
+        is_fixed          INTEGER CHECK (is_fixed IN (0, 1)),
+        first_imported_at TEXT NOT NULL
+    ) STRICT""",
+    "CREATE INDEX idx_source_observations_company ON source_observations (cd_cvm, fiscal_year, account_id)",
+    f"""CREATE TABLE financial_values (
+        id                    INTEGER PRIMARY KEY,
+        cd_cvm                INTEGER NOT NULL REFERENCES companies (cd_cvm),
+        basis                 TEXT NOT NULL {_CHECK_BASIS},
+        statement             TEXT NOT NULL {_CHECK_STATEMENT},
+        fiscal_year           INTEGER NOT NULL,
+        period                TEXT NOT NULL {_CHECK_PERIOD},
+        line_id               TEXT NOT NULL,
+        account_id            INTEGER NOT NULL REFERENCES accounts (id),
+        standard_name         TEXT,
+        value                 REAL,
+        unit                  TEXT,
+        status                TEXT NOT NULL CHECK (status IN ('reported', 'calculated', 'unavailable')),
+        formula               TEXT,
+        source_observation_id INTEGER REFERENCES source_observations (id),
+        import_run_id         INTEGER NOT NULL REFERENCES data_update_runs (id),
+        UNIQUE (cd_cvm, basis, statement, fiscal_year, period, line_id),
+        CHECK ((status = 'unavailable') = (value IS NULL)),
+        CHECK ((status = 'reported') = (source_observation_id IS NOT NULL)),
+        CHECK ((status = 'calculated') = (formula IS NOT NULL)),
+        CHECK (status = 'unavailable' OR unit IS NOT NULL)
+    ) STRICT""",
+    "CREATE INDEX idx_financial_values_period ON financial_values (cd_cvm, basis, fiscal_year, period)",
+    """CREATE TABLE financial_value_inputs (
+        value_id       INTEGER NOT NULL REFERENCES financial_values (id) ON DELETE CASCADE,
+        position       INTEGER NOT NULL,
+        observation_id INTEGER NOT NULL REFERENCES source_observations (id),
+        PRIMARY KEY (value_id, position)
+    ) STRICT, WITHOUT ROWID""",
+    f"""CREATE TABLE qa_events (
+        id            INTEGER PRIMARY KEY,
+        cd_cvm        INTEGER NOT NULL REFERENCES companies (cd_cvm),
+        basis         TEXT NOT NULL {_CHECK_BASIS},
+        statement     TEXT NOT NULL {_CHECK_STATEMENT},
+        type          TEXT NOT NULL CHECK (type IN (
+            'ACCOUNT_IDENTITY_AMBIGUOUS', 'UNIT_UNAVAILABLE', 'SOURCE_OBSERVATION_AMBIGUOUS',
+            'MISSING_OBSERVATION', 'NON_ADDITIVE_PERIOD', 'MISSING_PREDECESSOR', 'DFC_VALIDATION_FAILED')),
+        line_id       TEXT,
+        account_id    INTEGER REFERENCES accounts (id),
+        unit          TEXT,
+        expected      REAL,
+        actual        REAL,
+        difference    REAL,
+        import_run_id INTEGER NOT NULL REFERENCES data_update_runs (id)
+    ) STRICT""",
+    # A re-import deletes QA by company, basis and statement-year.
+    "CREATE INDEX idx_qa_events_scope ON qa_events (cd_cvm, basis, statement)",
+    f"""CREATE TABLE qa_event_periods (
+        event_id      INTEGER NOT NULL REFERENCES qa_events (id) ON DELETE CASCADE,
+        fiscal_year   INTEGER NOT NULL,
+        period        TEXT NOT NULL {_CHECK_PERIOD},
+        missing_input TEXT,
+        PRIMARY KEY (event_id, fiscal_year, period)
+    ) STRICT, WITHOUT ROWID""",
+    """CREATE TABLE qa_event_inputs (
+        event_id       INTEGER NOT NULL REFERENCES qa_events (id) ON DELETE CASCADE,
+        position       INTEGER NOT NULL,
+        observation_id INTEGER NOT NULL REFERENCES source_observations (id),
+        PRIMARY KEY (event_id, position)
+    ) STRICT, WITHOUT ROWID""",
+)
+
+
+def _financial_tables(conn) -> None:
+    """Version 2: ADR 0012 reference, evidence, analytical and run tables (#723).
+
+    Additive: no existing table changes. Only the dev-flagged import writes them
+    (``src/financials/financial_tables.py``); nothing reads them yet (#724).
+    ``gics_sub_industries`` stays empty until the classification load moves to it.
+    """
+    for ddl in _FINANCIAL_TABLES:
+        conn.exec_driver_sql(ddl)
+
+
+MIGRATIONS = ((1, "baseline", _baseline), (2, "financial_tables", _financial_tables))
 LATEST_VERSION = MIGRATIONS[-1][0]
 
 
