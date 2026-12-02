@@ -114,6 +114,8 @@ function AppShellWithPalette() {
             <Route path="/settings/indicator-sources" element={<SettingsModule section="indicator-sources" />} />
             <Route path="/settings/app" element={<SettingsModule section="app" />} />
             <Route path="/settings/diagnostics" element={<SettingsModule section="diagnostics" />} />
+            {/* Settings v2 rows (`/settings/<row id>`); today's Settings shows its overview there. */}
+            <Route path="/settings/:item" element={<SettingsModule section="overview" />} />
             {/* Backwards compatibility redirects */}
             {Object.entries(SETTINGS_REDIRECTS).map(([from, to]) => (
               <Route key={from} path={from} element={<Navigate to={to} replace />} />

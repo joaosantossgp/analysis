@@ -215,7 +215,7 @@ function Fact({ label, value, mono }: { label: string; value: string; mono?: boo
   );
 }
 
-function checkLabel(check: UpdateCheckResult): string {
+export function checkLabel(check: UpdateCheckResult): string {
   switch (check.status) {
     case "available":
       return "Update available";
@@ -236,7 +236,7 @@ function checkLabel(check: UpdateCheckResult): string {
   }
 }
 
-function newestLabel(check: UpdateCheckResult): string {
+export function newestLabel(check: UpdateCheckResult): string {
   if (!check.latest_version) return "unknown";
   return check.publication_kind ? `${check.latest_version} (${check.publication_kind})` : check.latest_version;
 }

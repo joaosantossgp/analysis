@@ -21,8 +21,11 @@ function subscribe(onChange: () => void): () => void {
   return () => window.removeEventListener(CHANGE_EVENT, onChange);
 }
 
-// Cached so the snapshot stays the same array until a flag changes.
+const NONE: DevFlag[] = [];
+
+// Cached so the snapshot stays the same array until a flag changes. No window (server render): no flag is on.
 function read(): DevFlag[] {
+  if (typeof window === "undefined") return NONE;
   return (active ??= DEV_FLAGS.filter((flag) => window.localStorage.getItem(STORAGE_PREFIX + flag.id) === "on"));
 }
 
