@@ -29,13 +29,13 @@ compatibility behavior.
 | Export company workbook | Company command/export flow through `export_company_excel` |
 | Refresh one company | Company page via `request_refresh` and `get_refresh_status` |
 | Refresh database | **Download CVM data** / **Update data** on Home or in the top-bar Data panel |
-| Audit local-data completeness | Settings -> Data (`/settings/data`) |
+| Audit local-data completeness | Settings › CVM statements (`/settings/cvm_financials`) |
 | Manage analyst coverage universes | Companies -> Coverage (`/empresas/coverage`), prioritization, work queue, and capacity |
 | Inspect company coverage readiness | `/empresas/:cdCvm/coverage` for issuer-level Coverage Status |
 | Inspect sectors/industries | `/setores` and sector/subsector detail routes |
 | Review reusable indicators and energy analysis | `/indicators` with Indicator Library and Energy; the [module reference](reference/indicators-module.md#energy-sector) lists all five Energy subviews |
 | Review company/asset mapping | Companies -> Assets & Mapping (`/empresas/assets`) |
-| Inspect indicator source health | Settings -> Indicator Sources (`/settings/indicator-sources`), with specialist source status retained in Energy views |
+| Inspect indicator source health | Settings › ANEEL distribution (`/settings/aneel_distribution`), with specialist source status retained in Energy views |
 | Inspect storage/runtime | Settings storage and diagnostics sections |
 | Update the software | Status/diagnostics updater bridge and helper script |
 

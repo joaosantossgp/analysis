@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { checkLabel, newestLabel } from "@/components/settings/UpdateChannelPanel";
 import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Select";
 import {
+  fetchAppStatus,
   fetchStoredUpdateCheck,
   fetchUpdateChannel,
   saveUpdateChannel,
@@ -39,6 +39,32 @@ import {
 type ReadState = { state: string; tone: Tone } | null;
 
 // ---------- App updates
+
+export function checkLabel(check: UpdateCheckResult): string {
+  switch (check.status) {
+    case "available":
+      return "Update available";
+    case "available_cached":
+      return "Update available (found before the last failed check)";
+    case "up_to_date":
+      return "Up to date";
+    case "check_failed":
+      return "Update check failed";
+    case "asset_missing":
+      return "Publication package missing";
+    case "no_release":
+      return "No publication for this channel";
+    case "snoozed":
+      return "Update postponed";
+    default:
+      return "Not checked yet";
+  }
+}
+
+export function newestLabel(check: UpdateCheckResult): string {
+  if (!check.latest_version) return "unknown";
+  return check.publication_kind ? `${check.latest_version} (${check.publication_kind})` : check.latest_version;
+}
 
 export type UpdatesInput = {
   read: ReadState;
@@ -241,10 +267,7 @@ export function storageRow({ read, inventory, paths, desktop, scanning, scanErro
 
 const REBUILD_CONFIRMATION = "REBUILD";
 
-/**
- * The energy KPI mart rebuild and the database rebuild. Mounted only while the Storage fold is open.
- * shortcut: copies today's RebuildDatabasePanel (SettingsModule) and EnergyMartMaintenanceCard (StatusPage); #707 deletes those.
- */
+/** The energy KPI mart rebuild and the database rebuild. Mounted only while the Storage fold is open. */
 function StorageMaintenance({ desktop }: { desktop: boolean }) {
   const queryClient = useQueryClient();
   const martQuery = useQuery({
@@ -435,9 +458,44 @@ export function diagnosticsRow({
           <Muted>Not reported.</Muted>
         ),
       },
+      { title: "Probes", body: <RuntimeProbes /> },
       { title: "Logs", body: <FolderButtons paths={paths} kinds={["logs"]} /> },
     ],
   };
+}
+
+/** .NET, WebView2, pythonnet and SQLite probes plus the recent log tail. Read only while Diagnostics is open. */
+function RuntimeProbes() {
+  const status = useQuery({ queryKey: ["app-status"], queryFn: fetchAppStatus, staleTime: 30_000, refetchOnWindowFocus: false });
+  const pending = queryState(status, true);
+  if (pending) return <Muted>{pending.state}</Muted>;
+  const diagnostics = status.data!.diagnostics;
+  const recent = status.data!.recent.slice(0, 5);
+  return (
+    <>
+      <Facts
+        items={[
+          [".NET", diagnostics.dotnet_status ?? "unknown"],
+          ["WebView2", diagnostics.webview2_version ?? "not detected"],
+          ["pythonnet", diagnostics.pythonnet_status ?? "unknown"],
+          ["SQLite", diagnostics.sqlite_status ?? "unknown"],
+        ]}
+      />
+      <Issues errors={diagnostics.errors} warnings={diagnostics.warnings} />
+      {recent.length ? (
+        <ul className="mt-1.5 space-y-0.5" aria-label="Recent log entries">
+          {recent.map((entry, index) => (
+            <li key={index} className="truncate" title={entry.message} style={{ color: "var(--color-text-secondary)" }}>
+              <span style={{ color: entry.severity === "error" ? "var(--color-state-err)" : "var(--color-text-tertiary)" }}>
+                {entry.timestamp ? formatDate(entry.timestamp) : entry.source}
+              </span>{" "}
+              {entry.message}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </>
+  );
 }
 
 // ---------- the hook that wires the reads and actions
@@ -471,7 +529,6 @@ export function useAppRows({
     },
   });
 
-  // shortcut: the inventory read and scan copy today's SettingsStorage (SettingsModule); #707 deletes it.
   const inventoryQuery = useQuery({
     queryKey: ["storage-inventory"],
     queryFn: fetchStorageInventory,

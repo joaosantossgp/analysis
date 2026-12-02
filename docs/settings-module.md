@@ -1,63 +1,83 @@
 # Settings Module
 
-Settings keeps preferences and maintenance only: local data preferences, data
-completeness, sources and imports, storage, app state, and diagnostics. It is
-never a required step to see data; the app shell owns the local database state
-and the data update ([ADR 0010](decisions/0010-shell-owned-data-updates.md),
+Settings keeps data sources and the app's own maintenance only. It is never a
+required step to see data; the app shell owns the local database state and the
+data update ([ADR 0010](decisions/0010-shell-owned-data-updates.md),
 [database-updates.md](database-updates.md)).
 
-## Navigation
+## One sheet (#701)
 
-One list, `apps/desktop-web/src/lib/settingsNav.ts`, drives both the shell
-sub-navigation and the Settings sidebar, so they cannot disagree.
+Settings is one screen with no tabs: a **control sheet** of two groups, **Data
+sources** and **App**, one row per item (code: `apps/desktop-web/src/components/settings/sheet/`).
+Every row has the same anatomy: name with `provider · source class` under it, a
+status dot with a one-line state, when it was last updated, at most one main
+action in place, and **Details**. Details opens a fold under the row, one at a
+time: the row's help line, its titled sections, then its own heavy view if it has
+one. The header counts the rows that need attention.
 
-| Route | Section |
-|-------|---------|
-| `/settings` | Overview |
-| `/settings/data` | Data: History range and Data completeness |
-| `/settings/sources` | Sources |
-| `/settings/imports` | Sources > Manual imports |
-| `/settings/indicator-sources` | Sources > Indicator sources |
-| `/settings/storage` | Storage |
-| `/settings/app` | App |
-| `/settings/diagnostics` | Advanced |
+The route owns the open fold: `/settings/<row id>` opens that row.
 
-Retired routes redirect: `/settings/updates`, `/settings/health`,
-`/settings/coverage`, `/atualizar-base`, `/company-universe` and `/data-coverage`
-go to `/settings/data`; `/status` goes to `/settings/diagnostics`.
+| Row id | Group | Action | Details sections (and view) |
+|--------|-------|--------|-----------------------------|
+| `cvm_registry` | Data sources | Refresh (opens the Data panel) | Source, Status, Settings, Storage |
+| `cvm_financials` | Data sources | Refresh (opens the Data panel) | Source, Status, Settings (History range), Storage; view: Companies by data completeness |
+| `b3_sectors` | Data sources | Refresh | Source, Status, Settings, Storage |
+| `market_caps` | Data sources | Fetch (Yahoo Finance, unofficial) | Source, Status, Settings, Storage |
+| `aneel_distribution` | Data sources | Refresh | Source, Status, Settings, Storage; view: Distribution data health |
+| `ons_system` | Data sources | Refresh | Source, Status, Settings, Storage |
+| `energy_macro` | Data sources | Refresh | Source, Status, Settings, Storage |
+| `ccee_plant_files` | Data sources | none (manual import) | Source, Status, Settings, Storage; view: Import files |
+| `app-updates` | App | Update channel select, Check now | Installed, Last check, Channel |
+| `storage` | App | Rescan | Usage, Databases, Folders (Data, Database, Exports), Breakdown, Maintenance (energy KPI mart rebuild, Rebuild database) |
+| `diagnostics` | App | none | Runtime, Problems, Probes (.NET, WebView2, pythonnet, SQLite, recent log tail), Logs (Logs folder) |
 
-## Information Architecture
+Retired routes redirect to their row (`apps/desktop-web/src/lib/settingsNav.ts`):
+`/settings/data`, `/settings/updates`, `/settings/health`, `/settings/coverage`,
+`/atualizar-base`, `/company-universe` and `/data-coverage` go to
+`/settings/cvm_financials`; `/settings/imports` to `/settings/ccee_plant_files`;
+`/settings/indicator-sources` to `/settings/aneel_distribution`; `/settings/app`
+to `/settings/app-updates`; `/settings/sources` to `/settings`; `/status` to
+`/settings/diagnostics`. `/settings/storage` and `/settings/diagnostics` are rows.
 
-Overview is a calm, action-first summary. It shows overall status, issue counts,
-a capped Needs Attention list whose items link to where each issue is fixed (an
-empty CVM registry or empty statements link to Home, where "Download CVM data"
-lives), and cards for Data, Sources, Storage, and App. Overview uses only the
-cached lightweight Settings health summary and cached storage summary; it does
-not trigger coverage loads, storage scans, imports, refreshes, repair actions,
-migrations, or network work.
+## Data sources: the source registry
 
-Data holds the History range preference (Last 3 / 5 / 10 years or Since 2010; a
-span of years that rolls forward each year) and the Data completeness table.
-Data completeness is an audit surface, not an update launcher: failed rows offer
-Retry, no-data rows offer Open and Ignore.
+Every data source is one entry in the source registry
+(`components/settings/sheet/sources.tsx`): id, label, provider, source class
+(official, external, unofficial, manual import; GLOSSARY "Source class"), what it
+feeds, how it refreshes, the settings health segment that reports it, and the
+storage-inventory segment its files are measured under. Each entry gets the same
+four sections:
 
-Sources is a source hub: B3 sectors, manual imports, indicator sources, and
-"Fetch market caps", an explicit action labelled Yahoo Finance (unofficial)
-with its last status.
+- **Source:** provider, class, refresh, feeds.
+- **Status:** what the health segment reported, last success and attempt,
+  records, latest period, the six health checks, errors and warnings. B3 sectors,
+  market caps, CVM statements and CCEE files map their own status reads onto the
+  same fields.
+- **Settings:** the source's own settings ("Nothing to set" otherwise). CVM
+  statements holds the History range (Last 3 / 5 / 10 years or Since 2010).
+- **Storage:** size and files of its storage-inventory segment.
 
-Storage shows local footprint, file count, free space, largest category, last
-measured time, an explicit Refresh inventory button, managed paths first, and
-"Rebuild local database" (typed confirmation, backup first, keeps ignore flags,
-starts nothing afterwards).
-Technical inventory tables remain available under Storage > Advanced details.
+A failed refresh becomes the row's state and first error; a run that started in
+the background says so. Missing values show "—" or "never", never zero.
+Connecting a new source means one registry entry plus its status read; its
+credentials, scope or schedule go in its Settings section.
 
-App contains user-facing runtime state: version, runtime mode, bridge status,
-write mode, data root mode, desktop shell, lock state, and common local file
-paths. Software updater controls remain in Advanced diagnostics because the
-existing updater UI is owned by the diagnostics/status workflow.
+Data completeness (under CVM statements) is an audit surface, not an update
+launcher: failed rows offer Retry, no-data rows offer Open and Ignore.
 
-Advanced contains troubleshooting surfaces: runtime diagnostics, updater/log
-details from `StatusPage`, metric provenance, and status definitions.
+## App
+
+- **App updates:** the update channel (releases only, or pre-releases too) and
+  Check now; installing stays with Update in the top bar.
+- **Storage:** local footprint, free space, files, when it was measured and an
+  explicit Rescan; each database's size and WAL; the Data, Database and Exports
+  folders; the category breakdown; the energy KPI mart rebuild; and Rebuild
+  database (typed confirmation, backup first, keeps ignore flags and History
+  range, starts nothing afterwards).
+- **Diagnostics:** runtime facts, the errors and warnings the health summary
+  reports, the runtime probes and recent log tail from `get_app_status` (read
+  only while its Details are open), and the Logs folder. Each folder button
+  appears in exactly one row.
 
 ## Health Status Semantics
 
@@ -99,7 +119,7 @@ freshness, completeness, integrity, or usability.
 
 ## Metric Provenance
 
-The overview calls `get_settings_health_summary`, an additive read-only bridge
+The sheet calls `get_settings_health_summary`, an additive read-only bridge
 method. It uses bounded checks only:
 
 - runtime mode, write mode, and lock state from the desktop bridge/runtime;
@@ -109,17 +129,13 @@ method. It uses bounded checks only:
 - energy macro and SIN health from their existing compact health contracts;
 - plant and distribution active refresh state only.
 
-The overview does not call:
-
-- `get_data_coverage`;
-- `get_distribution_health`;
-- destructive update/import/reset methods;
-- network-backed source refreshes;
-- integrity, migration, vacuum, or repair operations.
-
-Full CVM coverage and distribution source/count details are loaded only after the
-user opens the relevant Settings section or indicator workflow. Metric
-provenance is shown in Advanced > Evidence, not on the default Data view.
+The summary does not call destructive update/import/reset methods,
+network-backed source refreshes, or integrity, migration, vacuum, or repair
+operations. Rows read their own local status contracts (data completeness, B3
+status, market-cap status, CCEE source statuses, the cached storage inventory);
+distribution source/count details load only when ANEEL distribution's Details
+open. Every network-backed refresh is an explicit row action. The summary's
+`action_route` values point at the row that fixes each segment.
 
 ## Storage Inventory
 
@@ -169,40 +185,21 @@ Storage health uses categorical thresholds:
 - large WAL warning: WAL file larger than 50% of its main SQLite database;
 - skipped paths or scan errors: degraded or partial, depending on severity.
 
-The Settings Overview shows only compact cached storage fields: total logical
-footprint, main volume free space, largest category, and last measured time.
-Opening `/settings/storage` displays the default storage summary and managed
-paths first. Detailed category, segment, database, largest-item, warning,
-rollback-backup, managed-snapshot, and measurement-note tables are kept behind
-Storage > Advanced details.
+The Storage row shows the total logical footprint, main volume free space and
+last measured time; its Details add each database, the folders, and the category
+breakdown. Each source's Storage section shows its storage-inventory segment.
 
-`/settings/storage` also shows a tiered local storage summary:
-
-- main SQLite databases;
-- managed analytical stores;
-- raw sources;
-- retained rollback backups.
-
-When rollback backups exist, the inventory includes
-`backup_candidates?: StorageBackupCandidate[]`. Each candidate reports the path,
-logical bytes, file count, modified time, reclaimable bytes, and destructive
-confirmation flags. The Settings UI shows these in the Rollback Backup Plan
-panel so users can see reclaimable storage after migration validation. This is
-diagnostic only: Settings does not expose a delete or move action in the current
-contract.
-
-Managed analytical stores can also report
-`managed_snapshot_history?: StorageManagedSnapshotHistory[]`. Each row describes
-a raw source batch under a managed dataset, whether the current manifest points
-to it, its logical bytes, file count, modified time, and audit reason. The
-Settings UI shows these in the Managed Source Snapshots panel so operators can
-see retained source evidence before any future retention policy is designed.
-This is also diagnostic only: no delete or move action is exposed in this phase.
+The inventory contract also reports largest items, growth,
+`backup_candidates?: StorageBackupCandidate[]` (rollback backups with reclaimable
+bytes and destructive confirmation flags) and
+`managed_snapshot_history?: StorageManagedSnapshotHistory[]` (retained raw source
+batches). Settings v2 does not show these (#701, out of scope); they stay
+diagnostic-only contracts with no delete or move action.
 
 ## Known Limits
 
-- Market data health is currently conservative and reports `unknown` in the
-  overview unless a workflow-specific contract is opened.
+- The metric provenance and status definition tables of the retired Advanced
+  tab are not shown in Settings v2; the vocabulary above remains the contract.
 - Distribution detail health can include full fact-table counts and source logs,
   so it remains deferred.
 - Browser preview cannot inspect local data and reports an explicit unavailable

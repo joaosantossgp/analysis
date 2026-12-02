@@ -159,7 +159,7 @@ export function DatabaseStatusCard({
 
           <div className={isCompact ? "pt-0.5" : "pt-1"}>
             <Link
-              to="/settings/data"
+              to="/settings/cvm_financials"
               className="flex w-full items-center justify-center rounded bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 hover:text-white text-center text-xs text-zinc-300 py-1.5 transition-colors font-semibold"
             >
               Data completeness →

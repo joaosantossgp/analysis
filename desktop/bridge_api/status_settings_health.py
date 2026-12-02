@@ -150,7 +150,7 @@ class StatusSettingsHealthMixin:
                 "warnings": [],
                 "errors": [str(db_error)] if db_error else [],
                 # Missing CVM data is fixed by "Download CVM data" on Home.
-                "action_route": "/" if companies_status == "empty" else "/settings/data",
+                "action_route": "/" if companies_status == "empty" else "/settings/cvm_registry",
                 "details": {"metric_source": "bounded_presence_probe"},
             })
 
@@ -193,8 +193,8 @@ class StatusSettingsHealthMixin:
                 },
                 "warnings": [database.get("latest_error")] if database.get("latest_error") else [],
                 "errors": [str(db_error)] if db_error else [],
-                "action_route": "/" if reports_status in {"empty", "updating"} else "/settings/data",
-                "details": {"coverage_route": "/settings/data"},
+                "action_route": "/" if reports_status in {"empty", "updating"} else "/settings/cvm_financials",
+                "details": {"coverage_route": "/settings/cvm_financials"},
             })
 
             self._append_optional_settings_segments(
@@ -402,7 +402,7 @@ class StatusSettingsHealthMixin:
                 },
                 "warnings": [f"{energy.get('dq_warnings')} data-quality warning(s)"] if energy.get("dq_warnings") else [],
                 "errors": [str(energy.get("refresh_error"))] if energy.get("refresh_error") else [],
-                "action_route": "/indicators",
+                "action_route": "/settings/energy_macro",
                 "details": {"source": "get_energy_kpi_health"},
             })
         except Exception as exc:
@@ -411,7 +411,7 @@ class StatusSettingsHealthMixin:
                 "Energy Macro Indicators",
                 "energy_kpis.db",
                 "OWID / Ember",
-                "/indicators",
+                "/settings/energy_macro",
                 str(exc),
             ))
 
@@ -460,7 +460,7 @@ class StatusSettingsHealthMixin:
                 },
                 "warnings": [f"{sin.get('dq_warnings')} data-quality warning(s)"] if sin.get("dq_warnings") else [],
                 "errors": [str(sin.get("refresh_error"))] if sin.get("refresh_error") else [],
-                "action_route": "/indicators",
+                "action_route": "/settings/ons_system",
                 "details": {"source": "get_sin_kpi_health"},
             })
         except Exception as exc:
@@ -469,7 +469,7 @@ class StatusSettingsHealthMixin:
                 "SIN / ONS",
                 "energy_kpis.db",
                 "ONS / CCEE",
-                "/indicators",
+                "/settings/ons_system",
                 str(exc),
             ))
 
@@ -502,7 +502,7 @@ class StatusSettingsHealthMixin:
             },
             "warnings": [plant_state.get("warning")] if plant_state.get("warning") else [],
             "errors": [plant_state.get("error")] if plant_state.get("error") else [],
-            "action_route": "/settings/sources",
+            "action_route": "/settings/ccee_plant_files",
             "details": {"deferred_contract": "get_plant_parcel_source_statuses"},
         })
         add_provenance(
@@ -541,7 +541,7 @@ class StatusSettingsHealthMixin:
             },
             "warnings": [],
             "errors": [dist_state.get("error")] if dist_state.get("error") else [],
-            "action_route": "/indicators",
+            "action_route": "/settings/aneel_distribution",
             "details": {"deferred_contract": "get_distribution_health"},
         })
         add_provenance(
@@ -573,7 +573,7 @@ class StatusSettingsHealthMixin:
             },
             "warnings": [],
             "errors": [],
-            "action_route": "/settings/sources",
+            "action_route": "/settings/market_caps",
             "details": {"note": "Yahoo Finance data is unofficial and not CVM/B3 official data."},
         })
 

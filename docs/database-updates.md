@@ -18,9 +18,9 @@ preferences and maintenance only and is never a required step to see data.
 | Empty states (`components/shell/LocalDataEmptyState.tsx`) | Companies, Sectors and sector detail offer the same action when the cause is an empty local database |
 | Companies directory | Row status (Downloading, Queued, Failed) and the run phase during a data update |
 | Company pages | "Update company" (one company); "Download now" when the company waits in a running data update; "Update market prices (external)" |
-| `/settings/data` | History range preference and the Data completeness table |
-| `/settings/storage` | Rebuild local database |
-| `/settings/sources` | B3 sectors, manual imports, indicator sources, market caps (Yahoo Finance, unofficial) |
+| `/settings/cvm_financials` | CVM statements row: History range (its Settings) and the Data completeness table |
+| `/settings/storage` | Storage row: Rebuild database |
+| `/settings` | Data sources: B3 sectors, market caps (Yahoo Finance, unofficial), ANEEL distribution, ONS system data, energy macro, CCEE plant files (manual import) |
 
 Every label and behavior of the action comes from one component,
 `components/shell/DataAction.tsx`: "Download CVM data" when the database has no
@@ -102,7 +102,7 @@ lock (see [dev-runtime-and-data-paths.md](dev-runtime-and-data-paths.md)).
 
 `get_data_coverage` returns per-company rows with a status (`complete`,
 `partial`, `no_financial`, `failed`, `unmapped`, `ignored`) and filter buckets.
-The table lives at `/settings/data`. Failed rows offer Retry; no-data rows offer
+The table lives under CVM statements (`/settings/cvm_financials`). Failed rows offer Retry; no-data rows offer
 Open and Ignore. `set_company_ignored` excludes a company from completeness.
 
 ## Settings health summary

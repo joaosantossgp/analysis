@@ -6,7 +6,7 @@ import type { UpdateProgressStatus } from "@/lib/bridge/types";
 export const UPDATE_PROGRESS_KEY = ["update-progress"] as const;
 
 const APPLY_ERRORS: Record<string, string> = {
-  no_update_available: "No update is ready to install. Use Check now in Settings > App.",
+  no_update_available: "No update is ready to install. Use Check now in Settings › App updates.",
   already_in_progress: "An update is already running.",
 };
 
