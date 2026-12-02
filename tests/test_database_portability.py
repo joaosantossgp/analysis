@@ -82,7 +82,7 @@ def test_init_db_applies_pragmas_for_sqlite_only(mock_backfill):
 
     pragma_sql = "\n".join(sql for sql, _ in db._engine.connect_conn.calls)
     assert "PRAGMA journal_mode = WAL" in pragma_sql
-    assert "PRAGMA synchronous = OFF" in pragma_sql
+    assert "PRAGMA synchronous = NORMAL" in pragma_sql
 
     ddl_sql = "\n".join(sql for sql, _ in db._engine.begin_conn.calls)
     assert "CREATE TABLE IF NOT EXISTS financial_reports" in ddl_sql

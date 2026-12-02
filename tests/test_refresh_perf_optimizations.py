@@ -76,8 +76,7 @@ def test_cvm_database_connect_pragmas_and_bulk_insert_roundtrip(tmp_path: Path) 
             sync = conn.execute(text("PRAGMA synchronous")).scalar()
             temp_store = conn.execute(text("PRAGMA temp_store")).scalar()
             assert int(busy) >= 5000
-            # synchronous=NORMAL is 1, synchronous=OFF is 0 (init_db_tables may share pooled conn)
-            assert int(sync) in {0, 1}
+            assert int(sync) == 1  # NORMAL; OFF risks corruption on power loss (#716)
             assert int(temp_store) == 2
 
         df = pd.DataFrame(

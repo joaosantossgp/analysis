@@ -43,7 +43,7 @@ def _configure_energy_kpi_connection(conn, *, enable_wal: bool) -> None:
                 raise
             logger.debug("energy KPI WAL setup skipped because database is locked")
     try:
-        conn.execute(text("PRAGMA synchronous = OFF"))
+        conn.execute(text("PRAGMA synchronous = NORMAL"))
     except Exception as exc:
         if not _is_sqlite_locked_error(exc):
             raise
