@@ -598,7 +598,7 @@ does not show or toggle it. The `ships:release` ticket removes it.
 
 | Variable | Gates | Issue |
 |---|---|---|
-| `CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES=1` | The CVM import also writes the [ADR 0012](decisions/0012-financial-database-redesign.md) tables in the same transaction (dual write); nothing reads them. Check them with `python scripts/diagnostics/compare_financial_tables.py <db>` | #723 |
+| `CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES=1` | The CVM import also writes the [ADR 0012](decisions/0012-financial-database-redesign.md) tables in the same transaction (dual write), and every financial read uses them: statements, QA, KPIs, directory, sectors, coverage, health and refresh selection read `compat_financial_reports` and the typed tables, and GICS comes from the `company_classification` view. Only companies imported with the flag on have rows there. Check the tables with `python scripts/diagnostics/compare_financial_tables.py <db>` and the reads with `python scripts/diagnostics/compare_financial_reads.py <copy of a data root>` (rebuilds its marts) | #723, #724 |
 
 ### Dev data actions
 

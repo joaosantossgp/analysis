@@ -713,12 +713,15 @@ class DistributionBridgeMixin:
     def get_conglomerates(self, params=None) -> dict:
         try:
             from sqlalchemy import text  # noqa: PLC0415
+
+            from src.companies.sector_taxonomy import company_classification_sql  # noqa: PLC0415
             cvm_engine = self._svc().engine
             energy_engine = self._dist_svc()._engine()
             
             with cvm_engine.connect() as cvm_conn:
-                companies = cvm_conn.execute(text("""
-                    SELECT cd_cvm, company_name, ticker_b3, cnpj, setor_cvm, gics_sector 
+                companies = cvm_conn.execute(text(f"""
+                    SELECT cd_cvm, company_name, ticker_b3, cnpj, setor_cvm,
+                           {company_classification_sql("gics_sector", None)} AS gics_sector
                     FROM companies
                     WHERE is_active = 1
                 """)).fetchall()
@@ -972,13 +975,17 @@ class DistributionBridgeMixin:
         """
         try:
             from sqlalchemy import text  # noqa: PLC0415
+
+            from src.companies.sector_taxonomy import company_classification_sql  # noqa: PLC0415
+            from src.financials.financial_tables import reports_table  # noqa: PLC0415
             cvm_engine = self._svc().engine
             energy_engine = self._dist_svc()._engine()
 
             # 1. Fetch all active companies from CVM financials DB
             with cvm_engine.connect() as cvm_conn:
-                companies = cvm_conn.execute(text("""
-                    SELECT cd_cvm, company_name, ticker_b3, cnpj, setor_cvm, gics_sector
+                companies = cvm_conn.execute(text(f"""
+                    SELECT cd_cvm, company_name, ticker_b3, cnpj, setor_cvm,
+                           {company_classification_sql("gics_sector", None)} AS gics_sector
                     FROM companies
                     WHERE is_active = 1
                     ORDER BY company_name
@@ -987,8 +994,8 @@ class DistributionBridgeMixin:
                 # 2. Which companies have financial report rows?
                 companies_with_reports = set()
                 try:
-                    rows = cvm_conn.execute(text("""
-                        SELECT DISTINCT "CD_CVM" FROM financial_reports
+                    rows = cvm_conn.execute(text(f"""
+                        SELECT DISTINCT "CD_CVM" FROM {reports_table()}
                     """)).fetchall()
                     companies_with_reports = {r[0] for r in rows}
                 except Exception:
@@ -1069,6 +1076,8 @@ class DistributionBridgeMixin:
             return {"error": "cd_cvm is required", "has_financials": False, "mapped_distributors": 0, "mapped_plants": 0, "total_capacity_mw": 0.0}
         try:
             from sqlalchemy import text  # noqa: PLC0415
+
+            from src.financials.financial_tables import reports_table  # noqa: PLC0415
             cvm_engine = self._svc().engine
             energy_engine = self._dist_svc()._engine()
 
@@ -1076,8 +1085,8 @@ class DistributionBridgeMixin:
             has_financials = False
             try:
                 with cvm_engine.connect() as cvm_conn:
-                    row = cvm_conn.execute(text("""
-                        SELECT 1 FROM financial_reports WHERE "CD_CVM" = :cd LIMIT 1
+                    row = cvm_conn.execute(text(f"""
+                        SELECT 1 FROM {reports_table()} WHERE "CD_CVM" = :cd LIMIT 1
                     """), {"cd": int(cd_cvm)}).fetchone()
                     has_financials = row is not None
             except Exception:

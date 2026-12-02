@@ -12,6 +12,7 @@ from sqlalchemy.exc import OperationalError
 from src.companies.gics_manual_mapping import resolve_gics_classification
 from src.energy_kpi.schema import get_energy_kpi_engine
 from src.financials.financial_tables import new_tables_enabled, write_financial_tables
+from src.financials.marts import mark_financial_marts_stale
 from src.financials.migrations import migrate_schema
 from src.platform.db import create_sqlite_engine
 
@@ -368,6 +369,8 @@ class CVMDatabase:
                                       'AND "STATEMENT_TYPE" = :stmt AND "REPORT_YEAR" = :year'), params)
                 conn.execute(text('DELETE FROM financial_value_lineage WHERE cd_cvm = :cvm '
                                   'AND statement_type = :stmt AND report_year = :year'), params)
+            # The marts no longer match once this commits; the data update rebuilds them at its end (#724).
+            mark_financial_marts_stale(conn)
             imported_at = datetime.now(timezone.utc).isoformat()
             observation_rows, lineage_rows = [], []
             for statement, frame in processed_reports.items():

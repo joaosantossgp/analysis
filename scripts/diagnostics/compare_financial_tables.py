@@ -6,7 +6,8 @@ For a database imported with the dev flag CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES=
 
 Rebuilds every financial_reports cell, lineage record, source observation payload
 and QA event from the new tables and lists each difference. Read-only; exits 1
-when a difference is found. #724 reuses ``compare_financial_tables``.
+when a difference is found. ``compare_financial_reads.py`` compares the public
+reads built on them (#724).
 """
 from __future__ import annotations
 

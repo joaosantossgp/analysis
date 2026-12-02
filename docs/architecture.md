@@ -56,6 +56,22 @@ remain in `read_service_query.py`, `read_service_coverage.py` and
 `mapping_commands.py`. The facade is not a read-only capability boundary:
 repositories and query-cache initialization may still write local metadata.
 
+Financial reads have one switch for the ADR 0012 tables (#724):
+`reports_table()` in `src/financials/financial_tables.py` names the source of
+every `financial_reports` read (`financial_reports`, or the migration-3 view
+`compat_financial_reports` when the Python dev flag
+`CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES=1` is set). QA, provenance and
+statement-year reads branch on the same flag and rebuild the current payloads
+from the typed tables; GICS reads use `company_classification_sql()` in
+`src/companies/sector_taxonomy.py`. Writers keep naming the current tables.
+
+The financial marts are rebuilt by `refresh_financial_marts` as the last step of
+`HeadlessRefreshService.execute`, so every data update, retry and single-company
+job ends with a full rebuild in one transaction; each company import marks them
+stale in its own transaction. `CVMQueryLayer` uses a mart only when `financial_mart_builds` says its
+last build succeeded from the current `reports_table()`; any other state reads
+the raw tables. `invalidate_read_caches()` clears that check.
+
 `apps/desktop-web/src/routes/CoveragePage.tsx` owns universe selection,
 navigation and composition inside Companies at `/empresas/coverage` and its
 subsections. Components under `apps/desktop-web/src/components/coverage/` own
@@ -191,7 +207,11 @@ instead of silently falling back to remote services.
   existing database (`user_version = 0`) without changing data. Migration 2
   (`financial_tables`, #723) adds the ADR 0012 reference, evidence, analytical
   and run tables as `STRICT` tables (SQLite 3.37+) and changes no existing
-  table; only a dev-flagged import writes them.
+  table; only a dev-flagged import writes them. Migration 3 (`read_views`, #724)
+  adds the views `compat_financial_reports` and `company_classification`, creates
+  the classification tables the view needs (`classification.py` still creates
+  them at first use too) and adds `qa_event_periods.import_position`;
+  dev-flagged reads use them.
   `init_db_tables` runs `migrate_schema`, which applies each pending migration
   in one transaction and records it in `schema_migrations` and
   `PRAGMA user_version`.

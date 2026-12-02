@@ -8,6 +8,13 @@ from typing import Any, Literal
 from sqlalchemy import text, Engine
 
 from src.financials.utils import now_iso_seconds
+from src.companies.sector_taxonomy import company_classification_sql
+
+
+def _gics_sector_columns() -> str:
+    """The GICS sector columns of a universe company (``companies`` alias ``c``); dev flag: the view (#724)."""
+    return (f"{company_classification_sql('gics_sector')} AS gics_sector, "
+            f"{company_classification_sql('gics_sector_slug')} AS gics_sector_slug")
 
 # Tiers available in the Coverage Universe
 CoverageTier = Literal["must_cover", "core", "watchlist", "opportunistic", "excluded", "inappropriate"]
@@ -825,9 +832,9 @@ class CoverageUniverseService:
 
         weights = universe.get("assumptions", {}).get("weights", DEFAULT_WEIGHTS)
         
-        query = """
+        query = f"""
             SELECT uc.cd_cvm, uc.tier, uc.manual_score_override, uc.owner_analyst, uc.holding_pct,
-                   c.company_name, c.ticker_b3, c.gics_sector, c.gics_sector_slug,
+                   c.company_name, c.ticker_b3, {_gics_sector_columns()},
                    (SELECT COUNT(*) FROM coverage_checklists WHERE universe_id = uc.universe_id AND cd_cvm = uc.cd_cvm AND is_completed = 1) as completed_checklist_count,
                    (SELECT COUNT(*) FROM coverage_checklists WHERE universe_id = uc.universe_id AND cd_cvm = uc.cd_cvm) as total_checklist_count
             FROM universe_companies uc
@@ -1358,10 +1365,10 @@ class CoverageUniverseService:
         self._ensure_schema()
 
         # --- 1. Batch: fetch all universe companies with key fields ---
-        company_query = """
+        company_query = f"""
             SELECT
                 uc.cd_cvm, uc.tier, uc.owner_analyst,
-                c.company_name, c.ticker_b3, c.gics_sector, c.gics_sector_slug
+                c.company_name, c.ticker_b3, {_gics_sector_columns()}
             FROM universe_companies uc
             LEFT JOIN companies c ON uc.cd_cvm = c.cd_cvm
             WHERE uc.universe_id = :u_id
@@ -1542,9 +1549,11 @@ class CoverageUniverseService:
         tier_hours = assumptions.get("tier_hours", DEFAULT_TIER_HOURS)
 
         # Single query: get all companies with tier, owner, and GICS slug
-        company_query = """
+        company_query = f"""
             SELECT uc.cd_cvm, uc.tier, uc.owner_analyst,
-                   c.company_name, c.ticker_b3, c.gics_sector_slug, c.gics_sector
+                   c.company_name, c.ticker_b3,
+                   {company_classification_sql("gics_sector_slug")} AS gics_sector_slug,
+                   {company_classification_sql("gics_sector")} AS gics_sector
             FROM universe_companies uc
             LEFT JOIN companies c ON uc.cd_cvm = c.cd_cvm
             WHERE uc.universe_id = :u_id

@@ -191,6 +191,8 @@ class BaseBridgeMixin:
         return fingerprint
 
     def _cvm_data_cache_signature(self, db_path: Path) -> dict[str, Any]:
+        from src.financials.financial_tables import new_tables_enabled, reports_table  # noqa: PLC0415
+
         if not db_path.exists():
             return {"database": str(db_path), "exists": False}
         try:
@@ -199,11 +201,15 @@ class BaseBridgeMixin:
                 return {
                     "database": str(db_path.resolve()),
                     "exists": True,
-                    "financial_reports": self._table_fingerprint(
-                        cur,
-                        "financial_reports",
-                        max_columns=("REPORT_YEAR",),
-                    ),
+                    # Dev flag (#724): fingerprint the table reads use; the source name keeps caches apart.
+                    "financial_reports": {
+                        "source": reports_table(),
+                        **self._table_fingerprint(
+                            cur,
+                            "financial_values" if new_tables_enabled() else "financial_reports",
+                            max_columns=("fiscal_year",) if new_tables_enabled() else ("REPORT_YEAR",),
+                        ),
+                    },
                     "companies": self._table_fingerprint(
                         cur,
                         "companies",

@@ -16,6 +16,7 @@ from typing import Any, Callable
 from uuid import uuid4
 
 from src.companies.identity import CompanyIdentityResolver
+from src.financials.financial_tables import reports_table
 from src.platform.settings import AppSettings, build_settings
 from src.refresh.batch_jobs import BatchRefreshJobManager
 from src.refresh.service import HeadlessRefreshService
@@ -149,14 +150,14 @@ class IntelligentSelectorService:
         if not self.db_path.exists():
             return []
 
-        query = """
+        query = f"""
             SELECT
                 CD_CVM AS cd_cvm,
                 COMPANY_NAME AS company_name,
                 COUNT(DISTINCT CASE WHEN REPORT_YEAR IS NOT NULL THEN REPORT_YEAR END) AS report_years_count,
                 MIN(REPORT_YEAR) AS min_report_year,
                 MAX(REPORT_YEAR) AS last_report_year
-            FROM financial_reports
+            FROM {reports_table()}
             WHERE CD_CVM IS NOT NULL
               AND COMPANY_NAME IS NOT NULL
             GROUP BY CD_CVM, COMPANY_NAME
@@ -379,7 +380,7 @@ class IntelligentSelectorService:
                 "CD_CVM" AS cd_cvm,
                 "REPORT_YEAR" AS report_year,
                 "STATEMENT_TYPE" AS statement_type
-            FROM financial_reports
+            FROM {reports_table()}
             WHERE "CD_CVM" IS NOT NULL
               AND "REPORT_YEAR" BETWEEN ? AND ?
               AND "STATEMENT_TYPE" IN ({placeholders})
@@ -404,7 +405,7 @@ class IntelligentSelectorService:
             return {}
 
         with sqlite3.connect(str(self.db_path)) as conn:
-            cursor = conn.execute("PRAGMA table_info(financial_reports)")
+            cursor = conn.execute(f"PRAGMA table_info({reports_table()})")
             columns = {str(row[1]).upper() for row in cursor.fetchall()}
             if "PERIOD_LABEL" not in columns:
                 return self._load_statement_presence(start_year, end_year)
@@ -415,7 +416,7 @@ class IntelligentSelectorService:
                     "CD_CVM" AS cd_cvm,
                     "REPORT_YEAR" AS report_year,
                     "STATEMENT_TYPE" AS statement_type
-                FROM financial_reports
+                FROM {reports_table()}
                 WHERE "CD_CVM" IS NOT NULL
                   AND "REPORT_YEAR" BETWEEN ? AND ?
                   AND "STATEMENT_TYPE" IN ({placeholders})
@@ -439,12 +440,12 @@ class IntelligentSelectorService:
     def _load_local_year_span(self) -> dict[int, tuple[int | None, int | None]]:
         if not self.db_path.exists():
             return {}
-        query = """
+        query = f"""
             SELECT
                 "CD_CVM" AS cd_cvm,
                 MIN("REPORT_YEAR") AS min_year,
                 MAX("REPORT_YEAR") AS max_year
-            FROM financial_reports
+            FROM {reports_table()}
             WHERE "CD_CVM" IS NOT NULL
               AND "REPORT_YEAR" IS NOT NULL
             GROUP BY "CD_CVM"

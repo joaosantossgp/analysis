@@ -127,19 +127,34 @@ The additive persistence contract is:
 - [ADR 0012](decisions/0012-financial-database-redesign.md) tables
   (`source_files`, `accounts`, `source_observations`, `financial_values`,
   `financial_value_inputs`, `qa_events`, `qa_event_periods`, `qa_event_inputs`,
-  `data_update_runs`): written behind a dev flag, not read yet (#723). Schema
-  migration 2 creates them (and an empty `gics_sub_industries`) in every
-  database; the import fills them in the same transaction only when
-  `CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES=1` is set in a source run, never in
-  the packaged app ([Python dev flags](dev-runtime-and-data-paths.md#python-dev-flags)).
-  `scripts/diagnostics/compare_financial_tables.py` checks them against the
-  tables above.
+  `data_update_runs`): written and read behind a dev flag (#723, #724). Schema
+  migration 2 creates them in every database; the import fills them in the same
+  transaction only when `CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES=1` is set in a
+  source run, never in the packaged app
+  ([Python dev flags](dev-runtime-and-data-paths.md#python-dev-flags)). With the
+  flag, the import also stores the published CNPJ in `companies.cnpj` when it is
+  empty (observations do not keep it), and reads use these tables: migration 3
+  adds the view `compat_financial_reports` (`financial_values` in the shape of
+  `financial_reports`) and `company_classification` (GICS from
+  `gics_sub_industries`, which the curated classification sync loads from
+  `data/reference/gics_structure.csv`). Only companies imported with the flag on
+  have rows in them. `scripts/diagnostics/compare_financial_tables.py` checks
+  the tables against the ones above; `compare_financial_reads.py` checks every
+  public read with the flag off and on.
 
 All three are written with the financial rows in one transaction. Failed writes
 roll back; repeated imports preserve source identity and other years' QA.
 Source import timestamps describe local ingestion, not a claimed download time.
 Previously imported databases have unknown or partial evidence until an explicit
-refresh. Normal reads do not repair data or download filings. A successful
+refresh. Normal reads do not repair data or download filings.
+
+The financial marts (class Mart in ADR 0012: calculated, always rebuildable) are
+rebuilt from the statement rows as the last step of every data update, and
+record their source table. Each company import marks them stale in the
+transaction that writes its rows; a failed rebuild is recorded as `failed` with its error in
+`financial_mart_builds` and in the update log. Reads use a mart only when its
+last build succeeded from the source they read (#724); otherwise they read the
+raw tables, as before. A successful
 refresh and complete statement-package coverage do not certify financial QA.
 
 The statement screen exposes QA even when all analytical cells are excluded.

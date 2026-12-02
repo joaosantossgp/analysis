@@ -196,6 +196,7 @@ def sync_curated_classification(
             if column not in existing:
                 conn.execute(text(f"ALTER TABLE companies ADD COLUMN {column} TEXT"))
         conn.execute(text("DELETE FROM company_classification_curated"))
+        _load_gics_sub_industries(conn, structure)
         if rows:
             columns = ("cd_cvm", *CURATED_FIELDS, "dataset_sha256", "loaded_at")
             conn.execute(
@@ -217,9 +218,28 @@ def sync_curated_classification(
     }
 
 
+def _load_gics_sub_industries(conn, structure: dict[str, GicsPath]) -> None:
+    """Reference rows the ``company_classification`` view joins (migration 3, #724)."""
+    if not inspect(conn).has_table("gics_sub_industries"):
+        return
+    conn.execute(text("DELETE FROM gics_sub_industries"))
+    conn.execute(text(
+        "INSERT INTO gics_sub_industries (code, name, industry_code, industry_name, industry_group_code, "
+        "industry_group_name, sector_code, sector_name, sector_slug, gics_version) VALUES (:code, :name, "
+        ":industry_code, :industry_name, :industry_group_code, :industry_group_name, :sector_code, :sector_name, "
+        ":sector_slug, :gics_version)"
+    ), [{"code": p.sub_industry_code, "name": p.sub_industry, "industry_code": p.industry_code,
+         "industry_name": p.industry, "industry_group_code": p.industry_group_code,
+         "industry_group_name": p.industry_group, "sector_code": p.sector_code, "sector_name": p.sector,
+         "sector_slug": sector_slugify(p.sector), "gics_version": p.gics_version} for p in structure.values()])
+
+
 def _already_synced(conn, digest: str) -> bool:
     if not has_curated_layer(conn):
         return False
+    if inspect(conn).has_table("gics_sub_industries") and conn.execute(
+            text("SELECT 1 FROM gics_sub_industries LIMIT 1")).first() is None:
+        return False  # synced before the reference table existed
     loaded = {r[0] for r in conn.execute(text("SELECT DISTINCT dataset_sha256 FROM company_classification_curated"))}
     if loaded != {digest}:
         return False
@@ -228,11 +248,16 @@ def _already_synced(conn, digest: str) -> bool:
 
 
 def has_curated_layer(conn) -> bool:
+    """True once the curated dataset was loaded or the analyst saved an edit.
+
+    Migration 3 creates both tables empty (#724), so their existence no longer says so.
+    """
     try:
         inspector = inspect(conn)
     except NoInspectionAvailable:  # non-SQLAlchemy test doubles carry no schema
         return False
-    return inspector.has_table("company_classification_curated")
+    tables = [t for t in ("company_classification_curated", "company_classification_user") if inspector.has_table(t)]
+    return any(conn.execute(text(f"SELECT 1 FROM {table} LIMIT 1")).first() is not None for table in tables)
 
 
 def _curated_row(conn, cd_cvm: int) -> dict[str, Any] | None:
@@ -340,7 +365,7 @@ def set_user_classification(engine: Engine, cd_cvm: int, sub_industry_code: str)
             {"cd": int(cd_cvm), "code": code, "curated": (curated or {}).get("sub_industry_code") or None,
              "at": datetime.now(timezone.utc).replace(microsecond=0).isoformat()},
         )
-        materialize_company(conn, cd_cvm)
+        conn.execute(_UPDATE_COMPANY, {"cd_cvm": int(cd_cvm), **canonical_company_columns(conn, cd_cvm)})
         return company_classification(conn, cd_cvm)
 
 
@@ -350,7 +375,7 @@ def clear_user_classification(engine: Engine, cd_cvm: int) -> dict[str, Any]:
         _ensure_curated_table(conn)
         _ensure_user_table(conn)
         conn.execute(text("DELETE FROM company_classification_user WHERE cd_cvm = :cd"), {"cd": int(cd_cvm)})
-        materialize_company(conn, cd_cvm)
+        conn.execute(_UPDATE_COMPANY, {"cd_cvm": int(cd_cvm), **canonical_company_columns(conn, cd_cvm)})
         return company_classification(conn, cd_cvm)
 
 

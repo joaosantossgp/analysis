@@ -153,6 +153,8 @@ class ReadServiceQueryMixin:
         self.get_available_export_periods.cache_clear()
         self.suggest_companies.cache_clear()
         self.query_layer.get_sector_years_map.cache_clear()
+        # A data update rebuilds the marts (or marks them stale/failed): re-check before the next read.
+        self.query_layer.clear_financial_mart_readiness_cache()
 
     def _current_read_cache_data_version(self) -> int:
         if self.engine.dialect.name != "sqlite":
@@ -1858,8 +1860,7 @@ class ReadServiceQueryMixin:
             stmt_type=stmt_type,
             exclude_conflicts=exclude_conflicts,
         )
-        provenance = self.query_layer.get_statement_provenance(cd_cvm, years, stmt_type)
-        evidence_years = {cell['year'] for cell in provenance['value_lineage']}
+        evidence_years = self.query_layer.get_lineage_years(cd_cvm, years, stmt_type)
         quality_evidence = 'legacy_unknown'
         if evidence_years:
             quality_evidence = 'available' if set(years).issubset(evidence_years) else 'partial'

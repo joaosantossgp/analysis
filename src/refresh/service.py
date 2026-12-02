@@ -17,6 +17,8 @@ from src.platform.db import build_engine, create_sqlite_engine
 from src.platform.observability import append_jsonl, log_event
 from src.refresh.jobs import ensure_refresh_runtime_tables_for_connection
 from src.financials.scraper import CVMScraper
+from src.financials.financial_tables import reports_table
+from src.financials.marts import refresh_financial_marts
 from src.financials.source_cache import AnnualSourceCache
 from src.platform.settings import AppSettings, get_settings
 from src.financials.utils import current_reporting_year_cap, now_iso_seconds
@@ -68,10 +70,10 @@ class HeadlessRefreshService:
             return {}
 
         engine = self._engine_for(db_path_override)
-        if not self._table_exists(engine, "financial_reports"):
+        if not self._table_exists(engine, reports_table()):
             return {}
 
-        financial_report_columns = self._table_columns(engine, "financial_reports")
+        financial_report_columns = self._table_columns(engine, reports_table())
         has_period_label = "PERIOD_LABEL" in financial_report_columns
         # Annual (DFP) data lags by ~1 year, so only years up to the last
         # closed reporting year can ever be considered "complete". The current
@@ -83,7 +85,7 @@ class HeadlessRefreshService:
         )
 
         if has_period_label:
-            query = text("""
+            query = text(f"""
                 SELECT
                     "CD_CVM" AS cd_cvm,
                     "REPORT_YEAR" AS report_year,
@@ -94,7 +96,7 @@ class HeadlessRefreshService:
                             THEN "STATEMENT_TYPE"
                         END
                     ) AS annual_stmt_count
-                FROM financial_reports
+                FROM {reports_table()}
                 WHERE "CD_CVM" IN :company_codes
                   AND "REPORT_YEAR" BETWEEN :start_year AND :end_year
                   AND "REPORT_YEAR" <= :closed_reporting_year
@@ -112,12 +114,12 @@ class HeadlessRefreshService:
                 bindparam("statement_types", expanding=True),
             )
         else:
-            query = text("""
+            query = text(f"""
                 SELECT
                     "CD_CVM" AS cd_cvm,
                     "REPORT_YEAR" AS report_year,
                     COUNT(DISTINCT "STATEMENT_TYPE") AS stmt_count
-                FROM financial_reports
+                FROM {reports_table()}
                 WHERE "CD_CVM" IN :company_codes
                   AND "REPORT_YEAR" BETWEEN :start_year AND :end_year
                   AND "REPORT_YEAR" <= :closed_reporting_year
@@ -253,9 +255,9 @@ class HeadlessRefreshService:
         conn, cd_cvm: int, start_year: int, end_year: int
     ) -> int:
         row = conn.execute(
-            text("""
+            text(f"""
                 SELECT COUNT(*) AS total
-                FROM financial_reports
+                FROM {reports_table()}
                 WHERE "CD_CVM" = :cd_cvm
                   AND "REPORT_YEAR" BETWEEN :start_year AND :end_year
                 """),
@@ -414,6 +416,28 @@ class HeadlessRefreshService:
 
         return updated
 
+    def _refresh_marts(self, stage_callback) -> None:
+        """Last step of a data update: rebuild the financial marts each import marked stale (#724).
+
+        ``refresh_financial_marts`` records and returns a failure instead of raising; reads
+        then keep using the raw tables.
+        """
+        engine = self._engine_for()
+        try:
+            marts = refresh_financial_marts(engine)
+        finally:
+            engine.dispose()
+        log_event(self.logger, "refresh-marts", status=marts["status"], elapsed_ms=marts.get("elapsed_ms"),
+                  error=marts.get("error"))
+        if stage_callback is not None:
+            message = (
+                f"Financial read tables rebuilt in {marts.get('elapsed_ms')} ms."
+                if marts["status"] == "success"
+                else f"Financial read tables could not be rebuilt ({marts.get('error')}); "
+                     "screens read the stored statements directly until the next data update."
+            )
+            stage_callback(RefreshProgressUpdate(stage="finalizing", current=1, total=1, message=message))
+
     def _persist_refresh_log(self, result: RefreshResult) -> None:
         log_path = self.settings.paths.logs_dir / "refresh_runs.jsonl"
         append_jsonl(log_path, result.to_dict())
@@ -546,6 +570,7 @@ class HeadlessRefreshService:
             if persist_refresh_status
             else 0
         )
+        self._refresh_marts(stage_callback)
         result = RefreshResult(
             request=request,
             companies=companies,

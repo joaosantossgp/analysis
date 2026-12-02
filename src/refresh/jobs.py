@@ -11,6 +11,8 @@ from sqlalchemy import bindparam, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
+from src.financials.financial_tables import reports_table
+
 JOB_STATE_QUEUED = "queued"
 JOB_STATE_RUNNING = "running"
 JOB_STATE_SUCCESS = "success"
@@ -1104,7 +1106,7 @@ class RefreshJobRepository:
         *,
         cd_cvm: int,
     ) -> CompanyReadModelSnapshot:
-        financial_report_columns = _get_table_columns(conn, "financial_reports")
+        financial_report_columns = _get_table_columns(conn, reports_table())
         if not financial_report_columns:
             return CompanyReadModelSnapshot(
                 cd_cvm=int(cd_cvm),
@@ -1115,9 +1117,9 @@ class RefreshJobRepository:
             )
         readable_year_rows = conn.execute(
             text(
-                """
+                f"""
                 SELECT DISTINCT "REPORT_YEAR" AS report_year
-                FROM financial_reports
+                FROM {reports_table()}
                 WHERE "CD_CVM" = :cd_cvm
                   AND "PERIOD_LABEL" = CAST("REPORT_YEAR" AS TEXT)
                 ORDER BY "REPORT_YEAR" ASC
@@ -1141,7 +1143,7 @@ class RefreshJobRepository:
 
         data_rows = conn.execute(
             text(
-                """
+                f"""
                 SELECT
                     "REPORT_YEAR" AS report_year,
                     "STATEMENT_TYPE" AS statement_type,
@@ -1152,7 +1154,7 @@ class RefreshJobRepository:
                     "STANDARD_NAME" AS standard_name,
                     "QA_CONFLICT" AS qa_conflict,
                     "VL_CONTA" AS vl_conta
-                FROM financial_reports
+                FROM {reports_table()}
                 WHERE "CD_CVM" = :cd_cvm
                   AND "REPORT_YEAR" IN :report_years
                 ORDER BY

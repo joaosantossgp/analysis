@@ -197,13 +197,16 @@ def read_local_database_facts(engine: Any) -> tuple[bool, list[dict[str, Any]]]:
     """
     from sqlalchemy import inspect, text  # noqa: PLC0415
 
-    present = set(inspect(engine).get_table_names())
+    from src.financials.financial_tables import reports_table  # noqa: PLC0415
+
+    inspector = inspect(engine)
+    present = set(inspector.get_table_names()) | set(inspector.get_view_names())
     has_statements = False
     failures: list[dict[str, Any]] = []
     with engine.connect() as conn:
-        if "financial_reports" in present:
+        if reports_table() in present:
             has_statements = bool(
-                conn.execute(text("SELECT EXISTS(SELECT 1 FROM financial_reports)")).scalar()
+                conn.execute(text(f"SELECT EXISTS(SELECT 1 FROM {reports_table()})")).scalar()
             )
         if "company_refresh_status" in present:
             name_col, join = ("c.company_name", "LEFT JOIN companies c ON c.cd_cvm = s.cd_cvm") if "companies" in present else ("NULL", "")

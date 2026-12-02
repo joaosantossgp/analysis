@@ -11,6 +11,7 @@ from typing import Iterable, Any
 from sqlalchemy import text
 from src.platform.db import get_engine
 from src.companies.gics_manual_mapping import resolve_gics_classification
+from src.companies.sector_taxonomy import company_classification_sql
 
 logger = logging.getLogger(__name__)
 
@@ -123,10 +124,13 @@ class CompanyIdentityResolver:
             try:
                 engine = self._get_engine()
                 with engine.connect() as conn:
-                    row = conn.execute(text("""
+                    gics_columns = ", ".join(  # dev flag (#724): from the company_classification view
+                        f"{company_classification_sql(column, None)} AS {column}"
+                        for column in ("gics_sector", "gics_sector_slug", "gics_industry_group",
+                                       "gics_industry", "gics_sub_industry"))
+                    row = conn.execute(text(f"""
                         SELECT cd_cvm, company_name, nome_comercial, cnpj, ticker_b3, is_active,
-                               setor_cvm, gics_sector, gics_sector_slug,
-                               gics_industry_group, gics_industry, gics_sub_industry
+                               setor_cvm, {gics_columns}
                         FROM companies WHERE cd_cvm = :cd
                     """), {"cd": cd_cvm}).fetchone()
                     
