@@ -4,19 +4,47 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { refreshB3Classification } from "@/lib/api/b3Classification";
+import { triggerDistributionRefresh } from "@/lib/api/distribution";
+import { triggerEnergyKPIRefresh, triggerSINKPIRefresh } from "@/lib/api/energyKpis";
 import { fetchMarketCapSnapshot, saveDataUpdateSettings } from "@/lib/api/updateBase";
-import type { B3RefreshStatus, DataCoverageSummary, MarketCapStatus, SettingsHealthSegment } from "@/lib/bridge/types";
+import type {
+  B3RefreshStatus,
+  DataCoverageSummary,
+  MarketCapStatus,
+  PlantParcelSourceStatus,
+  SettingsHealthSegment,
+} from "@/lib/bridge/types";
 import { openDataPanel } from "@/lib/localDatabase/panel";
 
 import { useHistoryRange } from "./historyRange";
 import type { SettingRow } from "./model";
-import { b3Read, capsRead, pendingRead, segmentRead, sourceRow, SOURCES, statementsRead, useSourceRows } from "./sources";
+import {
+  b3Read,
+  capsRead,
+  pendingRead,
+  plantFilesRead,
+  segmentRead,
+  sourceRow,
+  SOURCES,
+  statementsRead,
+  useSourceRows,
+  withRun,
+} from "./sources";
 
 vi.mock("@/lib/localDatabase/panel", () => ({ openDataPanel: vi.fn() }));
 vi.mock("@/lib/api/updateBase", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/updateBase")>()),
   saveDataUpdateSettings: vi.fn(async (settings: unknown) => settings),
   fetchMarketCapSnapshot: vi.fn(async () => ({ available: true, row_count: 1, warnings: [] })),
+}));
+vi.mock("@/lib/api/distribution", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api/distribution")>()),
+  triggerDistributionRefresh: vi.fn(async () => ({ mode: "desktop", status: "error", error: "ANEEL portal down" })),
+}));
+vi.mock("@/lib/api/energyKpis", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api/energyKpis")>()),
+  triggerSINKPIRefresh: vi.fn(async () => ({ mode: "desktop", result: { status: "started", error: null } })),
+  triggerEnergyKPIRefresh: vi.fn(async () => ({ mode: "desktop", result: { status: "started", error: null } })),
 }));
 vi.mock("@/lib/api/b3Classification", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/b3Classification")>()),
@@ -154,8 +182,45 @@ describe("Market caps", () => {
   });
 });
 
+describe("energy sources and CCEE files", () => {
+  it("turns a failed refresh into the row state and its first error", () => {
+    const read = withRun(segmentRead(segment, null), { error: "ANEEL portal down", started: null });
+    expect(read).toMatchObject({ state: "Refresh failed: ANEEL portal down", tone: "err" });
+    expect(read.errors[0]).toBe("ANEEL portal down");
+    expect(withRun(segmentRead(segment, null), { error: null, started: null }).state).toBe("Registry is readable.");
+  });
+
+  it("says a background refresh started or was already running", () => {
+    expect(withRun(segmentRead(segment, null), { error: null, started: "started" })).toMatchObject({
+      state: "Refresh started in the background · Registry is readable.",
+      tone: "info",
+    });
+    expect(withRun(segmentRead(segment, null), { error: null, started: "already_running" }).state).toContain("already running");
+  });
+
+  // Only the fields the CCEE read uses; the rest of the status contract is irrelevant here.
+  const file = (overrides: Partial<PlantParcelSourceStatus>) => ({
+    source_id: "ccee_plant_parcel_monthly", source_name: "CCEE monthly", dataset_name: "parcela", provider: "CCEE",
+    official_url: null, refresh_frequency: null, granularity: null, description: null, known_caveats: null,
+    local_records_count: 0, latest_reference: null, last_refresh_at: null, last_status: null, last_error: null,
+    ...overrides,
+  }) as PlantParcelSourceStatus;
+  const files = (...statuses: PlantParcelSourceStatus[]) => loaded({ mode: "desktop", statuses });
+
+  it.each([
+    [files(file({}), file({ source_name: "CCEE hourly" })), "Nothing imported yet", "idle"],
+    [files(file({ local_records_count: 1200, latest_reference: "2026-10", last_status: "success" }), file({ source_name: "CCEE hourly" })), "1,200 records from 1 of 2 files", "ok"],
+    [files(file({ local_records_count: 10, last_status: "partial", last_warning: "3 rows skipped" })), "10 records", "warn"],
+    [files(file({ last_status: "error", last_error: "wrong encoding" })), "Last import failed: wrong encoding", "err"],
+  ])("CCEE files read %#", (query, state, tone) => {
+    const read = plantFilesRead(query, true, pendingRead("—"));
+    expect(read.state).toContain(state);
+    expect(read.tone).toBe(tone);
+  });
+});
+
 describe("source actions", () => {
-  it("B3 Refresh and market-cap Fetch call their facades", async () => {
+  function captureRows(): SettingRow[] {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(["b3-classification-status"], b3Status());
     client.setQueryData(["market-cap-status"], { available: false, row_count: 0, warnings: [] });
@@ -165,13 +230,31 @@ describe("source actions", () => {
       return null;
     }
     renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Capture)));
-    const click = (id: string) =>
-      (rows.find((row) => row.id === id)!.action as ReactElement<{ onClick: () => void }>).props.onClick();
-    click("b3_sectors");
-    click("market_caps");
+    return rows;
+  }
+  const click = (rows: SettingRow[], id: string) =>
+    (rows.find((row) => row.id === id)!.action as ReactElement<{ onClick: () => void }>).props.onClick();
+
+  it("B3 Refresh and market-cap Fetch call their facades", async () => {
+    const rows = captureRows();
+    click(rows, "b3_sectors");
+    click(rows, "market_caps");
     await vi.waitFor(() => {
       expect(refreshB3Classification).toHaveBeenCalled();
       expect(fetchMarketCapSnapshot).toHaveBeenCalled();
+    });
+  });
+
+  it("each energy source's Refresh calls its own facade, and CCEE files have none", async () => {
+    const rows = captureRows();
+    click(rows, "aneel_distribution");
+    click(rows, "ons_system");
+    click(rows, "energy_macro");
+    expect(rows.find((row) => row.id === "ccee_plant_files")!.action).toBeUndefined();
+    await vi.waitFor(() => {
+      expect(triggerDistributionRefresh).toHaveBeenCalled();
+      expect(triggerSINKPIRefresh).toHaveBeenCalled();
+      expect(triggerEnergyKPIRefresh).toHaveBeenCalled();
     });
   });
 });
