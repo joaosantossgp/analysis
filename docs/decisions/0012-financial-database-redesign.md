@@ -1,8 +1,9 @@
 # 0012: Financial database redesign
 
-Status: Proposed (2026-12-02). Direction approved by the owner in chat on
-2026-12-02 (goal #717); this record needs the owner's approval before any code
-changes. It complements [ADR 0007](0007-local-analytical-storage.md) and
+Status: Accepted (2026-12-02). The owner approved the direction and told the
+agent to proceed to implementation in chat on 2026-12-02 (goal #717). Not yet
+implemented. The removal of the withdrawn entity-registry code is still open
+(see "Removed"). It complements [ADR 0007](0007-local-analytical-storage.md) and
 [ADR 0008](0008-database-alignment-before-app-development.md); it does not
 replace them.
 
