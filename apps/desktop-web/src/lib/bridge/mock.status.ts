@@ -15,6 +15,15 @@ import { MOCK_COUNTRY_KPI_VALUES } from "./mockEnergyFixtures";
 import { MOCK_JOB_RUNNING } from "./mock.refresh";
 import { NOW, YEAR, FIXTURE_COMPANIES } from "./mock.fixtures";
 
+// Company data status -> data completeness status (the fixture's "no_history" is not a completeness status).
+const COVERAGE_STATUS: Record<string, DataCoverageRow["status"]> = {
+  complete: "complete",
+  partial: "partial",
+  failed: "failed",
+  no_history: "no_financial",
+  unmapped: "unmapped",
+};
+
 const MOCK_COVERAGE_ROWS: DataCoverageRow[] = FIXTURE_COMPANIES.map((c) => ({
   cd_cvm: c.cd_cvm,
   company_name: c.company_name,
@@ -38,7 +47,7 @@ const MOCK_COVERAGE_ROWS: DataCoverageRow[] = FIXTURE_COMPANIES.map((c) => ({
   is_stale: false,
   ignored: false,
   ignored_reason: null,
-  status: c.data_status as DataCoverageRow["status"],
+  status: COVERAGE_STATUS[c.data_status] ?? "no_financial",
 }));
 
 // ---------------------------------------------------------------------------
@@ -258,6 +267,56 @@ const MOCK_SETTINGS_HEALTH: SettingsHealthSummary = {
       errors: [],
       action_route: "/indicators",
       details: { deferred_contract: "get_distribution_health" },
+    },
+    {
+      id: "sin",
+      name: "SIN / ONS",
+      required: false,
+      status: "healthy",
+      reason: "Mock SIN load and generation series are current.",
+      owner: "energy_kpis.db",
+      provider: "ONS / CCEE",
+      record_count: 4_380,
+      latest_reference: `${YEAR}-11-30`,
+      last_successful_update: new Date(Date.now() - 2 * 86_400_000).toISOString(),
+      last_attempted_update: new Date(Date.now() - 2 * 86_400_000).toISOString(),
+      dimensions: {
+        availability: "healthy",
+        freshness: "healthy",
+        coverage: "healthy",
+        integrity: "unknown",
+        last_refresh: "healthy",
+        source: "healthy",
+      },
+      warnings: [],
+      errors: [],
+      action_route: "/indicators",
+      details: {},
+    },
+    {
+      id: "market_data",
+      name: "Market Data",
+      required: false,
+      status: "healthy",
+      reason: "Mock market-cap snapshot is readable.",
+      owner: "market_data",
+      provider: "Yahoo Finance / local snapshots",
+      record_count: 1,
+      latest_reference: `${YEAR}-01-01`,
+      last_successful_update: NOW,
+      last_attempted_update: NOW,
+      dimensions: {
+        availability: "healthy",
+        freshness: "unknown",
+        coverage: "unknown",
+        integrity: "unknown",
+        last_refresh: "healthy",
+        source: "healthy",
+      },
+      warnings: [],
+      errors: [],
+      action_route: "/settings/sources",
+      details: {},
     },
   ],
   active_jobs: [
