@@ -3,6 +3,12 @@ import { Link, NavLink } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { PageHeader } from "@/components/PageHeader";
+import {
+  HISTORY_RANGE_OPTIONS,
+  historyRangeOf,
+  historyRangeYears,
+  type HistoryRange,
+} from "@/components/settings/sheet/historyRange";
 import { queryState } from "@/components/settings/sheet/model";
 import { SettingsSheetScreen } from "@/components/settings/sheet/SettingsSheetScreen";
 import { UpdateChannelPanel } from "@/components/settings/UpdateChannelPanel";
@@ -22,7 +28,6 @@ import {
   saveDataUpdateSettings,
 } from "@/lib/api/updateBase";
 import type {
-  DataUpdateSettings,
   LocalPathInfo,
   SettingsHealthSegment,
   SettingsHealthStatus,
@@ -462,29 +467,7 @@ function MarketCapSourcePanel() {
   );
 }
 
-type HistoryRange = "3" | "5" | "10" | "2010";
-
-const HISTORY_RANGE_OPTIONS: Array<{ value: HistoryRange; label: string }> = [
-  { value: "3", label: "Last 3 years" },
-  { value: "5", label: "Last 5 years (default)" },
-  { value: "10", label: "Last 10 years" },
-  { value: "2010", label: "Since 2010" },
-];
-
-export function historyRangeYears(range: HistoryRange, endYear: number): Pick<DataUpdateSettings, "start_year" | "end_year"> {
-  return { start_year: range === "2010" ? 2010 : endYear - Number(range) + 1, end_year: endYear };
-}
-
-export function historyRangeOf(
-  years: Pick<DataUpdateSettings, "start_year" | "end_year">,
-  endYear: number,
-): HistoryRange | "custom" {
-  const match = HISTORY_RANGE_OPTIONS.find(({ value }) => {
-    const option = historyRangeYears(value, endYear);
-    return option.start_year === years.start_year && option.end_year === years.end_year;
-  });
-  return match?.value ?? "custom";
-}
+export { historyRangeOf, historyRangeYears };
 
 function HistoryRangePanel({ bridgeReady }: { bridgeReady: boolean }) {
   const queryClient = useQueryClient();
