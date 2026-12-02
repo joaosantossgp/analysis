@@ -120,7 +120,7 @@ export function IndicatorSourcesPage() {
 
 export function indicatorSectionRedirect(searchParams: URLSearchParams): string | null {
   const section = parseSection(searchParams.get("section"));
-  const destination = section === "entities" ? "/empresas/assets" : section === "health" ? "/settings/indicator-sources" : null;
+  const destination = section === "entities" ? "/empresas/assets" : section === "health" ? "/settings/aneel_distribution" : null;
   if (!destination) return null;
   const params = new URLSearchParams(searchParams);
   params.delete("section");
@@ -308,7 +308,7 @@ function ExportHelp() {
       Export Excel from a selected <Link className="text-id-link" to="/indicators?section=energy&sub=distribution">distributor or group</Link>,
       or a supported country KPI in <Link className="text-id-link" to="/indicators?section=energy&sub=matrix">Matrix & Trends</Link>.
       Check source, refresh date, units, filters and missing data before exporting.
-      Review <Link className="text-id-link" to="/settings/indicator-sources">distribution source health</Link> and
+      Review <Link className="text-id-link" to="/settings/aneel_distribution">distribution source health</Link> and
       <Link className="text-id-link" to="/empresas/assets"> asset mappings</Link> where relevant.
       Generation, Power System and Fuel retain source checks in their own views; they do not offer a centralized Excel export.
     </p>

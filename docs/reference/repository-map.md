@@ -55,10 +55,10 @@ with contextual tabs in
 | Companies | `/empresas` | Directory, company analysis, Coverage (`/empresas/coverage`) and Assets & Mapping (`/empresas/assets`) |
 | Sectors | `/setores` | Sector/subsector directory and analysis |
 | Indicators | `/indicators` | Indicator Library and Energy |
-| Settings | `/settings` | Data, sources, Indicator Sources (`/settings/indicator-sources`), storage and app diagnostics |
+| Settings | `/settings` | One sheet: data sources (one source registry) and the app; `/settings/<row id>` opens a row |
 
 Coverage is inside Companies; old `/coverage/*` URLs redirect there. Settings'
-Data completeness (`/settings/data`) reports local-data completeness and is a
+Data completeness (`/settings/cvm_financials`) reports local-data completeness and is a
 separate surface.
 Company Excel mapping retains its route and dedicated window.
 

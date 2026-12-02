@@ -107,8 +107,14 @@ def test_attention_items_link_to_where_they_are_fixed(tmp_path, monkeypatch):
     assert segments["cvm_registry"]["action_route"] == "/"
     assert segments["cvm_financials"]["status"] == "empty"
     assert segments["cvm_financials"]["action_route"] == "/"
-    # Market caps are fetched explicitly in Settings -> Sources.
-    assert segments["market_data"]["action_route"] == "/settings/sources"
+    # Settings is one sheet (#701): each segment opens its own row, `/settings/<row id>`.
+    assert segments["market_data"]["action_route"] == "/settings/market_caps"
     routes = [row["action_route"] for row in payload["segments"]]
     routes += [item["action_route"] for item in payload["warnings"] + payload["errors"]]
-    assert not any(route.startswith(("/settings/updates", "/settings/health", "/settings/coverage")) for route in routes)
+    settings_rows = {
+        "cvm_registry", "cvm_financials", "b3_sectors", "market_caps", "aneel_distribution", "ons_system",
+        "energy_macro", "ccee_plant_files", "app-updates", "storage", "diagnostics",
+    }
+    for route in routes:
+        if route.startswith("/settings"):
+            assert route.removeprefix("/settings/") in settings_rows, route

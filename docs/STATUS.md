@@ -87,6 +87,13 @@ Keep detail in the owning contract or dated evidence. Last updated: 2026-12-01.
   and layout defects (#669, #673). The landing page points to `Setup.exe`
   (#653) but is offline: GitHub Pages is not enabled for the repository and
   `deploy-landing.yml` has failed since 2026-10-29 (#677, owner decision).
+- Settings v2 (goal #701, 2026-12-02): Settings is one control sheet instead of an
+  Overview and six tabs. Data sources come from one source registry with the same
+  row and Details sections (Source, Status, Settings, Storage); the App group holds
+  App updates, Storage and Diagnostics with no repeated folders. Chosen through two
+  prototype rounds (branch `prototype/settings-redesign`); contract:
+  [settings-module.md](settings-module.md). The release ticket (#707) retires the
+  old Settings and the Status page; not yet checked in a packaged build.
 
 ## Validation and historical evidence
 

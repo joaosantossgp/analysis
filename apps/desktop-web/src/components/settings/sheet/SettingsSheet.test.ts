@@ -11,7 +11,6 @@ import type { SettingsHealthSummary, StorageInventory } from "@/lib/bridge/types
 import { diagnosticsRow, storageRow, updatesRow, useAppRows, type StorageInput, type UpdatesInput } from "./appRows";
 import type { SettingRow } from "./model";
 import { SettingsSheet } from "./SettingsSheet";
-import { settingsRowForRoute } from "./SettingsSheetScreen";
 
 vi.mock("@/lib/api/appStatus", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/appStatus")>()),
@@ -54,22 +53,6 @@ const updates = (input: Partial<UpdatesInput>) =>
   updatesRow({ read: null, channel: "releases", check: null, runtime, busy: false, error: null, onChannel: () => {}, onCheck: () => {}, ...input });
 const storage = (input: Partial<StorageInput>) =>
   storageRow({ read: null, inventory: inventory(), paths: [], desktop: true, scanning: false, scanError: null, onRescan: () => {}, ...input });
-
-describe("Settings sheet routes", () => {
-  it.each([
-    ["overview", undefined, null],
-    ["sources", undefined, null],
-    ["data", undefined, "cvm_financials"],
-    ["imports", undefined, "ccee_plant_files"],
-    ["indicator-sources", undefined, "aneel_distribution"],
-    ["storage", undefined, "storage"],
-    ["app", undefined, "app-updates"],
-    ["diagnostics", undefined, "diagnostics"],
-    ["overview", "app-updates", "app-updates"],
-  ])("%s (%s) opens %s", (section, item, row) => {
-    expect(settingsRowForRoute(section, item)).toBe(row);
-  });
-});
 
 describe("Settings sheet", () => {
   const row = (id: string, tone: SettingRow["tone"]): SettingRow => ({
@@ -158,6 +141,24 @@ describe("Diagnostics row", () => {
     const result = diagnosticsRow({ read: null, summary: input, paths: [] });
     expect(result.state).toContain(state);
     expect(result.tone).toBe(tone);
+  });
+});
+
+describe("Diagnostics probes", () => {
+  it("names the runtime probes and the recent log tail", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(["app-status"], {
+      diagnostics: {
+        ok: false, dotnet_status: "ok", webview2_version: null, pythonnet_status: "ok", sqlite_status: "ok",
+        errors: ["WebView2 runtime missing"], warnings: [],
+      },
+      recent: [{ source: "app", severity: "error", timestamp: null, message: "Bridge call timed out" }],
+    });
+    const probes = diagnosticsRow({ read: null, summary, paths: [] }).sections.find((s) => s.title === "Probes")!.body;
+    const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement("div", null, probes)));
+    expect(html).toContain("not detected");
+    expect(html).toContain("WebView2 runtime missing");
+    expect(html).toContain("Bridge call timed out");
   });
 });
 

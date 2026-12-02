@@ -166,7 +166,7 @@ const MOCK_SETTINGS_HEALTH: SettingsHealthSummary = {
       warnings: [],
       errors: [],
       action_route: "/",
-      details: { coverage_route: "/settings/data" },
+      details: { coverage_route: "/settings/cvm_financials" },
     },
     {
       id: "cvm_registry",
@@ -190,7 +190,7 @@ const MOCK_SETTINGS_HEALTH: SettingsHealthSummary = {
       },
       warnings: [],
       errors: [],
-      action_route: "/settings/data",
+      action_route: "/settings/cvm_registry",
       details: {},
     },
     {
@@ -240,7 +240,7 @@ const MOCK_SETTINGS_HEALTH: SettingsHealthSummary = {
       },
       warnings: [],
       errors: [],
-      action_route: "/settings/sources",
+      action_route: "/settings/ccee_plant_files",
       details: { deferred_contract: "get_plant_parcel_source_statuses" },
     },
     {
@@ -315,7 +315,7 @@ const MOCK_SETTINGS_HEALTH: SettingsHealthSummary = {
       },
       warnings: [],
       errors: [],
-      action_route: "/settings/sources",
+      action_route: "/settings/market_caps",
       details: {},
     },
   ],

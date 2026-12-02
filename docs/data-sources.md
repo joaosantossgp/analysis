@@ -23,7 +23,7 @@ Class: official external dataset (source metadata). `src/companies/b3_classifica
 stores B3's setor / subsetor / segmento for each local company, exactly as B3's
 listed-companies service publishes it (by CVM code), with the source URL and
 fetch timestamp, in `company_b3_classification`. It is collected only by an
-explicit refresh (Settings -> Sources -> "Refresh B3 sectors", bridge method
+explicit refresh (Settings › B3 sectors › Refresh, bridge method
 `refresh_b3_classification`), one request per company. Every run is logged in
 `b3_classification_refresh_log` with counts and per-company errors; a failed
 company keeps its previous labels. Company reads are offline. Data older than

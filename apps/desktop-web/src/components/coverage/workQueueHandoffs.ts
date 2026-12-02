@@ -45,11 +45,11 @@ type HandoffDefinition = {
 const HANDOFFS: Record<SupportedCoverageWorkQueueType, HandoffDefinition> = {
   missing_market_cap: {
     analystQuestion: "Is market-cap evidence available for coverage scoring?",
-    evidenceSurface: "Settings Sources · Market caps (Yahoo Finance, unofficial)",
+    evidenceSurface: "Settings · Market caps (Yahoo Finance, unofficial)",
     actionLabel: "Open market caps",
     completionSignal:
       "Market-cap evidence becomes available for scoring, or the provider/snapshot failure remains visible.",
-    destination: () => "/settings/sources",
+    destination: () => "/settings/market_caps",
   },
   missing_liquidity: {
     analystQuestion: "Is recent trading liquidity available for scoring?",
@@ -97,11 +97,11 @@ const HANDOFFS: Record<SupportedCoverageWorkQueueType, HandoffDefinition> = {
   },
   news_mapping_unavailable: {
     analystQuestion: "Can local news evidence be associated with this company?",
-    evidenceSurface: "Settings Sources",
-    actionLabel: "Open source settings",
+    evidenceSurface: "Settings · Data sources",
+    actionLabel: "Open data sources",
     completionSignal:
       "The company is mapped to local news evidence, or source configuration continues to show an explicit gap.",
-    destination: () => "/settings/sources",
+    destination: () => "/settings",
   },
   news_gap: {
     analystQuestion: "Is recent local news coverage available for this high-priority company?",

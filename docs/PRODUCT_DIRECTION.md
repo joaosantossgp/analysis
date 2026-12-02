@@ -247,7 +247,7 @@ Current verified direction:
 
 - The active route is `/indicators`, with Indicator Library and Energy sections.
   Companies owns Assets & Mapping at `/empresas/assets`; indicator source health
-  belongs to Settings at `/settings/indicator-sources`. See the
+  belongs to Settings at `/settings/aneel_distribution`. See the
   [module ownership and compatibility contract](reference/indicators-module.md#product-shape).
 - `docs/reference/indicators-module.md` defines the default Indicator Library
   as indicators that can open directly without selecting a company, distributor,
