@@ -33,7 +33,7 @@ def init_db_tables(engine: Engine) -> None:
     real = "REAL"
     with engine.connect() as pragma_conn:
         pragma_conn.execute(text("PRAGMA journal_mode = WAL"))
-        pragma_conn.execute(text("PRAGMA synchronous = OFF"))
+        pragma_conn.execute(text("PRAGMA synchronous = NORMAL"))
 
     with engine.begin() as conn:
         conn.execute(text(f"""
