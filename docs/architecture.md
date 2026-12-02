@@ -71,6 +71,8 @@ retains its own claim, heartbeat, planning, progress, persistence, completion an
 retry lifecycle.
 `src/financials/source_cache.py` retains only independently copied rows for those
 companies, up to 128 MiB total; over-budget files are parsed without retention.
+Entries are keyed on the kept yearly ZIP and its signature; statement CSVs are
+read from the ZIP, so the context never depends on extracted files (#722).
 The scraper does not also retain full market frames while this context exists.
 This limit covers retained source data, not total process memory.
 

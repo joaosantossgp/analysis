@@ -51,6 +51,7 @@ import re
 import time
 import traceback
 import requests
+import shutil
 import zipfile
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -58,6 +59,7 @@ from functools import lru_cache
 import io
 import json
 import argparse
+import contextlib
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Callable
@@ -120,6 +122,7 @@ class CVMScraper:
         self.settings = settings or get_settings()
         self.data_dir = str(data_dir or self.settings.paths.input_dir)
         self.raw_dir = os.path.join(self.data_dir, "raw")
+        # Older versions extracted CSVs here; imports now read the kept ZIPs (#722).
         self.processed_dir = os.path.join(self.data_dir, "processed")
         self.report_type = report_type or self.settings.default_report_type
         self.max_workers = max_workers
@@ -134,7 +137,7 @@ class CVMScraper:
         self._csv_cache: dict[str, "_pl().DataFrame"] = {}
         self.source_cache = source_cache
         if source_cache is not None:
-            source_cache.configure(self.raw_dir, self.processed_dir, self.report_type, self.base_url)
+            source_cache.configure(self.raw_dir, self.report_type, self.base_url)
             if self.force_refresh:
                 source_cache.clear()
 
@@ -144,7 +147,6 @@ class CVMScraper:
             self.suffix = "ind"
             
         os.makedirs(self.raw_dir, exist_ok=True)
-        os.makedirs(self.processed_dir, exist_ok=True)
         
         self.companies_map = {}
         self.setores_map = {}
@@ -312,14 +314,16 @@ class CVMScraper:
             return True, "; ".join(reasons)
         return False, "local_cache_fresh"
 
-    def download_and_extract(self, year, doc_type) -> bool | None:
-        """True when ready, None when CVM has not published the file, False on failure."""
+    @staticmethod
+    def _raw_file_lock(zip_path) -> threading.Lock:
         # A data update and a company update can run at the same time in this
-        # process; both write the same yearly ZIP, so one writer per file.
-        key = os.path.abspath(os.path.join(self.raw_dir, f"{doc_type.lower()}_cia_aberta_{year}.zip"))
+        # process; both use the same yearly ZIP, so one writer or reader per file.
         with _RAW_FILE_LOCKS_GUARD:
-            lock = _RAW_FILE_LOCKS.setdefault(key, threading.Lock())
-        with lock:
+            return _RAW_FILE_LOCKS.setdefault(os.path.abspath(zip_path), threading.Lock())
+
+    def download_and_extract(self, year, doc_type) -> bool | None:
+        """True when the kept ZIP is ready, None when CVM has not published it, False on failure."""
+        with self._raw_file_lock(os.path.join(self.raw_dir, f"{doc_type.lower()}_cia_aberta_{year}.zip")):
             return self._download_and_extract_unlocked(year, doc_type)
 
     def _download_and_extract_unlocked(self, year, doc_type) -> bool | None:
@@ -376,19 +380,23 @@ class CVMScraper:
 
         try:
             zip_signature = AnnualSourceCache.signature(local_zip_path) if cache is not None else None
-            extracted = []
+            # Statements are read straight from the kept ZIP, never extracted to disk
+            # (#722). Decompressing them once here keeps a corrupt member a visible
+            # failure for this year, as extraction did.
             with zipfile.ZipFile(local_zip_path, 'r') as zip_ref:
                 for file in zip_ref.namelist():
                     if any(f'_{self.suffix}_' in file and x in file for x in ['BPA', 'BPP', 'DRE', 'DFC']):
-                        extracted.append(zip_ref.extract(file, self.processed_dir))
+                        with zip_ref.open(file) as member:
+                            while member.read(1 << 20):
+                                pass
             if cache is not None:
-                cache.remember_prepared(local_zip_path, extracted, zip_signature)
+                cache.remember_prepared(local_zip_path, zip_signature)
             return True
         except Exception as e:
             if cache is not None:
                 cache.clear()
             with self._print_lock:
-                print(f"  Error extracting {doc_type}/{year}: {e}")
+                print(f"  Error reading {doc_type}/{year}: {e}")
             return False
 
     def normalize_units(self, df):
@@ -406,18 +414,23 @@ class CVMScraper:
         df.loc[mask_milhao, 'VL_CONTA'] = df.loc[mask_milhao, 'VL_CONTA'] * 1000
         return df
 
-    def _read_csv_cached(self, filepath: str) -> "_pl().DataFrame":
+    def _read_csv_cached(self, zip_path: str, member: str) -> "_pl().DataFrame | None":
+        """One statement CSV read from its kept yearly ZIP; None when the ZIP lacks it."""
         cache = self.source_cache
         if cache is not None:
-            cached = cache.get(filepath)
+            cached = cache.get(zip_path, member)
             if cached is not None:
                 return cached
-        if filepath not in self._csv_cache:
+        if member not in self._csv_cache:
+            with self._raw_file_lock(zip_path), zipfile.ZipFile(zip_path) as archive:
+                if member not in archive.namelist():
+                    return None
+                content = archive.read(member)
             pl = None
             try:
                 pl = _pl()
                 df = pl.read_csv(
-                    filepath,
+                    content,
                     separator=";",
                     encoding="latin1",
                     schema_overrides={"CD_CVM": pl.Int64, "CD_CONTA": pl.String,
@@ -429,7 +442,7 @@ class CVMScraper:
                     df = df.select(wanted)
             except Exception:
                 df_pandas = _pd().read_csv(
-                    filepath,
+                    io.BytesIO(content),
                     sep=";",
                     encoding="latin1",
                     dtype={"CD_CVM": "Int64", "CD_CONTA": str, "VL_CONTA": str, "VERSAO": str},
@@ -449,9 +462,9 @@ class CVMScraper:
                     subset = self._polars_to_pandas(subset)
                 else:
                     subset = df[df['CD_CVM'].isin(cache.company_codes)].copy(deep=True)
-                return cache.retain(filepath, subset)
-            self._csv_cache[filepath] = df
-        return self._csv_cache[filepath]
+                return cache.retain(zip_path, member, subset)
+            self._csv_cache[member] = df
+        return self._csv_cache[member]
 
     def _polars_to_pandas(self, df):
         try:
@@ -470,10 +483,12 @@ class CVMScraper:
             for doc_type in ['dfp', 'itr']:
                 for pattern in file_patterns:
                     filename = f"{doc_type}_cia_aberta_{pattern}_{self.suffix}_{year}.csv"
-                    filepath = os.path.join(self.processed_dir, filename)
-                    if os.path.exists(filepath):
+                    zip_path = os.path.join(self.raw_dir, f"{doc_type}_cia_aberta_{year}.zip")
+                    if os.path.exists(zip_path):
                         try:
-                            df = self._read_csv_cached(filepath)
+                            df = self._read_csv_cached(zip_path, filename)
+                            if df is None:
+                                continue
                             if hasattr(df, "filter") and hasattr(df, "is_empty"):
                                 pl = _pl()
                                 df_company_pl = df.filter(pl.col('CD_CVM') == int(cvm_code))
@@ -699,6 +714,17 @@ class CVMScraper:
         )
         return int(rows_inserted or 0)
 
+    def _remove_extracted_csvs(self) -> None:
+        """Delete CSVs that older versions extracted; the kept ZIP is the source evidence (#722)."""
+        with contextlib.suppress(OSError):  # stale cache of the old processed-file presence scan
+            os.remove(self.settings.paths.processed_presence_index_path)
+        if not os.path.isdir(self.processed_dir):
+            return
+        shutil.rmtree(self.processed_dir, ignore_errors=True)
+        outcome = "Could not remove all" if os.path.exists(self.processed_dir) else "Removed"
+        with self._print_lock:
+            print(f"{outcome} extracted CSVs left by an older version in {self.processed_dir}")
+
     @staticmethod
     def _extract_years_processed(reports: dict, start_year: int, end_year: int) -> list[int]:
         years: set[int] = set()
@@ -737,6 +763,7 @@ class CVMScraper:
                 )
             )
 
+        self._remove_extracted_csvs()
         self.fetch_company_list()
         resolved = self.resolve_company_codes(companies)
 
@@ -760,7 +787,7 @@ class CVMScraper:
             "download_extract",
             0,
             len(tasks) or 1,
-            "Baixando e extraindo demonstracoes CVM.",
+            "Downloading and checking CVM statement files.",
         )
         with ThreadPoolExecutor(max_workers=min(8, max(1, len(tasks)))) as pool:
             futures = {pool.submit(self.download_and_extract, year, dt): (year, dt)

@@ -114,10 +114,13 @@ implementation.
 - Batch scripts: `scripts/data/batch_completo.py`,
   `scripts/data/atualizar_todos.py`
 
-**2. Download and extraction**
+**2. Download and read**
 
-- `src/financials/scraper.py` downloads CVM ZIPs to `data/input/raw`
-- CSVs (BPA/BPP/DRE/DFC) are extracted to `data/input/processed`; DMPL and DVA are not read (#584, #589)
+- `src/financials/scraper.py` downloads CVM ZIPs to `data/input/raw`; the ZIP is
+  the retained source evidence
+- CSVs (BPA/BPP/DRE/DFC) are read straight from the ZIP, never extracted to disk
+  (#722); DMPL and DVA are not read (#584, #589). The next data update removes
+  `data/input/processed` left by older versions
 
 **3. Transform and normalization**
 
@@ -155,7 +158,8 @@ implementation.
 - **Closed year:** counts as covered only when the complete package exists for
   the annual `YYYY` period; `1Q/2Q/3Q` without an annual period do not count as
   annual coverage
-- **Hybrid signal:** `financial_reports` + raw/processed files + local cache
+- **Signal:** imported `financial_reports` rows + local cache. Source files on
+  disk (ZIPs, or CSVs left by older versions) never count as coverage (#722)
 
 ### Freshness by financial period
 

@@ -37,6 +37,11 @@ def _write_sources(settings, *, year=2024, value=100, patterns=("DRE",)):
                 archive.writestr(f"{doc}_cia_aberta_{pattern}_con_{year}.csv", content.encode("latin1"))
 
 
+def _member(settings, pattern="DRE"):
+    """(kept ZIP, CSV member) of one 2024 DFP statement."""
+    return str(settings.paths.input_dir / "raw" / "dfp_cia_aberta_2024.zip"), f"dfp_cia_aberta_{pattern}_con_2024.csv"
+
+
 def _queue(repository, code, *, start_year=2024, end_year=2024, scope="on_demand"):
     return repository.enqueue_job(
         cd_cvm=code, company_name=f"Company {code}", source_scope=scope,
@@ -59,15 +64,17 @@ def _worker(tmp_path, monkeypatch):
     counts = Counter()
     scrapers = []
     read_csv = pl.read_csv
-    extract = zipfile.ZipFile.extract
+    open_member = zipfile.ZipFile.open
 
     def read(*args, **kwargs):
         counts["parse"] += 1
         return read_csv(*args, **kwargs)
 
-    def unpack(*args, **kwargs):
-        counts["extract"] += 1
-        return extract(*args, **kwargs)
+    def unzip(archive, name, mode="r", *args, **kwargs):
+        # Member decompressions: the integrity check while preparing a ZIP, then each parse.
+        if mode == "r":
+            counts["unzip"] += 1
+        return open_member(archive, name, mode, *args, **kwargs)
 
     def catalog(scraper):
         scrapers.append(scraper)
@@ -77,7 +84,7 @@ def _worker(tmp_path, monkeypatch):
         return scraper.db.insert_company_data(name, cvm, "comercial", reports, qas)
 
     monkeypatch.setattr(pl, "read_csv", read)
-    monkeypatch.setattr(zipfile.ZipFile, "extract", unpack)
+    monkeypatch.setattr(zipfile.ZipFile, "open", unzip)
     monkeypatch.setattr(CVMScraper, "fetch_company_list", catalog)
     monkeypatch.setattr(CVMScraper, "_fetch_remote_zip_metadata", lambda *_: {})
     monkeypatch.setattr(CVMScraper, "persist_reports", persist)
@@ -120,7 +127,7 @@ def test_standalone_jobs_retain_only_current_company_until_persistence_and_relea
         assert not worker.run_once()
 
     assert snapshots[0]["cache"] is not snapshots[1]["cache"]
-    assert counts == {"parse": 4, "extract": 4}
+    assert counts == {"parse": 4, "unzip": 8}
     with worker.engine.connect() as conn:
         actual = conn.execute(text('SELECT "CD_CVM", "VL_CONTA" FROM financial_reports '
                                    'WHERE "PERIOD_LABEL" = \'2024\' ORDER BY "CD_CVM"')).all()
@@ -219,7 +226,7 @@ def test_two_queued_companies_reuse_sources_without_claiming_or_mixing_them(tmp_
     assert (queued["state"], queued["attempt_count"], queued["started_at"]) == ("queued", 0, None)
     assert worker.run_once()
 
-    assert counts == {"parse": 2, "extract": 2}
+    assert counts == {"parse": 2, "unzip": 4}
     assert _job(worker.repository, second.id)["state"] == "success"
     with worker.engine.connect() as conn:
         actual = conn.execute(text('SELECT "CD_CVM", "VL_CONTA" FROM financial_reports '
@@ -236,23 +243,18 @@ def test_cohort_never_admits_a_third_company(tmp_path, monkeypatch):
         _queue(worker.repository, code)
     for _ in range(3):
         assert worker.run_once()
-    assert counts == {"parse": 4, "extract": 4}
+    assert counts == {"parse": 4, "unzip": 8}
 
 
-@pytest.mark.parametrize("change", ["zip", "extracted", "missing_extracted", "missing_zip", "corrupt_zip"])
+@pytest.mark.parametrize("change", ["zip", "missing_zip", "corrupt_zip"])
 def test_changed_or_missing_source_is_not_reused(tmp_path, monkeypatch, change):
     worker, counts, _ = _worker(tmp_path, monkeypatch)
     _queue(worker.repository, 9512)
     _queue(worker.repository, 4170)
     worker.run_once()
     source = worker.settings.paths.input_dir / "raw" / "dfp_cia_aberta_2024.zip"
-    csv = worker.settings.paths.input_dir / "processed" / "dfp_cia_aberta_DRE_con_2024.csv"
     if change == "zip":
         _write_sources(worker.settings, value=150)
-    elif change == "extracted":
-        csv.write_bytes(csv.read_bytes() + b"\n")
-    elif change == "missing_extracted":
-        csv.unlink()
     elif change == "missing_zip":
         source.unlink()
         monkeypatch.setattr(CVMScraper, "_http_get", lambda *_a, **_k: type("Missing", (), {"status_code": 404})())
@@ -267,8 +269,8 @@ def test_changed_or_missing_source_is_not_reused(tmp_path, monkeypatch, change):
         assert any("could not be downloaded" in str(error) for error in errors)
         return
     assert counts["parse"] > 2
-    if change not in {"missing_zip", "corrupt_zip"}:
-        assert counts["extract"] > 2
+    if change != "missing_zip":
+        assert counts["unzip"] > 4
     if change == "zip":
         with worker.engine.connect() as conn:
             value = conn.execute(text('SELECT "VL_CONTA" FROM financial_reports '
@@ -282,11 +284,10 @@ def test_retained_frames_are_company_subsets_and_cannot_be_mutated_by_consumers(
     _queue(worker.repository, 4170)
     worker.run_once()
     scraper = scrapers[0]
-    path = str(worker.settings.paths.input_dir / "processed" / "dfp_cia_aberta_DRE_con_2024.csv")
-    first = scraper._read_csv_cached(path)
+    first = scraper._read_csv_cached(*_member(worker.settings))
     assert set(first["CD_CVM"].tolist()) == {9512, 4170}
     first.loc[:, "VL_CONTA"] = "999999"
-    second = scraper._read_csv_cached(path)
+    second = scraper._read_csv_cached(*_member(worker.settings))
     assert second["VL_CONTA"].tolist() == ["100", "200"]
     assert not scraper._csv_cache
 
@@ -301,7 +302,7 @@ def test_over_budget_frames_are_read_uncached_without_a_local_full_frame_cache(t
     worker.run_once()
     assert worker._source_cache.retained_bytes == 0
     worker.run_once()
-    assert counts == {"parse": 4, "extract": 2}
+    assert counts == {"parse": 4, "unzip": 6}
     assert all(not scraper._csv_cache for scraper in scrapers)
 
 
@@ -356,7 +357,7 @@ def test_ineligible_jobs_do_not_reuse_a_previous_snapshot(tmp_path, monkeypatch,
             conn.execute(text("UPDATE refresh_jobs SET start_year = 2023 WHERE id = :id"), {"id": second.id})
         monkeypatch.setattr(CVMScraper, "_http_get", lambda *_a, **_k: type("Missing", (), {"status_code": 404})())
     worker.run_once()
-    assert counts == {"parse": 4, "extract": 4}
+    assert counts == {"parse": 4, "unzip": 8}
 
 
 @pytest.mark.parametrize("failure", ["company_error", "transaction_retry"])
@@ -385,7 +386,7 @@ def test_company_failure_or_retry_discards_reuse_and_preserves_individual_result
     assert _job(worker.repository, second.id)["state"] == "queued"
     worker.run_once()
     assert _job(worker.repository, second.id)["state"] == "success"
-    assert counts == {"parse": 4, "extract": 4}
+    assert counts == {"parse": 4, "unzip": 8}
 
 
 @pytest.mark.parametrize("outcome", ["cancel", "exception"])
@@ -408,6 +409,7 @@ def test_service_cancellation_and_exceptions_release_the_supplied_context(tmp_pa
             worker.refresh_service.execute(request, source_cache=cache)
     assert cache.retained_bytes == 0
     assert not cache.active
+    assert not (worker.settings.paths.input_dir / "processed").exists()
 
 
 def test_unexpected_download_failure_cannot_leave_a_successful_reuse_snapshot(tmp_path, monkeypatch):
@@ -442,9 +444,9 @@ def test_skipped_company_year_does_not_skip_another_company_year(tmp_path, monke
     _queue(worker.repository, 9512, start_year=2023)
     _queue(worker.repository, 4170, start_year=2023)
     worker.run_once()
-    assert counts == {"parse": 2, "extract": 2}
+    assert counts == {"parse": 2, "unzip": 4}
     worker.run_once()
-    assert counts == {"parse": 4, "extract": 4}
+    assert counts == {"parse": 4, "unzip": 8}
     with worker.engine.connect() as conn:
         values = conn.execute(text('SELECT "CD_CVM", "VL_CONTA" FROM financial_reports '
                                    'WHERE "STATEMENT_TYPE" = \'DRE\' AND "PERIOD_LABEL" = \'2023\' '
@@ -460,7 +462,7 @@ def test_reuse_preserves_all_existing_source_families(tmp_path, monkeypatch):
     worker.run_once()
     worker.run_once()
     # DVA/DMPL files left by older versions are not read: refresh never persists them (#584).
-    assert counts == {"parse": 10, "extract": 10}
+    assert counts == {"parse": 10, "unzip": 20}
 
 
 def test_byte_budget_is_shared_across_files_and_falls_back_per_file(tmp_path, monkeypatch):
@@ -473,7 +475,7 @@ def test_byte_budget_is_shared_across_files_and_falls_back_per_file(tmp_path, mo
     worker.run_once()
     assert 0 < worker._source_cache.retained_bytes <= 1800
     worker.run_once()
-    assert counts == {"parse": 3, "extract": 2}
+    assert counts == {"parse": 3, "unzip": 5}
 
 
 @pytest.mark.parametrize("setting", ["report_type", "data_dir", "force", "companies"])
@@ -517,12 +519,11 @@ def test_pandas_parser_fallback_reuses_original_source_types_and_values(tmp_path
     _queue(worker.repository, 9512)
     _queue(worker.repository, 4170)
     worker.run_once()
-    path = str(worker.settings.paths.input_dir / "processed" / "dfp_cia_aberta_DRE_con_2024.csv")
-    frame = scrapers[0]._read_csv_cached(path)
+    frame = scrapers[0]._read_csv_cached(*_member(worker.settings))
     assert str(frame["CD_CVM"].dtype) == "Int64"
     assert frame["VL_CONTA"].tolist() == ["100", "200"]
     worker.run_once()
-    assert counts == {"parse": 2, "extract": 2}
+    assert counts == {"parse": 2, "unzip": 4}
 
 
 def test_empty_cohort_subset_keeps_columns_and_does_not_disable_reuse(tmp_path, monkeypatch):
@@ -533,6 +534,7 @@ def test_empty_cohort_subset_keeps_columns_and_does_not_disable_reuse(tmp_path, 
             rows = archive.read(f"{doc}_cia_aberta_DRE_con_2024.csv").splitlines()
             outside_cohort = b"\n".join([rows[0], rows[3]]) + b"\n"
             archive.writestr(f"{doc}_cia_aberta_DFC_MD_con_2024.csv", outside_cohort)
+    counts.clear()  # the setup reads above are not refresh work
 
     def no_pyarrow(*_args, **_kwargs):
         raise ImportError("pyarrow unavailable")
@@ -542,14 +544,13 @@ def test_empty_cohort_subset_keeps_columns_and_does_not_disable_reuse(tmp_path, 
     _queue(worker.repository, 4170)
     worker.run_once()
     assert worker._source_cache.active
-    empty_path = str(worker.settings.paths.input_dir / "processed" / "dfp_cia_aberta_DFC_MD_con_2024.csv")
-    empty = scrapers[0]._read_csv_cached(empty_path)
+    empty = scrapers[0]._read_csv_cached(*_member(worker.settings, "DFC_MD"))
     assert empty.empty
     assert {"CD_CVM", "CD_CONTA", "VL_CONTA", "VERSAO", "MOEDA"}.issubset(empty.columns)
     assert str(empty["CD_CVM"].dtype) == "int64"
     assert str(empty["VL_CONTA"].dtype) == "object"
     worker.run_once()
-    assert counts == {"parse": 4, "extract": 4}
+    assert counts == {"parse": 4, "unzip": 8}
     with worker.engine.connect() as conn:
         actual = conn.execute(text('SELECT "CD_CVM", "VL_CONTA" FROM financial_reports '
                                    'WHERE "PERIOD_LABEL" = \'2024\' ORDER BY "CD_CVM"')).all()

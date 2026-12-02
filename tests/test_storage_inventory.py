@@ -331,3 +331,21 @@ def test_snapshot_recovers_after_windows_reader_releases_file(persisted_inventor
         manager._write_snapshot({**previous, "logical_bytes_total": 36})
 
     assert json.loads(manager.snapshot_path.read_text(encoding="utf-8"))["logical_bytes_total"] == 36
+
+
+def test_storage_inventory_reports_leftover_extracted_csvs_until_a_data_update_removes_them(tmp_path):
+    settings = _settings(tmp_path)
+    paths = settings.paths
+    paths.processed_dir.mkdir(parents=True)
+    paths.processed_dir.joinpath("dfp_cia_aberta_BPA_con_2024.csv").write_bytes(b"c" * 70)
+
+    leftover = StorageInventoryManager(settings).scan()
+    processed = next(row for row in leftover["categories"] if row["id"] == "processed")
+    assert processed["logical_bytes"] == 70
+    assert paths.processed_dir.exists()  # a scan never removes them
+
+    paths.processed_dir.joinpath("dfp_cia_aberta_BPA_con_2024.csv").unlink()
+    paths.processed_dir.rmdir()
+    removed = StorageInventoryManager(settings).scan()
+    assert all(row["id"] != "processed" for row in removed["categories"])
+    assert not any("Processed" in warning for warning in removed.get("warnings", []))

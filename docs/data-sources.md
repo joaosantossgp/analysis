@@ -57,9 +57,12 @@ https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC
 Verified implementation:
 
 - `src/financials/scraper.py` downloads DFP and ITR yearly ZIPs into the raw
-  source directory, extracts CSVs into the processed directory, filters
-  `ORDEM_EXERC == "ULTIMO"`, and supports consolidated or individual report
-  type.
+  source directory, reads the statement CSVs straight from the kept ZIP (nothing
+  is extracted to disk), filters `ORDEM_EXERC == "ULTIMO"`, and supports
+  consolidated or individual report type. A re-import of an existing year reads
+  the kept ZIP; a missing ZIP is an explicit, logged download, and a failed
+  download or an unreadable ZIP is a company error that writes nothing, so earlier
+  database rows stay as they were.
 - `src/refresh/service.py` plans company/year work, runs the scraper, syncs
   refresh status, and persists refresh logs.
 - `src/financials/database.py` stores long-form rows in `financial_reports`,
@@ -74,11 +77,11 @@ reuse successful annual preparation; unrelated later jobs get a fresh context.
 Standalone completion releases the context immediately. Retry and forced-refresh
 exclusions remain unchanged.
 Existing ZIP freshness checks still run. Reuse requires the same resolved raw
-and processed paths, report type and source URL, plus matching ZIP/extracted-file
-signatures (file identity, size, modification and change times). Changed or
-missing files invalidate the affected entries; failed preparation or parsing
-discards the context. Cached company subsets are copied before normalization,
-preserving raw value text, versions, periods, units and all existing file families.
+path, report type and source URL, plus a matching ZIP signature (file identity,
+size, modification and change times). A changed or missing ZIP invalidates its
+entries; failed preparation or parsing discards the context. Cached company
+subsets are copied before normalization, preserving raw value text, versions,
+periods, units and all existing file families.
 This is an in-memory optimization of explicit refresh only: no persistent cache,
 read-time network request or change to financial/QA rules is introduced.
 
@@ -271,8 +274,12 @@ Key local artifacts:
 - `db/news.db`: only on installs from before News was removed; no longer
   created or read, reported in Settings · Storage as removable
   ([News Data](#news-data));
-- `input/raw` and `input/processed`: CVM source ZIPs and extracted files;
-- `cache`: health snapshots, active universe cache, processed presence index;
+- `input/raw`: CVM source ZIPs, the retained evidence of every import. Imports
+  read the statement CSVs from the ZIP and keep no extracted copy (#722).
+  `input/processed` holds CSVs extracted by older versions; the next data update
+  removes it (never startup or a read), and Settings · Storage reports its size
+  until then;
+- `cache`: health snapshots, active universe cache;
 - `metadata`: source/import metadata and storage inventory;
 - `output`: Excel exports and generated outputs;
 - `logs`: refresh/update/runtime logs depending on mode.

@@ -15,8 +15,6 @@ from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
 
-import pandas as pd
-
 from src.companies.identity import CompanyIdentityResolver
 from src.platform.settings import AppSettings, build_settings
 from src.refresh.batch_jobs import BatchRefreshJobManager
@@ -106,8 +104,6 @@ class IntelligentSelectorService:
         self.cache_path = self.settings.paths.yfinance_cache_path
         self.base_health_cache_path = self.settings.paths.base_health_snapshot_path
         self.active_universe_cache_path = self.settings.paths.active_universe_cache_path
-        self.processed_presence_cache_path = self.settings.paths.processed_presence_index_path
-        self.processed_dir = self.settings.paths.processed_dir
 
     def _load_market_cache(self) -> dict[str, Any]:
         if not self.cache_path.exists():
@@ -341,29 +337,6 @@ class IntelligentSelectorService:
         except Exception:
             return ""
 
-    def _processed_files_signature(self, start_year: int, end_year: int) -> dict[str, Any]:
-        if not self.processed_dir.exists():
-            return {"count": 0, "latest_mtime": 0.0}
-
-        latest_mtime = 0.0
-        count = 0
-        for csv_path in self.processed_dir.glob("*.csv"):
-            name = csv_path.name.upper()
-            if "_CIA_ABERTA_" not in name:
-                continue
-            parts = csv_path.stem.split("_")
-            try:
-                year = int(parts[-1])
-            except Exception:
-                continue
-            if year < int(start_year) or year > int(end_year):
-                continue
-            if not any(stmt in name for stmt in ("BPA", "BPP", "DRE", "DFC_MD", "DFC_MI")):
-                continue
-            count += 1
-            latest_mtime = max(latest_mtime, csv_path.stat().st_mtime)
-        return {"count": int(count), "latest_mtime": float(latest_mtime)}
-
     def load_active_universe(self) -> list[dict[str, Any]]:
         """Public accessor for the active CVM company universe."""
         return self._load_active_universe()
@@ -494,204 +467,6 @@ class IntelligentSelectorService:
     def _year_requires_annual_period(cls, year: int) -> bool:
         return int(year) <= int(datetime.now().year - cls.MAX_AUTO_REPORTING_YEAR_LAG)
 
-    @staticmethod
-    def _annual_codes_from_processed_frame(df: pd.DataFrame, canonical_stmt: str, year: int) -> list[int]:
-        if df.empty or "CD_CVM" not in df.columns:
-            return []
-
-        annual_mask = pd.Series(False, index=df.index)
-        if canonical_stmt in {"BPA", "BPP"} and "DT_REFER" in df.columns:
-            dt_refer = pd.to_datetime(df["DT_REFER"], errors="coerce")
-            annual_mask = (
-                dt_refer.notna()
-                & (dt_refer.dt.year == int(year))
-                & (dt_refer.dt.month == 12)
-                & (dt_refer.dt.day == 31)
-            )
-        elif canonical_stmt in {"DRE", "DFC"} and {"DT_INI_EXERC", "DT_FIM_EXERC"}.issubset(df.columns):
-            dt_ini = pd.to_datetime(df["DT_INI_EXERC"], errors="coerce")
-            dt_fim = pd.to_datetime(df["DT_FIM_EXERC"], errors="coerce")
-            annual_mask = (
-                dt_ini.notna()
-                & dt_fim.notna()
-                & (dt_ini.dt.year == int(year))
-                & (dt_ini.dt.month == 1)
-                & (dt_ini.dt.day == 1)
-                & (dt_fim.dt.year == int(year))
-                & (dt_fim.dt.month == 12)
-                & (dt_fim.dt.day == 31)
-            )
-
-        if not annual_mask.any():
-            return []
-
-        annual_values = pd.to_numeric(df.loc[annual_mask, "CD_CVM"], errors="coerce").dropna().tolist()
-        return sorted({int(value) for value in annual_values})
-
-    def _scan_processed_statement_presence(
-        self,
-        start_year: int,
-        end_year: int,
-        *,
-        annual_only: bool = False,
-    ) -> dict[tuple[int, int], set[str]]:
-        if not self.processed_dir.exists():
-            return {}
-
-        canonical_by_token = {
-            "BPA": "BPA",
-            "BPP": "BPP",
-            "DRE": "DRE",
-            "DFC_MD": "DFC",
-            "DFC_MI": "DFC",
-        }
-        presence: dict[tuple[int, int], set[str]] = defaultdict(set)
-
-        cached_index = self._read_cached_json(self.processed_presence_cache_path)
-        cached_files = cached_index.get("files", {}) if isinstance(cached_index, dict) else {}
-        cached_files = cached_files if isinstance(cached_files, dict) else {}
-
-        updated_files: dict[str, Any] = {}
-        cache_dirty = False
-
-        for csv_path in self.processed_dir.glob("*.csv"):
-            stem = csv_path.stem
-            parts = stem.split("_")
-            if len(parts) < 6:
-                continue
-
-            stem_upper = stem.upper()
-            token = ""
-            if "_DFC_MD_" in stem_upper:
-                token = "DFC_MD"
-            elif "_DFC_MI_" in stem_upper:
-                token = "DFC_MI"
-            elif "_BPA_" in stem_upper:
-                token = "BPA"
-            elif "_BPP_" in stem_upper:
-                token = "BPP"
-            elif "_DRE_" in stem_upper:
-                token = "DRE"
-
-            canonical_stmt = canonical_by_token.get(token)
-            if canonical_stmt is None:
-                continue
-
-            try:
-                year = int(parts[-1])
-            except Exception:
-                continue
-
-            try:
-                stat = csv_path.stat()
-                signature = {
-                    "mtime": float(stat.st_mtime),
-                    "size": int(stat.st_size),
-                }
-            except Exception:
-                continue
-
-            file_key = csv_path.name
-            cached_entry = cached_files.get(file_key) if isinstance(cached_files, dict) else None
-            cached_sig = cached_entry.get("signature") if isinstance(cached_entry, dict) else None
-            cached_stmt = cached_entry.get("statement") if isinstance(cached_entry, dict) else None
-            cached_year = cached_entry.get("year") if isinstance(cached_entry, dict) else None
-            cached_codes = cached_entry.get("codes") if isinstance(cached_entry, dict) else None
-            cached_annual_codes = cached_entry.get("annual_codes") if isinstance(cached_entry, dict) else None
-
-            try:
-                cached_year_int = int(cached_year)
-            except Exception:
-                cached_year_int = None
-
-            use_cached_codes = (
-                isinstance(cached_entry, dict)
-                and isinstance(cached_sig, dict)
-                and cached_sig == signature
-                and str(cached_stmt or "") == canonical_stmt
-                and cached_year_int == int(year)
-                and isinstance(cached_codes, list)
-                and (
-                    not annual_only
-                    or isinstance(cached_annual_codes, list)
-                )
-            )
-
-            codes: list[int] = []
-            annual_codes: list[int] = []
-            if use_cached_codes:
-                try:
-                    codes = sorted({int(v) for v in cached_codes})
-                except Exception:
-                    codes = []
-                try:
-                    annual_codes = sorted({int(v) for v in (cached_annual_codes or [])})
-                except Exception:
-                    annual_codes = []
-            else:
-                try:
-                    df_codes = pd.read_csv(
-                        csv_path,
-                        sep=";",
-                        encoding="latin1",
-                        usecols=lambda column: column in {
-                            "CD_CVM",
-                            "DT_REFER",
-                            "DT_INI_EXERC",
-                            "DT_FIM_EXERC",
-                        },
-                        low_memory=False,
-                    )
-                    codes = sorted(
-                        {
-                            int(v)
-                            for v in pd.to_numeric(df_codes["CD_CVM"], errors="coerce").dropna().tolist()
-                        }
-                    )
-                    annual_codes = self._annual_codes_from_processed_frame(df_codes, canonical_stmt, int(year))
-                except Exception:
-                    codes = []
-                    annual_codes = []
-                cache_dirty = True
-
-            updated_files[file_key] = {
-                "signature": signature,
-                "statement": canonical_stmt,
-                "year": int(year),
-                "codes": codes,
-                "annual_codes": annual_codes,
-            }
-
-            if int(start_year) <= int(year) <= int(end_year):
-                codes_to_record = annual_codes if annual_only else codes
-                for cd in codes_to_record:
-                    presence[(int(cd), int(year))].add(canonical_stmt)
-
-        if set(updated_files.keys()) != set(cached_files.keys()):
-            cache_dirty = True
-
-        if cache_dirty:
-            self._write_cached_json(
-                self.processed_presence_cache_path,
-                {
-                    "generated_at": datetime.now().replace(microsecond=0).isoformat(),
-                    "files": updated_files,
-                },
-            )
-
-        return dict(presence)
-
-    def _scan_processed_annual_statement_presence(
-        self,
-        start_year: int,
-        end_year: int,
-    ) -> dict[tuple[int, int], set[str]]:
-        return self._scan_processed_statement_presence(
-            start_year,
-            end_year,
-            annual_only=True,
-        )
-
     def _estimate_throughput_per_hour(self) -> dict[str, Any]:
         if not self.db_path.exists():
             return {"per_hour": None, "sample_size": 0, "confidence": "low"}
@@ -782,27 +557,13 @@ class IntelligentSelectorService:
                 return cached
 
         years = list(range(start, end + 1))
-        processed_signature = self._processed_files_signature(start, end)
 
+        # Coverage counts only imported database rows; extracted CSVs are no longer kept (#722).
         active_universe = self._load_active_universe()
-        statement_presence = self._load_statement_presence(start, end)
-        annual_statement_presence = self._load_annual_statement_presence(start, end)
-        raw_presence = self._scan_processed_statement_presence(start, end)
-        raw_annual_presence = self._scan_processed_annual_statement_presence(start, end)
+        combined_presence = self._load_statement_presence(start, end)
+        combined_annual_presence = self._load_annual_statement_presence(start, end)
         local_spans = self._load_local_year_span()
         required = set(self.REQUIRED_PACKAGE_STATEMENTS)
-
-        combined_presence: dict[tuple[int, int], set[str]] = defaultdict(set)
-        for key, values in statement_presence.items():
-            combined_presence[key].update(values)
-        for key, values in raw_presence.items():
-            combined_presence[key].update(values)
-
-        combined_annual_presence: dict[tuple[int, int], set[str]] = defaultdict(set)
-        for key, values in annual_statement_presence.items():
-            combined_annual_presence[key].update(values)
-        for key, values in raw_annual_presence.items():
-            combined_annual_presence[key].update(values)
 
         total_companies = len(active_universe)
         per_year_buckets = {
@@ -814,12 +575,6 @@ class IntelligentSelectorService:
             }
             for year in years
         }
-
-        # Pre-index raw_presence by cd_cvm to avoid O(n×m) scan inside the loop.
-        raw_years_by_cd: dict[int, list[int]] = defaultdict(list)
-        for (raw_cd, raw_year), raw_stmts in raw_presence.items():
-            if raw_stmts:
-                raw_years_by_cd[int(raw_cd)].append(int(raw_year))
 
         companies: list[dict[str, Any]] = []
         leader_completed = 0
@@ -845,9 +600,6 @@ class IntelligentSelectorService:
             leader_completed = max(leader_completed, completed_count)
 
             local_min, local_max = local_spans.get(cd, (None, None))
-            raw_years = raw_years_by_cd.get(cd, [])
-            raw_max = max(raw_years) if raw_years else None
-            est_history_end = max([v for v in (local_max, raw_max) if v is not None], default=None)
             max_completed_year = max(complete_years) if complete_years else None
 
             companies.append(
@@ -856,7 +608,7 @@ class IntelligentSelectorService:
                     "company_name": company_name,
                     "history_start_local": local_min,
                     "history_end_local": local_max,
-                    "estimated_history_end": est_history_end,
+                    "estimated_history_end": local_max,
                     "years_completed": complete_years,
                     "years_missing": missing_years,
                     "completed_years_count": completed_count,
@@ -1043,7 +795,6 @@ class IntelligentSelectorService:
             "start_year": start,
             "end_year": end,
             "required_package": list(self.REQUIRED_PACKAGE_STATEMENTS),
-            "processed_signature": processed_signature,
             "last_success_marker": last_success_marker,
             "global": {
                 "total_cells": global_total,
@@ -1080,13 +831,7 @@ class IntelligentSelectorService:
 
         cache = self._load_market_cache()
         refresh_status = self._load_refresh_status_map()
-        db_presence = self._load_statement_presence(start_year, end_year)
-        raw_presence = self._scan_processed_statement_presence(start_year, end_year)
-        combined_presence: dict[tuple[int, int], set[str]] = defaultdict(set)
-        for key, values in db_presence.items():
-            combined_presence[key].update(values)
-        for key, values in raw_presence.items():
-            combined_presence[key].update(values)
+        combined_presence = self._load_statement_presence(start_year, end_year)
         fetch_budget = {"remaining": self.MAX_ONLINE_FETCH}
         now = datetime.now()
 
