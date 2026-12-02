@@ -46,8 +46,11 @@ Keep detail in the owning contract or dated evidence. Last updated: 2026-12-02.
   ([Schema Versioning](architecture.md#schema-versioning)); modules that still
   create tables lazily are not yet moved into migrations. #723 adds the new
   tables (migration 2) and an import that also writes them behind the Python
-  dev flag `CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES`; nothing reads them yet. The
-  rest is not yet implemented.
+  dev flag `CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES`. #724 makes every financial
+  read use them behind the same flag (migration 3 views, unchanged contracts)
+  and rebuilds the financial marts as the last step of every data update, with
+  or without the flag. Excel export, the job store, the upgrade flow and the
+  cutover are not yet implemented.
 - The [maintenance audit](research/2026-11-16-documentation-architecture-governance-audit.md)
   records the first round (#509-#511). Later CI/refactoring recommendations remain proposals.
 - Canonical company classification delivered (#516, #517-#525): one curated GICS

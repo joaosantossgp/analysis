@@ -139,17 +139,28 @@ implementation.
   survive retries and partial-history imports. QA retains complete input,
   account, year, period, unit, missing-input and reconciliation context.
 - ADR 0012 tables (`financial_values`, `source_observations`, `qa_events` and
-  their reference tables) are written behind a dev flag, not read yet (#723):
+  their reference tables) are written and read behind a dev flag (#723, #724):
   see the additive persistence contract in `docs/data-sources.md`.
 - company metadata is updated in `companies`
 - refresh status is persisted in `company_refresh_status`
 - the schema is versioned by `src/financials/migrations.py`
   ([Schema Versioning](architecture.md#schema-versioning))
+- the last step of every data update (`HeadlessRefreshService.execute`) rebuilds
+  the financial marts (`company_financial_directory_mart`,
+  `company_financial_period_mart`, `company_kpi_account_mart`); the run marks
+  them stale before it writes, so reads use the raw tables until the rebuild,
+  and a failed rebuild is recorded in `financial_mart_builds` and reads keep
+  using the raw tables (#724)
 - Excel export is available in `output/reports/`
 
 **5. Query**
 
 - `src/financials/read_service.py` is the source of truth for the read layer
+- with the dev flag `CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES=1` (source runs
+  only), reads use the ADR 0012 tables with the same contracts: `financial_reports`
+  reads go through `reports_table()` to the view `compat_financial_reports`, QA
+  and provenance are rebuilt from the typed tables, and GICS comes from the
+  `company_classification` view (#724)
 - `apps/api` (FastAPI) is a thin HTTP adapter over `read_service`
 - The desktop app uses the Vite SPA in `apps/desktop-web` and calls the Python
   bridge directly through `desktop/bridge.py`, avoiding an HTTP hop at local
@@ -163,8 +174,9 @@ implementation.
 - **Closed year:** counts as covered only when the complete package exists for
   the annual `YYYY` period; `1Q/2Q/3Q` without an annual period do not count as
   annual coverage
-- **Signal:** imported `financial_reports` rows + local cache. Source files on
-  disk (ZIPs, or CSVs left by older versions) never count as coverage (#722)
+- **Signal:** imported `financial_reports` rows (with the dev flag,
+  `financial_values`) + local cache. Source files on disk (ZIPs, or CSVs left by
+  older versions) never count as coverage (#722)
 
 ### Freshness by financial period
 

@@ -2,7 +2,8 @@
 
 Status: Accepted (2026-12-02). The owner approved the direction and told the
 agent to proceed to implementation in chat on 2026-12-02 (goal #717). Not yet
-implemented beyond the dev-flagged dual write of #723 (see
+implemented beyond the dev-flagged dual write of #723, the dev-flagged reads and
+the marts rebuilt by every data update of #724 (see
 [Implementation notes](#implementation-notes)). The removal of the withdrawn
 entity-registry code is still open (see "Removed"). It complements
 [ADR 0007](0007-local-analytical-storage.md) and
@@ -412,6 +413,104 @@ the real files (2022-2026 consolidated BPA/BPP/DRE/DFC, 2,489,434 `ULTIMO` rows)
   the 250,782 `financial_value_inputs` rows belong to lines with
   `ACCOUNT_IDENTITY_AMBIGUOUS`: each unavailable cell of such a line lists all
   of the line's observations, as its lineage record does today.
+
+**2026-12-02, #724.** Behind the same dev flag every financial read uses the new
+tables, with unchanged bridge, API and DTO contracts; marts are rebuilt at the
+end of every data update, with or without the flag. Decisions:
+
+- **One switch, compatibility views.** Migration 3 adds the view
+  `compat_financial_reports`: `financial_values` in the columns, labels (`1Q25`,
+  `2024`) and `QA_CONFLICT` flag of `financial_reports`. `reports_table()` names
+  the source of every `financial_reports` read; the readers keep their SQL. Account
+  and company columns are scalar subqueries, not joins: SQLite kept both left
+  joins even when a query used none of their columns (EXPLAIN QUERY PLAN), while
+  an unused subquery costs nothing. A per-connection `TEMP` view shadowing
+  `financial_reports` would have needed no reader change, but it hides which
+  table a statement reads and makes every writer qualify `main.`; it was not
+  used. The cutover can inline the view or keep it.
+- **QA, provenance and evidence years are rebuilt in Python, not in views.**
+  SQLite's `json_object` drops digits of REAL values (`0.30000000000000004`
+  becomes `0.3`), and observation identity needs `generate_line_id_base` and
+  `observation_unit`. `financial_tables.read_*` rebuild the same dicts.
+- **QA order.** Reads return QA in `qa_logs` id order, which is the order an
+  import produced the events. Migration 3 adds `qa_event_periods.import_position`
+  (the row's index in its import); reads order by `import_run_id, import_position`.
+  Rows written before migration 3 have none and read in event order: re-import
+  them.
+- **Observation payload key order is not kept.** Today it follows the column
+  order of the first CSV member an import read (`DT_INI_EXERC` comes after
+  `ORDEM_EXERC` when that was a DRE/DFC file, last otherwise). Reads rebuild the
+  BPA-first order; content is equal. The statement screen does not depend on it;
+  the hidden `source_observations` export sheet takes its column order from it,
+  so #725 should give that sheet an explicit column list.
+- **`CNPJ_CIA` comes from `companies.cnpj`.** Observations do not store it
+  (#723). With the flag, the import fills `companies.cnpj` from the published
+  CNPJ when it is empty, and refuses an import whose CSV prints another CNPJ than
+  `companies` holds or one that does not print back as `00.000.000/0000-00`.
+- **Cells with no lineage record stay out of lineage outputs** (decided here, as
+  #723 asked): a lineage record exists exactly when `financial_values.unit` is
+  set. Statement matrices take their `quality_evidence` years from that, without
+  building the records (`get_lineage_years`; also faster with the flag off).
+- **Ambiguous cells keep their own inputs.** Pointing them at their
+  `ACCOUNT_IDENTITY_AMBIGUOUS` event would keep reads equal (both lists are all
+  the line's observations) but needs a new column, a writer change and a second
+  read path, to save about 3 MB of 34 MB on the 12-company sample. Not done.
+- **Classification.** Migration 3 adds the view `company_classification` (user
+  edit over curated row, GICS path from `gics_sub_industries`, origin null until
+  the curated dataset is loaded, as on `companies` today) and creates the two
+  classification tables it reads. The curated sync loads `gics_sub_industries`
+  from `data/reference/gics_structure.csv`. Because the tables now exist in every
+  database, `has_curated_layer` means "the dataset was loaded or an edit was
+  saved", which is what table existence meant before. With the flag, GICS reads
+  use the view through `company_classification_sql()`. One difference by design:
+  the single-company catalog bootstrap writes manual-mapping GICS labels to
+  `companies` without materializing the curated one; the view shows the curated
+  one at once, `companies` only after the next start-up sync.
+- **`coverage_rank` is not moved to a mart.** No code writes it, and it is null
+  in every row of the dev database (287 companies) and of both samples; flag-on
+  reads read null, so there is nothing to derive into the directory mart. The
+  cutover drops it.
+- **Marts at the end of every data update.** `HeadlessRefreshService.execute`
+  marks the marts stale before writing and ends with a full rebuild in one
+  transaction (`refresh_financial_marts`); every path (data update, retry,
+  single-company job, scripts) goes through it. Full, not per company: a run that
+  dies after writing leaves the marts stale, and the next run's full rebuild
+  repairs them without any bookkeeping. `financial_mart_builds.source_table`
+  records the source; reads use a mart only after a successful build from the
+  source they read. A failed rebuild rolls back, records each mart `failed` with
+  its error, logs `refresh-marts` and adds a line to the update log; reads keep
+  using the raw tables.
+- **Pre-existing mart difference, fixed.** The period mart left out periods whose
+  every cell is unavailable, so with marts a year read raw disappeared from
+  available years, `get_company_years_map` and `readable_years_count`. Marts were
+  never built by the app, so no screen showed it. The period mart now keeps those
+  periods (not complete, no statement flags).
+- **Cost of the view, measured** (500 companies, 2,626,508 cells, offline from
+  kept ZIPs, median of 5 runs). A one-company read takes 0.8-3.4 ms instead of
+  0.3-0.9 ms: the index `(cd_cvm, basis, fiscal_year, period)` narrows only by
+  company, since reads do not name a basis. Scans of every company that keep
+  annual periods compute the `1Q25`/`2024` label on each row: 175 to 716 ms,
+  189 to 1,118 ms, 603 to 1,916 ms. With marts built, the directory read is
+  1.1 s instead of 0.9 s; without them, 8.1 s instead of 1.0 s. Accepted for a
+  dev flag; when the cutover inlines the view, readers should filter
+  `period = 'FY'` instead of comparing labels. The one read that joined
+  `financial_reports` with `LEFT JOIN` (top-viewed companies) made SQLite
+  materialize the whole view (3.1 s); it now counts with a correlated subquery
+  (0.02 s; 0.01 s instead of 1.7 s with the flag off).
+- **Mart rebuild time.** A full rebuild took 3.3 s from `financial_reports` and
+  9.8 s from the view on the 500-company sample, so about 2.9 s and 8.6 s for
+  436 companies. It holds the write lock for that long: a concurrent company
+  import waits `busy_timeout` (5 s) and then retries through the scraper's
+  database-error retry.
+- **Sample, not a budget.** `scripts/diagnostics/compare_financial_reads.py`
+  reads every public financial output four ways (flag off/on, raw/marts) and
+  diffs it against flag off with raw reads: 0 differences on the Vale 2024
+  fixture (pytest), on 12 companies including 3 banks (494 reads per mode), and
+  on 500 companies (40 companies' per-company reads, every global read; 1,558
+  reads per mode). The 12-company database has 17,259 unavailable cells, 1,636
+  of them with no lineage record (in all 12 companies), and 1,179
+  `ACCOUNT_IDENTITY_AMBIGUOUS` events. One company of 501 (cd_cvm 24228)
+  imports nothing with or without the flag ("No supported statements found").
 
 ## Alternatives considered
 
