@@ -598,7 +598,7 @@ does not show or toggle it. The `ships:release` ticket removes it.
 
 | Variable | Gates | Issue |
 |---|---|---|
-| `CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES=1` | The CVM import also writes the [ADR 0012](decisions/0012-financial-database-redesign.md) tables in the same transaction (dual write), and every financial read uses them: statements, QA, KPIs, directory, sectors, coverage, health and refresh selection read `compat_financial_reports` and the typed tables, and GICS comes from the `company_classification` view. Only companies imported with the flag on have rows there. Check the tables with `python scripts/diagnostics/compare_financial_tables.py <db>` and the reads with `python scripts/diagnostics/compare_financial_reads.py <copy of a data root>` (rebuilds its marts) | #723, #724 |
+| `CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES=1` | The CVM import also writes the [ADR 0012](decisions/0012-financial-database-redesign.md) tables in the same transaction (dual write), and every financial read uses them: statements, QA, KPIs, directory, sectors, coverage, health and refresh selection read `compat_financial_reports` and the typed tables, and GICS comes from the `company_classification` view. Only companies imported with the flag on have rows there. Check the tables with `python scripts/diagnostics/compare_financial_tables.py <db>` and the reads with `python scripts/diagnostics/compare_financial_reads.py <copy of a data root>` (rebuilds its marts). Data update runs, worker jobs and per-company status use `data_update_runs`, `data_update_jobs` and `company_data_status` instead of `refresh_jobs.json`, `refresh_jobs` and `company_refresh_status`; the dev panel's "Reset jobs" and "Simulate" use them too | #723, #724, #726 |
 
 ### Dev data actions
 

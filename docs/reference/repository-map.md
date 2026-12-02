@@ -177,4 +177,5 @@ Do not copy commands from historical plans.
 | `src/financials/excel_exporter.py` | Financial workbook auditability |
 | `src/financials/migrations.py` | Schema of every installed `cvm_financials.db`; append a migration, never edit an applied one ([Schema Versioning](../architecture.md#schema-versioning)) |
 | `src/financials/financial_tables.py` | Writes the ADR 0012 tables beside the current ones and, behind a [Python dev flag](../dev-runtime-and-data-paths.md#python-dev-flags), reads them (`reports_table()`, QA and provenance rebuilds) (#723, #724) |
+| `src/refresh/data_update_store.py` | Behind the same flag, the one data update store: worker queue (`DataUpdateJobRepository`), batch runs (`BatchRunStore`), per-company status and ignore flags, and the read switches `refresh_status_table()` / `refresh_jobs_table()` (#726) |
 | `apps/api/`, `railway.toml` | HTTP API/deploy surface; still active |

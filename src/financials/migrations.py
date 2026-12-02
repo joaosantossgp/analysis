@@ -491,6 +491,7 @@ _DATA_UPDATE_STORE = (
     ) STRICT""",
     f"CREATE UNIQUE INDEX idx_data_update_jobs_active_company ON data_update_jobs (cd_cvm) WHERE {_JOB_ACTIVE}",
     "CREATE INDEX idx_data_update_jobs_state ON data_update_jobs (state, id)",
+    "CREATE INDEX idx_data_update_jobs_company ON data_update_jobs (cd_cvm, state)",  # the status view's lookup
     """CREATE TABLE data_update_run_log (
         run_id   INTEGER NOT NULL REFERENCES data_update_runs (id) ON DELETE CASCADE,
         position INTEGER NOT NULL,

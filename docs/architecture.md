@@ -72,6 +72,22 @@ stale in its own transaction. `CVMQueryLayer` uses a mart only when `financial_m
 last build succeeded from the current `reports_table()`; any other state reads
 the raw tables. `invalidate_read_caches()` clears that check.
 
+Data update state has one store behind the same dev flag (#726,
+`src/refresh/data_update_store.py`). Two features share it. A batch run
+(`BatchRefreshJobManager`: one thread over many companies, cancellable) keeps
+its live state in memory and saves it to `data_update_runs` and
+`data_update_run_log` instead of `refresh_jobs.json`. The persistent worker
+queue is `data_update_jobs`: `open_job_repository()` returns
+`DataUpdateJobRepository` instead of `RefreshJobRepository`, with the same
+claim, FIFO, one-active-job and lease rules. Each single-company request is a
+`company` run with one job, and its public job id is the run id. Per-company
+results and ignore flags go to `company_data_status`. Readers name
+`refresh_status_table()` and `refresh_jobs_table()`: with the flag on, the
+migration-4 views `compat_company_refresh_status` and `compat_refresh_jobs`
+present the new tables in the old columns. The HTTP adapter's batch runs stay
+in that process's memory. The trace of the old stores is in the ADR 0012 #726
+note.
+
 `apps/desktop-web/src/routes/CoveragePage.tsx` owns universe selection,
 navigation and composition inside Companies at `/empresas/coverage` and its
 subsections. Components under `apps/desktop-web/src/components/coverage/` own
@@ -211,7 +227,11 @@ instead of silently falling back to remote services.
   adds the views `compat_financial_reports` and `company_classification`, creates
   the classification tables the view needs (`classification.py` still creates
   them at first use too) and adds `qa_event_periods.import_position`;
-  dev-flagged reads use them.
+  dev-flagged reads use them. Migration 4 (`data_update_store`, #726) adds the
+  job store tables and their compatibility views and rebuilds
+  `data_update_runs`, because SQLite cannot alter a CHECK. A migration that
+  rebuilds a table other tables reference runs with foreign keys off and checks
+  those tables after (`_REBUILT_PARENTS`).
   `init_db_tables` runs `migrate_schema`, which applies each pending migration
   in one transaction and records it in `schema_migrations` and
   `PRAGMA user_version`.

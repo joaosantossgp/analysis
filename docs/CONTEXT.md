@@ -142,7 +142,11 @@ implementation.
   their reference tables) are written and read behind a dev flag (#723, #724):
   see the additive persistence contract in `docs/data-sources.md`.
 - company metadata is updated in `companies`
-- refresh status is persisted in `company_refresh_status`
+- refresh status is persisted in `company_refresh_status`, worker jobs in
+  `refresh_jobs` and desktop batch runs in `<data root>/refresh_jobs.json`;
+  with the dev flag, in `company_data_status`, `data_update_jobs` and
+  `data_update_runs` instead, and a failed company import is recorded as an
+  `error` run (#726)
 - the schema is versioned by `src/financials/migrations.py`
   ([Schema Versioning](architecture.md#schema-versioning))
 - the last step of every data update (`HeadlessRefreshService.execute`) rebuilds
@@ -242,8 +246,8 @@ Setup and run commands live in `docs/development.md`.
 |---------|-----------|
 | No data in the app | Check that `financial_reports` has rows and that the selected company/years were processed |
 | Company missing | Check that the `CD_CVM` was processed successfully |
-| SQL error in the updater | Inspect `output/logs/refresh_runs.jsonl` and confirm SQLite is not locked |
-| List repeats the same companies | Check that `last_success_at` is being updated in `company_refresh_status` |
+| SQL error in the updater | Inspect `output/logs/refresh_runs.jsonl` (also written with the dev flag) and confirm SQLite is not locked |
+| List repeats the same companies | Check that `last_success_at` is being updated in `company_refresh_status` (`company_data_status` with the dev flag) |
 | ETA does not appear | Expected while there are few throughput samples |
 | Coverage numbers are stale | Force a ranking refresh and check the local cache |
 | Market widgets are empty | Check yfinance availability and the ticker mapping |

@@ -222,3 +222,25 @@ def test_a_database_rebuild_restores_the_ignore_flags_it_read(tmp_path, flag_on)
     assert _rows(new, "SELECT count(*) FROM company_refresh_status") == [(0,)]
     old.dispose()
     new.dispose()
+
+
+def test_dev_job_tools_use_the_new_store(tmp_path, flag_on, monkeypatch):
+    from desktop.bridge import CVMBridge
+    from src.financials.read_service import CVMReadService
+
+    settings = build_settings(project_root=tmp_path)
+    settings.paths.db_path.parent.mkdir(parents=True)
+    bridge = CVMBridge()
+    bridge._service = CVMReadService(settings=settings)
+    init_db_tables(bridge._service.engine)
+
+    simulated = bridge.dev_simulate_refresh({"mode": "fail"})
+    raw = bridge.dev_get_raw_state({})
+
+    assert simulated["ok"] and simulated["job_id"].isdigit()
+    assert [(job["id"], job["cd_cvm"], job["state"], job["error_message"]) for job in raw["refresh_jobs"]] == [
+        (simulated["job_id"], 99999999, "error", "[dev_simulate] Simulated failure")]
+    assert bridge.dev_reset_jobs({}) == {"ok": True}
+    assert bridge.dev_get_raw_state({})["refresh_jobs"] == []
+    assert _rows(bridge._service.engine, "SELECT count(*) FROM refresh_jobs") == [(0,)]
+    bridge._service.engine.dispose()

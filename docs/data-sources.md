@@ -140,7 +140,10 @@ The additive persistence contract is:
   `data/reference/gics_structure.csv`). Only companies imported with the flag on
   have rows in them. `scripts/diagnostics/compare_financial_tables.py` checks
   the tables against the ones above; `compare_financial_reads.py` checks every
-  public read with the flag off and on.
+  public read with the flag off and on. With the same flag, data update state
+  (operations class) lives in `data_update_runs`, `data_update_jobs`,
+  `data_update_run_log` and `company_data_status` (migration 4, #726), and an
+  import that rolls back leaves one `error` run.
 
 All three are written with the financial rows in one transaction. Failed writes
 roll back; repeated imports preserve source identity and other years' QA.

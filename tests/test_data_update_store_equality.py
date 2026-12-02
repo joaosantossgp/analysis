@@ -202,8 +202,10 @@ class World:
         svc = bridge._svc()
         svc.invalidate_read_caches()
         bridge._clear_data_coverage_cache()
+        jobs = bridge.get_refresh_status({})
+        assert "items" in jobs, jobs.get("error")
         return {
-            "get_refresh_status": _sorted(_plain(bridge.get_refresh_status({}))["items"]),
+            "get_refresh_status": _sorted(_plain(jobs)["items"]),
             "get_refresh_status.job": {label: _plain(bridge.get_refresh_status({"job_id": job_id}))
                                        for label, job_id in job_ids.items()},
             "list_refresh_status": _plain([item.to_dict() for item in svc.list_refresh_status()]),
