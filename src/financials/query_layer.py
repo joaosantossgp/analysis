@@ -1013,15 +1013,15 @@ class CVMQueryLayer:
                 COALESCE(c.ticker_b3, '') AS ticker_b3,
                 c.setor_cvm,
                 {self._canonical_sector_sql()} AS sector_name,
-                COALESCE(COUNT(fr."CD_CVM"), 0) AS total_rows,
-                CASE WHEN COUNT(fr."CD_CVM") > 0 THEN 1 ELSE 0 END AS has_financial_data,
+                -- Correlated, not a LEFT JOIN + GROUP BY: SQLite materializes a whole view on the
+                -- right of a LEFT JOIN (compat_financial_reports, #724). Same one row per company.
+                (SELECT COUNT(*) FROM {reports_table()} fr WHERE fr."CD_CVM" = c.cd_cvm) AS total_rows,
+                CASE WHEN EXISTS (SELECT 1 FROM {reports_table()} fr WHERE fr."CD_CVM" = c.cd_cvm)
+                     THEN 1 ELSE 0 END AS has_financial_data,
                 {self._coverage_rank_sql()} AS coverage_rank,
                 COALESCE(cv.view_count, 0) AS view_count
             FROM companies c
-            LEFT JOIN {reports_table()} fr ON fr."CD_CVM" = c.cd_cvm
             LEFT JOIN company_views cv ON cv.cd_cvm = c.cd_cvm
-            GROUP BY c.cd_cvm, c.company_name, c.ticker_b3,
-                     c.setor_cvm, {self._coverage_rank_sql()}, cv.view_count
             ORDER BY
                 COALESCE(cv.view_count, 0) DESC,
                 CASE WHEN {self._coverage_rank_sql()} IS NULL THEN 1 ELSE 0 END ASC,
