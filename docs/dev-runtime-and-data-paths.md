@@ -588,6 +588,18 @@ owner reach it in the meantime.
   `import.meta.env.DEV` is false, so a production build has no flag state or
   flag UI, and the gated feature stays unreachable.
 
+#### Python dev flags
+
+The flags above live in the UI and cannot reach Python code such as an import.
+A Python dev flag is an environment variable that is read only when the app or
+script runs from source (`sys.frozen` is false), so the packaged app ignores
+it. Set it in the shell before starting dev mode or a script; the dev panel
+does not show or toggle it. The `ships:release` ticket removes it.
+
+| Variable | Gates | Issue |
+|---|---|---|
+| `CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES=1` | The CVM import also writes the [ADR 0012](decisions/0012-financial-database-redesign.md) tables in the same transaction (dual write); nothing reads them. Check them with `python scripts/diagnostics/compare_financial_tables.py <db>` | #723 |
+
 ### Dev data actions
 
 The "Fresh start" row and the "Dev data" fold reset dev data to test the

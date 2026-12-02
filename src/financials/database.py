@@ -11,6 +11,7 @@ from sqlalchemy.exc import OperationalError
 
 from src.companies.gics_manual_mapping import resolve_gics_classification
 from src.energy_kpi.schema import get_energy_kpi_engine
+from src.financials.financial_tables import new_tables_enabled, write_financial_tables
 from src.financials.migrations import migrate_schema
 from src.platform.db import create_sqlite_engine
 
@@ -322,11 +323,14 @@ class CVMDatabase:
                             processed_reports: dict, qa_logs: list,
                             setor_cvm: str | None = None,
                             ticker_b3: str | None = None,
-                            cnpj: str | None = None):
+                            cnpj: str | None = None,
+                            source_files: dict | None = None):
         """
         Melts wide dataframes into long format and inserts them into the database.
         Replace only imported statement-years, preserving source observations.
         Financial rows, lineage and QA are committed in one transaction.
+        With the dev flag on, the ADR 0012 tables are written in the same transaction;
+        ``source_files`` then maps each CSV member to its ZIP provenance.
         """
         with self._engine.begin() as conn:
             # 0. Persistir metadados na tabela companies
@@ -421,6 +425,11 @@ class CVMDatabase:
                     ]
                     df_to_insert = df_qa[[c for c in db_schema_cols if c in df_qa.columns]]
                     self._to_sql_with_retry('qa_logs', df_to_insert, conn)
+
+            # 2b. Dev flag (#723): ADR 0012 tables beside the current ones; nothing reads them yet.
+            if new_tables_enabled():
+                write_financial_tables(conn, int(cvm_code), processed_reports, qa_logs or [], scopes=sorted(scopes),
+                                       source_files=source_files or {}, imported_at=imported_at)
 
             # 3. Melt and Insert Financial Reports
             all_long_dfs = []

@@ -124,6 +124,16 @@ The additive persistence contract is:
   observation is returned as `evidence_status: missing`. Events written before
   #583 embed full `source_inputs` and are read as they are until the company is
   refreshed. Existing scalar QA columns remain compatible with older readers.
+- [ADR 0012](decisions/0012-financial-database-redesign.md) tables
+  (`source_files`, `accounts`, `source_observations`, `financial_values`,
+  `financial_value_inputs`, `qa_events`, `qa_event_periods`, `qa_event_inputs`,
+  `data_update_runs`): written behind a dev flag, not read yet (#723). Schema
+  migration 2 creates them (and an empty `gics_sub_industries`) in every
+  database; the import fills them in the same transaction only when
+  `CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES=1` is set in a source run, never in
+  the packaged app ([Python dev flags](dev-runtime-and-data-paths.md#python-dev-flags)).
+  `scripts/diagnostics/compare_financial_tables.py` checks them against the
+  tables above.
 
 All three are written with the financial rows in one transaction. Failed writes
 roll back; repeated imports preserve source identity and other years' QA.

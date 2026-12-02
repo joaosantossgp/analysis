@@ -54,14 +54,14 @@ class _FakeFrame:
 def test_startup_keeps_only_the_financial_reports_indexes_reads_use(tmp_path):
     from sqlalchemy import create_engine, text
 
+    from src.financials import migrations
+
     path = tmp_path / "legacy.db"
-    CVMDatabase(str(path))._engine.dispose()
     legacy = create_engine(f"sqlite:///{path}")
     with legacy.begin() as conn:  # indexes created by versions before #586, which had no schema version
+        migrations._baseline(conn)
         conn.execute(text('CREATE INDEX idx_fr_cd_cvm ON financial_reports("CD_CVM")'))
         conn.execute(text('CREATE INDEX idx_fr_cd_conta_period_label ON financial_reports("CD_CONTA", "PERIOD_LABEL")'))
-        conn.execute(text("DROP TABLE schema_migrations"))
-        conn.execute(text("PRAGMA user_version = 0"))
     legacy.dispose()
 
     db = CVMDatabase(str(path))

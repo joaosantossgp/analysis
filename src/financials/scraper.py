@@ -47,6 +47,7 @@ Y2K_PIVOT = 50
 
 import sys
 import os
+import hashlib
 import re
 import time
 import traceback
@@ -71,6 +72,7 @@ from src.financials.utils import (
 )
 from src.financials.standardizer import AccountStandardizer
 from src.financials.database import CVMDatabase
+from src.financials.financial_tables import new_tables_enabled
 from src.financials.periodization import build_statement, is_per_share
 from src.financials.source_cache import AnnualSourceCache
 from src.platform.settings import AppSettings, get_settings
@@ -108,6 +110,9 @@ def _pl():
 
 _RAW_FILE_LOCKS: dict[str, threading.Lock] = {}
 _RAW_FILE_LOCKS_GUARD = threading.Lock()
+# ZIPs this process downloaded: path -> (file signature, UTC time). Other ZIPs have no known download time.
+_DOWNLOADED_AT: dict[str, tuple] = {}
+_ZIP_SHA256: dict[tuple, str] = {}  # (path, file signature) -> hex digest
 
 
 class CVMScraper:
@@ -359,6 +364,8 @@ class CVMScraper:
                         for chunk in response.iter_content(chunk_size=8192):
                             f.write(chunk)
                     os.replace(tmp_zip_path, local_zip_path)
+                    _DOWNLOADED_AT[os.path.abspath(local_zip_path)] = (
+                        AnnualSourceCache.signature(local_zip_path), datetime.now(timezone.utc).isoformat())
                     downloaded = True
                     break
                 except requests.exceptions.RequestException as e:
@@ -711,8 +718,31 @@ class CVMScraper:
             self.setores_map.get(str(cvm)),
             ticker_b3=ticker_b3,
             cnpj=self.cnpjs_map.get(str(cvm)),
+            source_files=self._source_file_records(final) if new_tables_enabled() else None,
         )
         return int(rows_inserted or 0)
+
+    def _source_file_records(self, reports) -> dict[str, dict]:
+        """ZIP provenance of every CSV member behind the reports (ADR 0012 ``source_files``)."""
+        records = {}
+        for member in {obs["SOURCE_FILE"] for df in reports.values() for obs in df.attrs.get("source_observations", [])}:
+            doc, year = member.split("_", 1)[0], member.rsplit("_", 1)[1].removesuffix(".csv")
+            zip_name = f"{doc}_cia_aberta_{year}.zip"
+            path = os.path.abspath(os.path.join(self.raw_dir, zip_name))
+            signature = AnnualSourceCache.signature(path)
+            # shortcut: hashes the ZIP on disk at write time, so a ZIP a concurrent refresh replaced after
+            # this company was read is recorded instead; revisit when the job store owns downloads (#726).
+            if (path, signature) not in _ZIP_SHA256:
+                with open(path, "rb") as handle:
+                    _ZIP_SHA256[(path, signature)] = hashlib.file_digest(handle, "sha256").hexdigest()
+            downloaded = _DOWNLOADED_AT.get(path)
+            records[member] = {
+                "filing_kind": doc.upper(), "fiscal_year": int(year), "zip_name": zip_name,
+                "source_url": f"{self.base_url}/{doc.upper()}/DADOS/{zip_name}",
+                "zip_sha256": _ZIP_SHA256[(path, signature)], "zip_size_bytes": os.path.getsize(path),
+                "downloaded_at": downloaded[1] if downloaded and downloaded[0] == signature else None,
+            }
+        return records
 
     def _remove_extracted_csvs(self) -> None:
         """Delete CSVs that older versions extracted; the kept ZIP is the source evidence (#722)."""

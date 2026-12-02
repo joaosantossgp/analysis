@@ -11,6 +11,9 @@ import pandas as pd
 from src.financials.utils import normalize_account_name
 
 _QUARTER_END_DAYS = {3: 31, 6: 30, 9: 30, 12: 31}
+# Every periodization QA event carries this action; the ADR 0012 tables derive it instead of storing it.
+QA_ACTION = ("Review the original filing and required period inputs; refresh explicitly after resolving "
+             "source comparability.")
 
 
 def _clean_observation_value(value):
@@ -167,7 +170,7 @@ def build_statement(frame: pd.DataFrame, statement: str, tolerance: float) -> tu
                 description=first.get("DS_CONTA"), year=year, period=period,
                 # Observations are stored once in financial_source_observations; QA reads resolve ids (#583).
                 unit=first["UNIT"], source_ids=[s["observation_id"] for s in inputs],
-                action="Review the original filing and required period inputs; refresh explicitly after resolving source comparability.",
+                action=QA_ACTION,
                 **details,
             ))
 

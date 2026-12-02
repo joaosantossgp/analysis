@@ -79,7 +79,9 @@ def test_an_existing_database_is_adopted_without_data_change(tmp_path):
     try:
         init_db_tables(engine)
 
-        assert _dump(engine) == before
+        after = _dump(engine)
+        assert {table: after[table] for table in before} == before
+        assert not any(after[table] for table in after.keys() - before.keys())  # later migrations add empty tables
         assert _version(engine) == LATEST_VERSION
         assert _applied(engine)[0] == (1, "baseline")
     finally:
@@ -152,7 +154,7 @@ def test_health_reports_a_database_newer_than_the_app(tmp_path):
 
 
 # Files that still create or alter cvm_financials.db tables outside src/financials/migrations.py,
-# with their statement count. Remaining for #723: this list may only shrink.
+# with their statement count. Left for a later slice of #717: this list may only shrink.
 _LEGACY_DDL = {
     "desktop/app.py": 1,  # app_settings, before a background read
     "scripts/release/publication_decision.py": 1,  # the words in a comment, not DDL
