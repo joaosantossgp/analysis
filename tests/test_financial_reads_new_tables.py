@@ -123,8 +123,10 @@ def test_workbooks_with_a_model_and_a_mapping_override_are_equal_with_the_flag_o
     assert "manual override" not in str(full["mapping_audit"]["rows"])
 
 
-def test_flag_on_reads_never_touch_the_current_tables(vale, monkeypatch):
-    """Emptying the current tables changes nothing a flag-on read returns: no reader was left on them."""
+@pytest.mark.parametrize("imported", ["vale", "vale_model"])
+def test_flag_on_reads_never_touch_the_current_tables(imported, request, monkeypatch):
+    """Emptying the current tables changes nothing a flag-on read or workbook returns: no reader was left on them."""
+    vale = request.getfixturevalue(imported)
     engine = vale.db._engine
     sync_curated_classification(engine)
     monkeypatch.setenv(NEW_TABLES_FLAG, "1")
@@ -145,6 +147,7 @@ def test_flag_on_reads_never_touch_the_current_tables(vale, monkeypatch):
     assert {name: _first_difference(before[name], after[name]) for name in before if before[name] != after[name]} == {}
     assert before["4170.DRE.matrix.exclude_conflicts=False"]["table"]["rows"]
     assert before["4170.DRE.qa"]
+    assert all("sheets" in before[f"4170.workbook.{name}"] for name in ("full", "full_history", "DFC", "override"))
 
 
 def test_flag_on_reads_follow_the_classification_view(vale, monkeypatch):
