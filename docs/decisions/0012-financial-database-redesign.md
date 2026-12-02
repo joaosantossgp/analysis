@@ -1,0 +1,401 @@
+# 0012: Financial database redesign
+
+Status: Proposed (2026-12-02). Direction approved by the owner in chat on
+2026-12-02 (goal #717); this record needs the owner's approval before any code
+changes. It complements [ADR 0007](0007-local-analytical-storage.md) and
+[ADR 0008](0008-database-alignment-before-app-development.md); it does not
+replace them.
+
+## Context
+
+`cvm_financials.db` grew table by table. Measured on 2026-12-02 (`main` at
+`4a14a5d`, packaged data root, 436 companies with statements, 2022-2026):
+
+| Fact | Evidence |
+|---|---|
+| The database is 5.4 GB for 2.37M financial rows | `db/cvm_financials.db`; source ZIPs are 203 MB, extracted CSVs 981 MB |
+| About 75% of it is JSON text | Average payload per row: `financial_source_observations.payload_json` 803 bytes, `financial_value_lineage.payload_json` 473 bytes, `qa_logs.DETAILS_JSON` 1,364 bytes (dev database, 50,000-row samples) |
+| Typed columns store the same source observations in about a fifth of the space | 200,000-row sample: 224 MB as stored today, 47 MB with typed columns, integer keys and two small dictionaries |
+| Unit, filing version and consolidated/individual basis are not columns | `financial_reports` has 13 columns; these three exist only inside JSON |
+| The key cannot hold consolidated and individual together | `UNIQUE(CD_CVM, STATEMENT_TYPE, PERIOD_LABEL, LINE_ID_BASE)` |
+| Relationships are not declared | 5 of 29 tables declare a foreign key; none of the four financial tables does |
+| The same fact is stored many times | Company name on every `financial_reports`, `qa_logs`, `refresh_jobs` and `company_refresh_status` row; GICS names on every `companies` row and again via `company_classification_curated` |
+| QA is multiplied by period | 84% of QA events are `ACCOUNT_IDENTITY_AMBIGUOUS`, about 20 per account (one per period), each repeating the same source id list |
+| 72% of lineage rows say only "reported" | They point one-to-one at a source observation |
+| Marts are never built by the app | `financial_mart_builds` has 0 rows in the dev and packaged databases; only `scripts/data/rebuild_cvm_financial_marts.py` builds them, so every read uses the raw-table fallback in `query_layer.py` |
+| There is no schema version | `CREATE TABLE IF NOT EXISTS` plus 9 ad hoc `ALTER TABLE`; `PRAGMA user_version` is never written |
+| Two engine factories set different pragmas | `src/platform/db.py` and `CVMDatabase._build_engine`; writes end up with `synchronous = OFF` (#716) |
+| Data update jobs live in two stores | `refresh_jobs` table and `refresh_jobs.json`; live progress is also copied into `company_refresh_status` |
+| Naming is mixed | Uppercase CVM-style columns in two tables, lowercase elsewhere; `company_id` and `cd_cvm` for the same key; Portuguese and English column names |
+
+Not measured: read latency, and per-table size from SQLite itself (`dbstat` is
+not available in the bundled SQLite; sizes above come from average row payload).
+
+## Decision
+
+Rebuild `cvm_financials.db` on one standard. SQLite stays. Owner decisions of
+2026-12-02:
+
+- **Scope:** the financial database first. `energy_kpis.db` is aligned to the
+  same rules in a later goal.
+- **Raw files:** keep the source ZIPs in `input/raw`; delete extracted CSVs
+  after a successful import.
+- **News:** remove `news.db` and the retained News backend.
+- **Upgrade:** CVM data is downloaded again into the new format. Analyst work is
+  converted and preserved.
+- **Size:** no storage budget is an acceptance criterion of this work. The
+  owner evaluates size as data is added. The ADR 0007 guardrail script stays as
+  it is.
+
+### Rules
+
+1. **One owner per fact.** A value is stored in exactly one table. Other tables
+   reference it by key. Anything derived is either a view or a rebuildable mart.
+2. **Declared relationships.** Every reference is a foreign key, enforced
+   (`PRAGMA foreign_keys = ON` on every connection).
+3. **Typed columns for anything a query filters, joins, labels or audits.** JSON
+   is allowed only for free-form settings (`app_settings.value`,
+   `coverage_universes.assumptions_json`, mart build metadata).
+4. **One naming standard.** Lowercase `snake_case`, English, plural table
+   names (the current majority). The company key is always `cd_cvm`. CVM terms
+   stay only where they are the published identifier (`cd_cvm`, `cd_conta`).
+5. **One type standard.** `STRICT` tables. Dates are ISO `YYYY-MM-DD` text;
+   timestamps are UTC ISO-8601 text; booleans are `INTEGER` 0/1 with a `CHECK`;
+   enumerations are text with a `CHECK`; surrogate keys are `INTEGER PRIMARY KEY`.
+6. **Every table belongs to one class** (below), which fixes who may write it
+   and whether a data update may delete it.
+7. **One engine factory** sets the pragmas: `journal_mode = WAL`,
+   `synchronous = NORMAL`, `foreign_keys = ON`, `busy_timeout = 5000`.
+8. **Versioned schema.** `PRAGMA user_version` plus ordered, forward-only
+   migrations recorded in `schema_migrations`. No `CREATE TABLE IF NOT EXISTS`
+   or `ALTER TABLE` outside a migration.
+
+### Table classes
+
+| Class | Written by | A data update may replace it | Source class (`data-sources.md`) |
+|---|---|---|---|
+| Reference | Catalog refresh, bundled datasets | Yes, by key | Official reported, curated |
+| Evidence | CVM import | Append only; never rewritten | Official reported |
+| Analytical | CVM import | Yes, per company and statement-year, in one transaction | Calculated |
+| Market | Explicit market refresh | Yes, by key | External/unofficial |
+| Analyst work | The analyst, through the app | Never | User |
+| Operations | The app | Yes | App state |
+| Mart | Rebuild at the end of a data update | Always rebuildable | Calculated |
+
+### Target schema
+
+`PK` primary key, `FK` foreign key, `UQ` unique. Columns not listed keep their
+current name and meaning.
+
+#### Reference
+
+**`companies`**: official CVM registry only.
+
+| Column | Type | Notes |
+|---|---|---|
+| `cd_cvm` | INTEGER PK | |
+| `legal_name` | TEXT NOT NULL | was `company_name` |
+| `trade_name` | TEXT | was `nome_comercial` |
+| `cnpj` | TEXT | |
+| `cvm_sector` | TEXT | was `setor_cvm`; published label |
+| `company_type` | TEXT NOT NULL | `CHECK` on the known types |
+| `ticker_b3` | TEXT | |
+| `is_active` | INTEGER NOT NULL | 0/1 |
+| `registry_updated_at` | TEXT NOT NULL | was `updated_at` |
+
+Removed from `companies`: the six `gics_*` columns and
+`classification_origin` (owned by the classification tables, read through the
+`company_classification` view), and `coverage_rank` (derived; moves to
+`company_directory_mart`).
+
+**`gics_sub_industries`**: loaded from `data/reference/gics_structure.csv`.
+`code` TEXT PK, `name`, `industry_code`, `industry_name`,
+`industry_group_code`, `industry_group_name`, `sector_code`, `sector_name`,
+`sector_slug`, `gics_version`.
+
+**`company_classification_curated`** and **`company_classification_user`**:
+unchanged columns; add FK `cd_cvm -> companies`, FK `sub_industry_code ->
+gics_sub_industries`. The user table is analyst work.
+
+**`company_classification`** (view): one row per company with the effective
+sub-industry (`user` over `curated`), its origin, and the GICS names joined
+from `gics_sub_industries`. Replaces the copies on `companies`.
+
+**`company_b3_classification`**: unchanged columns; add FK `cd_cvm`.
+
+**`source_files`**: one row per CVM CSV member imported.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | INTEGER PK | |
+| `filing_kind` | TEXT NOT NULL | `DFP` or `ITR` |
+| `fiscal_year` | INTEGER NOT NULL | |
+| `member_name` | TEXT NOT NULL | e.g. `dfp_cia_aberta_BPA_con_2024.csv` |
+| `zip_name` | TEXT NOT NULL | file kept in `input/raw` |
+| `source_url` | TEXT NOT NULL | |
+| `zip_sha256` | TEXT NOT NULL | |
+| `zip_size_bytes` | INTEGER NOT NULL | |
+| `downloaded_at` | TEXT NOT NULL | when known; otherwise the import time, flagged by `downloaded_at_is_import_time` |
+| `downloaded_at_is_import_time` | INTEGER NOT NULL | 0/1 |
+
+`UQ(member_name, zip_sha256)`: a re-published file is a new row.
+
+**`accounts`**: published account identities, shared by all companies.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | INTEGER PK | |
+| `statement` | TEXT NOT NULL | `BPA`, `BPP`, `DRE`, `DFC` |
+| `cd_conta` | TEXT NOT NULL | as published |
+| `description` | TEXT NOT NULL | `DS_CONTA` as published |
+| `description_norm` | TEXT NOT NULL | `DS_CONTA_norm` rule from `CONTEXT.md` |
+| `is_fixed` | INTEGER NOT NULL | `ST_CONTA_FIXA` |
+| `standard_name` | TEXT | from the canonical dictionary; needs validation that the current standardizer is a function of these columns only |
+
+`UQ(statement, cd_conta, description)`. Different descriptions for one code are
+different rows, which is what the ambiguity rule needs.
+
+#### Evidence
+
+**`source_observations`**: one published CSV row for one company. Append only.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | INTEGER PK | |
+| `content_hash` | BLOB NOT NULL UQ | today's `observation_id` (SHA-256) as 32 bytes |
+| `cd_cvm` | INTEGER NOT NULL FK | |
+| `source_file_id` | INTEGER NOT NULL FK | |
+| `account_id` | INTEGER NOT NULL FK | |
+| `basis` | TEXT NOT NULL | `consolidated` or `individual` |
+| `filing_version` | INTEGER NOT NULL | `VERSAO` |
+| `reference_date` | TEXT NOT NULL | `DT_REFER` |
+| `period_start` | TEXT | `DT_INI_EXERC`; null for balance-sheet stocks |
+| `period_end` | TEXT NOT NULL | `DT_FIM_EXERC` |
+| `fiscal_year` | INTEGER NOT NULL | |
+| `raw_value` | TEXT NOT NULL | value text exactly as published |
+| `value` | REAL | parsed value; null when not parseable |
+| `currency` | TEXT | `MOEDA` |
+| `scale` | TEXT | `ESCALA_MOEDA` |
+| `group_label` | TEXT | `GRUPO_DFP` as published |
+| `first_imported_at` | TEXT NOT NULL | local ingestion time, not a download claim |
+
+Index: `(cd_cvm, fiscal_year, account_id)`. Fields dropped because another
+table owns them or they are derivable: `CNPJ_CIA`, `COMPANY_TYPE`,
+`STATEMENT_TYPE`/`STMT_TYPE_INTERNAL`, `SOURCE_FILE`, `PERIOD_TYPE`,
+`REPORT_TYPE`, `LINE_ID_BASE`, `DS_CONTA_norm`, `UNIT`, `ORDEM_EXERC` (always
+`ULTIMO` after the import filter).
+
+#### Analytical
+
+**`financial_values`**: one analytical cell. Replaces `financial_reports` and
+the `reported` rows of `financial_value_lineage`.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | INTEGER PK | |
+| `cd_cvm` | INTEGER NOT NULL FK | |
+| `basis` | TEXT NOT NULL | `consolidated` or `individual` |
+| `statement` | TEXT NOT NULL | |
+| `fiscal_year` | INTEGER NOT NULL | |
+| `period` | TEXT NOT NULL | `Q1`, `Q2`, `Q3`, `Q4`, `FY`; the label `1Q25` is formatted on read |
+| `line_id` | TEXT NOT NULL | `LINE_ID_BASE` |
+| `account_id` | INTEGER NOT NULL FK | label shown for the line |
+| `value` | REAL | null when unavailable; never zero-filled |
+| `unit` | TEXT NOT NULL | e.g. `BRL thousands`, `BRL/share` |
+| `status` | TEXT NOT NULL | `reported`, `calculated`, `unavailable` |
+| `formula` | TEXT | set when `calculated` |
+| `source_observation_id` | INTEGER FK | set when `reported` |
+| `import_run_id` | INTEGER NOT NULL FK | `data_update_runs` |
+
+`UQ(cd_cvm, basis, statement, fiscal_year, period, line_id)`. Today's
+`QA_CONFLICT` flag is `status = 'unavailable'`; needs validation that no other
+case sets it. Index: `(cd_cvm, basis, fiscal_year, period)`; further indexes
+only with a query plan that needs them.
+
+**`financial_value_inputs`**: inputs of `calculated` and `unavailable` cells.
+`value_id` FK, `observation_id` FK, `position` INTEGER; PK `(value_id, position)`.
+
+**`qa_events`**: one event per problem, not per period.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | INTEGER PK | |
+| `cd_cvm` | INTEGER NOT NULL FK | |
+| `basis` | TEXT NOT NULL | |
+| `statement` | TEXT NOT NULL | |
+| `type` | TEXT NOT NULL | `CHECK` on the known types |
+| `line_id` | TEXT | |
+| `account_id` | INTEGER FK | |
+| `unit` | TEXT | |
+| `expected` | REAL | reconciliation events |
+| `actual` | REAL | |
+| `difference` | REAL | |
+| `import_run_id` | INTEGER NOT NULL FK | |
+
+**`qa_event_periods`**: `event_id` FK, `fiscal_year`, `period`; PK on all
+three. **`qa_event_inputs`**: `event_id` FK, `observation_id` FK, `role`
+(`input` or `missing`); PK `(event_id, observation_id)`. The action text is
+derived from `type` in code. The read contract (`qa_events`,
+`quality_evidence`, `source_inputs`, `evidence_status: missing`) is unchanged.
+
+#### Market
+
+**`market_prices`** (was `market_history`): same columns; FK `cd_cvm`; `date`
+renamed `trade_date`. **`market_cap_rankings`** (was `company_universe`): same
+columns; FK `cd_cvm`; `company_name` removed.
+
+#### Analyst work
+
+Never deleted or rewritten by a data update. Converted on upgrade.
+
+| Target | From | Change |
+|---|---|---|
+| `coverage_universes` | same | none |
+| `coverage_universe_companies` | `universe_companies` | rename; FK `cd_cvm` |
+| `coverage_checklists` | same | FK to the renamed table |
+| `coverage_decision_history` | same | `timestamp` renamed `decided_at`; FK `cd_cvm` |
+| `coverage_capacity_scenarios` | same | none |
+| `excel_mapping_presets`, `_entries`, `_sources`, `_aliases` | same | FKs between them declared |
+| `excel_mapping_company_defaults` | same | FK `cd_cvm`, FK `preset_id` |
+| `excel_mapping_overrides` | same | `company_id` renamed `cd_cvm`; FK; `period_label` split into `fiscal_year` and `period` |
+| `company_classification_user` | same | FKs (above) |
+| `company_views` | same | none |
+| `app_settings` | same | worker runtime keys (`refresh_worker_*`) move to Operations |
+
+#### Operations
+
+**`schema_migrations`**: `version` INTEGER PK, `name`, `applied_at`.
+
+**`data_update_runs`**: one row per explicit data update or import.
+`id` PK, `kind`, `source_scope`, `start_year`, `end_year`, `state`,
+`requested_at`, `started_at`, `finished_at`, `error_message`,
+`companies_total`, `companies_done`.
+
+**`data_update_jobs`**: one company inside a run. Replaces `refresh_jobs`,
+`refresh_job_enqueue_counter`, `refresh_jobs.json` and the progress columns of
+`company_refresh_status`. `id` PK, `run_id` FK, `cd_cvm` FK, `state`, `stage`,
+`attempt_count`, `worker_id`, `started_at`, `heartbeat_at`, `finished_at`,
+`error_message`, `progress_current`, `progress_total`, `progress_message`.
+Needs validation: the desktop job manager (`refresh_jobs.json`) and the
+database worker (`refresh_jobs`) were not traced end to end for this record.
+
+**`company_data_status`** (was `company_refresh_status`): durable result only.
+`cd_cvm` PK FK, `last_attempt_at`, `last_success_at`, `last_status`,
+`last_error`, `last_start_year`, `last_end_year`, `last_run_id` FK, `ignored`,
+`ignored_at`, `ignored_reason`.
+
+**`b3_classification_refresh_log`**: unchanged, plus an `id` PK.
+
+#### Marts
+
+`company_directory_mart`, `company_period_mart`, `company_kpi_account_mart`
+and `mart_builds`, rebuilt from `financial_values` as the last step of every
+data update, inside the run. The raw-table fallback in the read layer stays for
+a failed or missing build and reports that state.
+
+#### Removed
+
+| Removed | Reason |
+|---|---|
+| `financial_reports`, `financial_source_observations`, `financial_value_lineage`, `qa_logs` | Replaced above |
+| `refresh_jobs`, `refresh_job_enqueue_counter`, `refresh_jobs.json` | Replaced by `data_update_*` |
+| `news.db`, `src/news/`, the News bridge, News dev server and News mocks | Owner decision |
+| `input/processed/*.csv` after import | Owner decision; rebuilt from the ZIP when an import needs it |
+| `entity_registry_*` tables and `src/companies/entity_*.py` | **Needs owner confirmation.** The plan was withdrawn on 2026-10-29 and the tables are never created at startup, but the code is still in the tree |
+
+### Lineage after the change
+
+```text
+financial_values (number, unit, status, formula, entity, period)
+  -> source_observation_id            (reported)
+  -> financial_value_inputs           (calculated, unavailable)
+     -> source_observations (raw value text, filing version, dates, currency, scale)
+        -> source_files (URL, ZIP hash, download time)
+           -> input/raw/<zip>
+```
+
+This keeps `number -> formula -> source -> entity -> period -> unit ->
+timestamp` (`AGENTS.md` section 4). Excel audit sheets (`financial_qa`,
+`source_observations`, `value_lineage`) are produced from these tables with the
+same columns as today.
+
+### Upgrade path
+
+- A database with `user_version = 0` and the old tables is a legacy database.
+- The app does not convert silently. On first launch after the update it states
+  that the financial data must be downloaded again (network, about 17 minutes
+  measured in dev for the default scope) and waits for the analyst to start it.
+  Until then the financial views show the empty-database state, not stale data.
+- Conversion creates the new database beside the old one, copies analyst work,
+  verifies row counts per table, then swaps. A failed conversion leaves the old
+  file in place and reports the error.
+- The old database is kept as a rollback backup until the first full data update
+  succeeds, then offered for deletion in Settings -> Storage. It is never
+  deleted without the analyst's action.
+- Rollback: restore the backup file and reinstall the previous publication.
+
+### Offline and failure behavior
+
+- Reads stay offline and never trigger a download.
+- Removing extracted CSVs means a re-import of an existing year reads the kept
+  ZIP; a missing or changed ZIP is an explicit download step, logged in
+  `data_update_runs`.
+- A failed company import rolls back its statement-years and keeps earlier
+  values, observations and QA, as today.
+
+## Alternatives considered
+
+- **Compact the JSON in place (keep the tables).** Smaller change, but keeps
+  undeclared relationships, the missing basis/unit columns and the mixed naming.
+- **Convert existing CVM data instead of downloading again.** Avoids one
+  download, at the cost of a single-use converter for 7M JSON rows that is hard
+  to validate. The data is public and re-downloadable.
+- **Keep no raw files.** Saves 203 MB more, but CVM replaces files when
+  companies restate, so the exact source could not be re-fetched.
+- **Move statements to DuckDB or Parquet.** 2.4M rows is small for SQLite; a
+  second engine adds packaging and consistency cost without a measured need.
+
+## Consequences
+
+- Code that names the old tables changes. Files referencing each table today
+  (application / tests): `financial_reports` 29 / 23, `companies` 67 / 46,
+  `company_refresh_status` 15 / 11, `refresh_jobs` 11 / 9, `qa_logs` 5 / 3,
+  `market_history` 6 / 5, `financial_source_observations` 3 / 1,
+  `financial_value_lineage` 2 / 1.
+- Consolidated and individual statements can be stored side by side. Importing
+  individual statements is not part of this work.
+- The public read contracts (bridge methods, `apps/api` responses, workbook
+  sheets) do not change; the change is behind `src/financials/read_service.py`.
+- `docs/CONTEXT.md`, `docs/data-sources.md`, `docs/architecture.md`,
+  `docs/excel-exports.md` and `docs/reference/repository-map.md` are updated by
+  the slice that changes what they describe.
+
+## Delivery
+
+Tickets are created under #717 after this record is approved. Parts that are not
+finished stay unreachable in the app behind a dev flag until the cutover.
+
+| Slice | Class |
+|---|---|
+| #716 writes run with `synchronous = OFF` | `ships:pre` (independent) |
+| Single engine factory and `schema_migrations` on the current schema | `ships:pre` |
+| Remove News storage and backend | `ships:pre` (independent) |
+| Delete extracted CSVs after import; re-import reads the ZIP | `ships:pre` (independent) |
+| New schema and importer writing the new tables | `ships:none` |
+| Read service on the new tables, marts built at the end of a data update | `ships:none` |
+| Excel export and audit sheets on the new tables | `ships:none` |
+| One data update job store | `ships:none` |
+| Upgrade flow: notice, analyst-work conversion, backup, swap | `ships:none` |
+| Cutover, full first data update validated in the packaged app | `ships:release` |
+
+## Validation required before the cutover
+
+- The Vale 2024 fixture (`tests/fixtures/vale_2024_financial_qa.json`) and the
+  existing financial QA tests pass unchanged against the new tables.
+- For a fixed company set, statement matrices, KPIs and workbooks from the new
+  database equal those from the old one, cell by cell, including unavailable
+  cells and QA events.
+- A legacy database with analyst work upgrades with every analyst-work row
+  preserved; a forced failure leaves the old file intact.
+- A full first data update completes in the packaged app (never done to
+  completion so far, see `docs/STATUS.md`).
