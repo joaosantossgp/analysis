@@ -6,6 +6,7 @@ import type { SettingsHealthSummary } from "@/lib/bridge/types";
 import { useAppRows } from "./appRows";
 import type { Tone } from "./model";
 import { SettingsSheet } from "./SettingsSheet";
+import { useSourceRows } from "./sources";
 
 // Today's Settings sections and the row each one lands on. `/settings/<row id>` covers every other row.
 const SECTION_ROW: Record<string, string> = {
@@ -37,7 +38,7 @@ export function SettingsSheetScreen({
 }) {
   const { item } = useParams();
   const navigate = useNavigate();
-  const rows = useAppRows({ summary, summaryRead, bridgeReady });
+  const rows = [...useSourceRows({ summary, summaryRead, bridgeReady }), ...useAppRows({ summary, summaryRead, bridgeReady })];
   const openId = settingsRowForRoute(section, item);
 
   // A deep link (or a newly opened fold) brings its row into view.
