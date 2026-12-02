@@ -1,21 +1,31 @@
-import type { ReactNode } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { lazy, Suspense, type ReactNode } from "react";
+import { useMutation, useQuery, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Select";
 import { fetchB3ClassificationStatus, refreshB3Classification } from "@/lib/api/b3Classification";
 import { fetchDataCoverage } from "@/lib/api/dataCoverage";
+import { triggerDistributionRefresh } from "@/lib/api/distribution";
+import { fetchPlantParcelSourceStatuses, triggerEnergyKPIRefresh, triggerSINKPIRefresh } from "@/lib/api/energyKpis";
 import { fetchStorageInventory } from "@/lib/api/storageInventory";
 import { fetchMarketCapSnapshot, fetchMarketCapStatus } from "@/lib/api/updateBase";
 import type {
   B3RefreshStatus,
   MarketCapStatus,
+  PlantParcelSourceStatus,
   SettingsHealthDimensionStatus,
   SettingsHealthSegment,
   SettingsHealthSummary,
 } from "@/lib/bridge/types";
 import { openDataPanel } from "@/lib/localDatabase/panel";
 import { DataCoveragePage } from "@/routes/DataCoveragePage";
+import { UserImportsPage } from "@/routes/UserImportsPage";
+
+// Lazy: the Indicators chunk loads only when ANEEL distribution's Details open.
+const DistributionHealth = lazy(() => import("@/routes/CountryKpisPage").then((m) => ({ default: m.IndicatorSourcesPage })));
+
+/** The CCEE files the import page manages (same list and query key as UserImportsPage). */
+const CCEE_PLANT_SOURCE_IDS = ["ccee_plant_parcel_monthly", "ccee_plant_generation_hourly"];
 
 import { Dot, Facts, Issues, Muted } from "./atoms";
 import { HISTORY_RANGE_OPTIONS, useHistoryRange, type HistoryRange } from "./historyRange";
@@ -95,6 +105,50 @@ export const SOURCES: SourceSpec[] = [
     segment: "market_data",
     storage: "market_data",
     help: "Unofficial external market capitalizations. Never part of CVM statements; companies without one stay empty, never zero. Fetched only when you click.",
+  },
+  {
+    id: "aneel_distribution",
+    label: "ANEEL distribution",
+    provider: "ANEEL",
+    cls: "Official",
+    feeds: "Indicators: Distribution",
+    refresh: "button",
+    segment: "distribution",
+    storage: "energy_macro",
+    help: "Distributor markets, energy balance, continuity, tariffs, delinquency and MMGD projects from ANEEL open data. Its ingest snapshots and refresh logs are below.",
+  },
+  {
+    id: "ons_system",
+    label: "ONS system data",
+    provider: "ONS / CCEE",
+    cls: "Official",
+    feeds: "Indicators: SIN",
+    refresh: "button",
+    segment: "sin",
+    storage: "energy_macro",
+    help: "Load, generation and reservoir series of the national grid (SIN), with CCEE prices.",
+  },
+  {
+    id: "energy_macro",
+    label: "Energy macro",
+    provider: "OWID / Ember",
+    cls: "External",
+    feeds: "Indicators: Energy",
+    refresh: "button",
+    segment: "energy_macro",
+    storage: "energy_macro",
+    help: "Country-level energy indicators from public third-party datasets.",
+  },
+  {
+    id: "ccee_plant_files",
+    label: "CCEE plant files",
+    provider: "ANEEL / CCEE",
+    cls: "Manual import",
+    feeds: "Generation assets",
+    refresh: "import",
+    segment: "plant_parcels",
+    storage: "user_imports",
+    help: "CCEE plant files you download yourself and import here; the app never fetches them.",
   },
 ];
 
@@ -213,9 +267,49 @@ export function useSourceRows({
       void queryClient.invalidateQueries({ queryKey: ["companies"] });
     },
   });
+  const plantFiles = useQuery({
+    queryKey: ["plant-parcel-source-statuses", CCEE_PLANT_SOURCE_IDS],
+    queryFn: () => fetchPlantParcelSourceStatuses({ source_ids: CCEE_PLANT_SOURCE_IDS }),
+    enabled: bridgeReady,
+  });
+  // Energy refreshes start a background run; the health summary reports it when it lands.
+  const afterEnergyRun = () => {
+    void queryClient.invalidateQueries({ queryKey: ["settings-health-summary"] });
+    void queryClient.invalidateQueries({ queryKey: ["distribution-health"] });
+  };
+  const runs: Record<string, UseMutationResult<string, Error, void>> = {
+    aneel_distribution: useMutation({ mutationFn: runDistributionRefresh, onSettled: afterEnergyRun }),
+    ons_system: useMutation({ mutationFn: runSinRefresh, onSettled: afterEnergyRun }),
+    energy_macro: useMutation({ mutationFn: runEnergyRefresh, onSettled: afterEnergyRun }),
+  };
   const segmentOf = (id?: string) => (id ? summary?.segments.find((s) => s.id === id) ?? null : null);
 
   return SOURCES.map((spec) => {
+    const run = runs[spec.id];
+    if (run) {
+      const outcome = { error: run.error ? errorText(run.error) : null, started: run.data ?? null };
+      return sourceRow(spec, withRun(segmentRead(segmentOf(spec.segment), summaryRead), outcome), {
+        bridgeReady,
+        action: <RunButton label="Refresh" running={run.isPending} disabled={!bridgeReady || summaryRead !== null} onClick={() => run.mutate()} />,
+        view:
+          spec.id === "aneel_distribution"
+            ? {
+                label: "Distribution data health",
+                render: () => (
+                  <Suspense fallback={<Muted>Loading…</Muted>}>
+                    <DistributionHealth />
+                  </Suspense>
+                ),
+              }
+            : undefined,
+      });
+    }
+    if (spec.id === "ccee_plant_files") {
+      return sourceRow(spec, plantFilesRead(plantFiles, bridgeReady, segmentRead(segmentOf(spec.segment), summaryRead)), {
+        bridgeReady,
+        view: { label: "Import files", render: () => <UserImportsPage /> },
+      });
+    }
     const base = segmentRead(segmentOf(spec.segment), summaryRead);
     if (spec.id === "cvm_financials") {
       return sourceRow(spec, statementsRead(base, coverage, bridgeReady), {
@@ -238,6 +332,65 @@ export function useSourceRows({
     }
     return sourceRow(spec, base, { bridgeReady });
   });
+}
+
+// Each energy refresh reports failure in its payload; throw so the row shows it.
+async function runDistributionRefresh(): Promise<string> {
+  const result = await triggerDistributionRefresh();
+  if (result.status === "error") throw new Error(result.error ?? "The distribution refresh did not start.");
+  return result.status;
+}
+
+async function runSinRefresh(): Promise<string> {
+  const response = await triggerSINKPIRefresh();
+  if (response.mode === "browser") throw new Error(response.reason);
+  if (!response.result || response.result.status === "error") throw new Error(response.result?.error ?? "The SIN refresh did not start.");
+  return response.result.status;
+}
+
+async function runEnergyRefresh(): Promise<string> {
+  const response = await triggerEnergyKPIRefresh();
+  if (response.mode === "browser") throw new Error(response.reason);
+  if (!response.result || response.result.status === "error") throw new Error(response.result?.error ?? "The energy refresh did not start.");
+  return response.result.status;
+}
+
+/**
+ * A refresh's outcome on the row: a failure becomes the state and the first error, so it never hides;
+ * a run that started in the background says so until the health summary reports it.
+ */
+export function withRun(read: SourceRead, run: { error: string | null; started: string | null }): SourceRead {
+  if (run.error) return { ...read, state: `Refresh failed: ${run.error}`, tone: "err", errors: [run.error, ...read.errors] };
+  if (run.started === "started" || run.started === "already_running") {
+    return { ...read, state: `Refresh ${run.started === "started" ? "started" : "already running"} in the background · ${read.state}`, tone: "info" };
+  }
+  return read;
+}
+
+/** CCEE plant files: what is imported, from the import page's own status read. */
+export function plantFilesRead(query: Read<{ mode: string; statuses: PlantParcelSourceStatus[] }>, bridgeReady: boolean, base: SourceRead): SourceRead {
+  const pending = queryState(query, bridgeReady);
+  if (pending) return { ...base, ...pending };
+  const statuses = query.data?.statuses ?? [];
+  const imported = statuses.filter((s) => s.local_records_count > 0);
+  const failed = statuses.filter((s) => s.last_status === "error");
+  const partial = statuses.filter((s) => s.last_status === "partial");
+  const latest = statuses.map((s) => s.last_refresh_at).filter((v): v is string => Boolean(v)).sort().at(-1) ?? null;
+  return {
+    state: failed.length
+      ? `Last import failed: ${failed[0].last_error ?? failed[0].source_name}`
+      : imported.length === 0
+        ? "Nothing imported yet. Import the CCEE files below."
+        : `${formatCount(imported.reduce((sum, s) => sum + s.local_records_count, 0))} records from ${imported.length} of ${statuses.length} files`,
+    tone: failed.length ? "err" : imported.length === 0 ? "idle" : partial.length ? "warn" : "ok",
+    updated: formatAge(secondsSince(latest)),
+    status: statuses.map((s) => [
+      s.source_name,
+      s.local_records_count > 0 ? `${formatCount(s.local_records_count)} records · to ${s.latest_reference ?? "—"}` : "Not imported",
+    ]),
+    errors: failed.map((s) => `${s.source_name}: ${s.last_error ?? "failed"}`),
+    warnings: [...partial.map((s) => `${s.source_name}: ${s.last_warning ?? "partial import"}`), ...base.warnings],
+  };
 }
 
 function RunButton({ label, running, disabled, onClick }: { label: string; running: boolean; disabled: boolean; onClick: () => void }) {

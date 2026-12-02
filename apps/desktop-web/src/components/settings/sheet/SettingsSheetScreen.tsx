@@ -12,7 +12,8 @@ import { useSourceRows } from "./sources";
 const SECTION_ROW: Record<string, string> = {
   data: "cvm_financials",
   storage: "storage",
-  imports: "plant_parcels",
+  imports: "ccee_plant_files",
+  "indicator-sources": "aneel_distribution",
   app: "app-updates",
   diagnostics: "diagnostics",
 };
