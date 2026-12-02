@@ -76,15 +76,16 @@ def test_read_csv_cached_keeps_pandas_when_polars_conversion_fails(scraper, tmp_
 
     import src.financials.scraper as scraper_module
 
-    csv_path = tmp_path / "dfp_cia_aberta_DRE_con_2025.csv"
-    csv_path.write_text(
-        "CD_CVM;ORDEM_EXERC;DS_CONTA;VL_CONTA;ESCALA_MOEDA\n"
-        "25690;ÚLTIMO;Receita;1000;MIL\n",
-        encoding="latin1",
-    )
+    zip_path = tmp_path / "dfp_cia_aberta_2025.zip"
+    zip_path.write_bytes(_make_zip_bytes({
+        "dfp_cia_aberta_DRE_con_2025.csv": (
+            "CD_CVM;ORDEM_EXERC;DS_CONTA;VL_CONTA;ESCALA_MOEDA\n"
+            "25690;ÚLTIMO;Receita;1000;MIL\n"
+        ).encode("latin1"),
+    }))
     monkeypatch.setattr(scraper_module, "_pl", lambda: _BrokenPolars())
 
-    df = scraper._read_csv_cached(str(csv_path))
+    df = scraper._read_csv_cached(str(zip_path), "dfp_cia_aberta_DRE_con_2025.csv")
 
     assert isinstance(df, pd.DataFrame)
     assert int(df.loc[0, "CD_CVM"]) == 25690
@@ -534,21 +535,52 @@ class TestDownloadAndExtract:
             result = scraper.download_and_extract(2099, 'DFP')
         assert result is False
 
-    def test_target_files_extracted(self, scraper, tmp_path):
+    def test_download_keeps_the_zip_and_extracts_nothing(self, scraper):
         with patch('requests.get', return_value=self._mock_zip_response()):
-            scraper.download_and_extract(2024, 'DFP')
-        extracted = list(Path(scraper.processed_dir).glob('*.csv'))
-        names = [f.name for f in extracted]
-        assert any('BPA_con' in n for n in names)
-        assert any('DRE_con' in n for n in names)
-        # Non-target files, and statements that are never persisted, are not extracted
-        assert not any('other_file' in n for n in names)
-        assert not any('DMPL' in n or 'DVA' in n for n in names)
+            assert scraper.download_and_extract(2024, 'DFP') is True
+        assert (Path(scraper.raw_dir) / 'dfp_cia_aberta_2024.zip').exists()
+        assert not list(Path(scraper.data_dir).rglob('*.csv'))
+        assert not Path(scraper.processed_dir).exists()
+
+    def test_reimport_reads_the_kept_zip_without_downloading(self, scraper):
+        zip_path = Path(scraper.raw_dir) / 'dfp_cia_aberta_2024.zip'
+        zip_path.write_bytes(_make_zip_bytes({
+            'dfp_cia_aberta_BPA_con_2024.csv': (
+                'CD_CVM;CD_CONTA;DS_CONTA;VL_CONTA;DT_REFER;ORDEM_EXERC;ESCALA_MOEDA\n'
+                '9512;1;Ativo Total;100;2024-12-31;ÚLTIMO;MIL\n'
+                '4170;1;Ativo Total;200;2024-12-31;ÚLTIMO;MIL\n'
+            ).encode('latin1'),
+        }))
+        with patch.object(scraper, '_fetch_remote_zip_metadata', return_value={}), \
+             patch('requests.get') as mock_get:
+            assert scraper.download_and_extract(2024, 'DFP') is True
+        mock_get.assert_not_called()
+        raw = scraper.process_data(9512, [2024])
+        assert raw['VL_CONTA'].tolist() == [100.0]
+        assert raw['SOURCE_FILE'].tolist() == ['dfp_cia_aberta_BPA_con_2024.csv']
+        assert not list(Path(scraper.data_dir).rglob('*.csv'))
+
+    def test_missing_zip_is_an_explicit_logged_download(self, scraper, capsys):
+        with patch('requests.get', return_value=self._mock_zip_response()) as mock_get:
+            assert scraper.download_and_extract(2024, 'DFP') is True
+        mock_get.assert_called_once()
+        assert 'Downloading DFP for 2024... (missing_local_zip)' in capsys.readouterr().out
+
+    def test_corrupt_statement_in_kept_zip_is_a_failure(self, scraper):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w', zipfile.ZIP_STORED) as zf:
+            zf.writestr('dfp_cia_aberta_BPA_con_2024.csv', 'CD_CVM;VL_CONTA\n9512;100\n')
+        data = bytearray(buf.getvalue())
+        data[data.index(b'9512;100')] = ord('8')  # payload no longer matches its CRC
+        (Path(scraper.raw_dir) / 'dfp_cia_aberta_2024.zip').write_bytes(bytes(data))
+        with patch.object(scraper, '_fetch_remote_zip_metadata', return_value={}):
+            assert scraper.download_and_extract(2024, 'DFP') is False
 
     def test_process_data_ignores_statements_that_are_never_persisted(self, scraper):
-        for stmt in ('DMPL', 'DVA'):
-            (Path(scraper.processed_dir) / f'dfp_cia_aberta_{stmt}_con_2024.csv').write_text(
-                'CD_CVM;CD_CONTA;DS_CONTA;VL_CONTA\n9512;5.01;Saldo;1\n', encoding='latin1')
+        (Path(scraper.raw_dir) / 'dfp_cia_aberta_2024.zip').write_bytes(_make_zip_bytes({
+            f'dfp_cia_aberta_{stmt}_con_2024.csv': 'CD_CVM;CD_CONTA;DS_CONTA;VL_CONTA\n9512;5.01;Saldo;1\n'
+            for stmt in ('DMPL', 'DVA')
+        }))
         assert scraper.process_data(9512, [2024]) is None
 
     def test_request_exception_returns_false(self, scraper):
@@ -806,11 +838,15 @@ def test_failed_cvm_file_download_is_a_company_error_not_no_data(scraper):
     scraper.resolve_company_codes = _MagicMock(return_value={"VALE": 4170})
     scraper.download_and_extract = _MagicMock(side_effect=lambda year, doc: doc != "DFP")
     scraper.process_data = _MagicMock(return_value=None)
+    scraper.persist_reports = _MagicMock()
 
     results = scraper.run(companies=["VALE"], start_year=2024, end_year=2024)
 
     assert results["4170"]["status"] == "error"
     assert "DFP 2024" in results["4170"]["error"]
+    # Nothing is written for the company, so its earlier database rows stay as they were.
+    scraper.process_data.assert_not_called()
+    scraper.persist_reports.assert_not_called()
 
 
 def test_unpublished_cvm_file_is_not_a_download_failure(scraper):
@@ -824,3 +860,85 @@ def test_unpublished_cvm_file_is_not_a_download_failure(scraper):
     results = scraper.run(companies=["VALE"], start_year=2026, end_year=2026)
 
     assert results["4170"]["status"] == "no_data"
+
+
+_DRE_HEADER = (
+    "CD_CVM;CD_CONTA;DS_CONTA;VL_CONTA;DT_REFER;DT_INI_EXERC;DT_FIM_EXERC;"
+    "ORDEM_EXERC;ESCALA_MOEDA;VERSAO;MOEDA;GRUPO_DFP\n"
+)
+
+
+def _prepare_run_from_kept_zip(scraper):
+    content = _DRE_HEADER + "".join(
+        f"{code};3.01;Revenue;{value};2024-12-31;2024-01-01;2024-12-31;ÚLTIMO;MIL;1;REAL;DF Consolidado\n"
+        for code, value in ((9512, 100), (4170, 200))
+    )
+    (Path(scraper.raw_dir) / 'dfp_cia_aberta_2024.zip').write_bytes(
+        _make_zip_bytes({'dfp_cia_aberta_DRE_con_2024.csv': content.encode('latin1')})
+    )
+    scraper.fetch_company_list = MagicMock()
+    scraper.resolve_company_codes = MagicMock(return_value={"PETROBRAS": 9512, "VALE": 4170})
+    scraper._fetch_remote_zip_metadata = MagicMock(return_value={})
+    scraper.persist_reports = MagicMock(return_value=1)
+
+
+@pytest.mark.parametrize("outcome", ["success", "failure", "cancel"])
+def test_import_reads_kept_zips_and_never_leaves_extracted_files(scraper, outcome):
+    _prepare_run_from_kept_zip(scraper)
+    if outcome == "failure":
+        scraper.process_all_reports = MagicMock(side_effect=RuntimeError("controlled import failure"))
+    unpublished = MagicMock(status_code=404)  # ITR 2024 is "not published": no network, no failure
+    with patch('requests.get', return_value=unpublished):
+        if outcome == "failure":
+            with pytest.raises(RuntimeError, match="controlled import failure"):
+                scraper.run(companies=["PETROBRAS", "VALE"], start_year=2024, end_year=2024)
+        else:
+            results = scraper.run(
+                companies=["PETROBRAS", "VALE"], start_year=2024, end_year=2024,
+                should_cancel=(lambda: True) if outcome == "cancel" else None,
+            )
+    assert not list(Path(scraper.data_dir).rglob('*.csv'))
+    assert not Path(scraper.processed_dir).exists()
+    if outcome == "success":
+        assert {row["status"] for row in results.values()} == {"success"}
+        assert scraper.persist_reports.call_count == 2
+    elif outcome == "cancel":
+        assert results == {}
+
+
+def test_next_data_update_removes_csvs_extracted_by_older_versions(scraper):
+    from src.financials.scraper import CVMScraper
+
+    legacy_dir = Path(scraper.processed_dir)
+    legacy_dir.mkdir(parents=True)
+    (legacy_dir / 'dfp_cia_aberta_BPA_con_2024.csv').write_text('CD_CVM\n9512\n', encoding='latin1')
+    presence_index = scraper.settings.paths.processed_presence_index_path
+    presence_index.parent.mkdir(parents=True, exist_ok=True)
+    presence_index.write_text('{"files": {}}', encoding='utf-8')
+
+    # Building an importer (as app startup paths do) never removes them.
+    with patch('src.financials.scraper.CVMDatabase'):
+        CVMScraper(settings=scraper.settings, data_dir=scraper.data_dir)
+    assert legacy_dir.exists() and presence_index.exists()
+
+    _prepare_run_from_kept_zip(scraper)
+    with patch('requests.get', return_value=MagicMock(status_code=404)):
+        scraper.run(companies=["PETROBRAS"], start_year=2024, end_year=2024)
+    assert not legacy_dir.exists()
+    assert not presence_index.exists()
+
+
+def test_statement_read_waits_for_a_download_of_the_same_zip(scraper):
+    import threading as _threading
+
+    zip_path = Path(scraper.raw_dir) / 'dfp_cia_aberta_2024.zip'
+    zip_path.write_bytes(_make_zip_bytes({'dfp_cia_aberta_BPA_con_2024.csv': 'CD_CVM;VL_CONTA\n9512;100\n'}))
+    result = {}
+    reader = _threading.Thread(target=lambda: result.setdefault(
+        'frame', scraper._read_csv_cached(str(zip_path), 'dfp_cia_aberta_BPA_con_2024.csv')))
+    with scraper._raw_file_lock(str(zip_path)):  # what download_and_extract holds while replacing the ZIP
+        reader.start()
+        reader.join(timeout=0.2)
+        assert reader.is_alive()
+    reader.join(timeout=5)
+    assert result['frame']['CD_CVM'].to_list() == [9512]

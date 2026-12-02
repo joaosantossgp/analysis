@@ -55,7 +55,7 @@ a git worktree:
 ├── db\
 │   └── cvm_financials.db
 │   └── energy_kpis.db
-├── input\                     ← downloaded CVM files (about 2 GB)
+├── input\                     ← downloaded CVM ZIPs (`raw\`)
 ├── output\
 ├── logs\
 ├── cache\
@@ -104,7 +104,9 @@ app starts; restart it after running the script. Delete the marker to return to
 shared dev data (the worktree's own copy stays on disk until deleted by hand).
 A marker on the main checkout is ignored. With `isolated`, a refresh still
 writes downloaded files into the shared folder; use `--full-copy` when the work
-changes those files.
+changes those files. A data update also removes the shared `input\processed`
+folder that branches older than #722 extract into; such a branch extracts it again
+on its next import, but one importing at that same moment can miss files.
 
 `scripts/release/dev-desktop.ps1` sets `CVM_DATA_DIR` to `data\dev-runtime` of
 the checkout it runs in. That is an explicit override: from a worktree it uses
@@ -182,7 +184,7 @@ The Status strip shows **BRIDGE · MOCK** in violet and Settings -> Diagnostics 
 | Variable | Default (desktop dev) | Purpose |
 |----------|---------------|---------|
 | `CVM_DATA_DIR` | `<main checkout>\data\dev-runtime`; `<worktree>\data\dev-runtime` in a data-sensitive worktree | Root data directory in dev; packaged release uses `%USERPROFILE%\Documents\CVMAnalytics` |
-| `CVM_INPUT_DIR` | `{data}/input`; the shared folder when the worktree marker is `isolated` | Downloaded CVM files (`raw`, `processed`) |
+| `CVM_INPUT_DIR` | `{data}/input`; the shared folder when the worktree marker is `isolated` | Downloaded CVM ZIPs (`raw`); `processed` only holds CSVs from older versions until the next data update removes them |
 | `CVMANALYTICS_USE_RELEASE_DATA` | Unset | Set to `1` for explicit release-data dev; `CVM_DATA_DIR` still takes precedence |
 | `CVMANALYTICS_ALLOW_RELEASE_DATA_WRITES` | — | Set to `1` to allow destructive bridge calls in dev+release-data mode (normally blocked) |
 | `CVMANALYTICS_CONCURRENT_LOCK_DETECTED` | — | Set on a data-directory lock conflict; blocks guarded writes in release-data dev |

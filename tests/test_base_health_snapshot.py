@@ -195,3 +195,48 @@ def test_base_health_snapshot_includes_progress_delta_when_previous_cache_exists
     assert delta["delta_missing_cells"] == -1
     assert float(delta["delta_pct"]) > 0
     assert delta["trend"] == "melhora"
+
+
+def test_coverage_and_health_do_not_depend_on_extracted_csvs(tmp_path):
+    import shutil
+
+    from src.financials.local_data_coverage import build_local_data_coverage_report
+
+    project_root = tmp_path
+    db_path = project_root / "data" / "db" / "cvm_financials.db"
+    _init_db(db_path)
+    _seed_active_universe_cache(project_root)
+    with sqlite3.connect(str(db_path)) as conn:
+        _insert_complete_package(conn, 9512, "PETROBRAS", 2024)
+        conn.commit()
+
+    # Extracted CSVs left by an older version, including VALE rows that were never imported.
+    processed = project_root / "data" / "input" / "processed"
+    processed.mkdir(parents=True)
+    header = "CD_CVM;DT_REFER;DT_INI_EXERC;DT_FIM_EXERC\n"
+    rows = "".join(f"{code};2024-12-31;2024-01-01;2024-12-31\n" for code in (9512, 4170))
+    for statement in ("BPA", "BPP", "DRE", "DFC_MD"):
+        (processed / f"dfp_cia_aberta_{statement}_con_2024.csv").write_text(header + rows, encoding="latin1")
+
+    service = IntelligentSelectorService(project_root)
+    universe = service.load_active_universe()
+    fixed_now = datetime(2026, 12, 2, 12, 0, 0)
+
+    def outputs():
+        snapshot = service.build_base_health_snapshot(2024, 2024, force_refresh=True)
+        coverage = build_local_data_coverage_report(
+            db_path=db_path, universe=universe, ticker_lookup=lambda _cd: None, now=fixed_now,
+        )
+        health = {key: snapshot[key] for key in (
+            "global", "per_year", "companies", "top_lagging", "risks_summary",
+            "prioritized_companies", "health_score", "health_status",
+        )}
+        return health, coverage
+
+    with_csvs = outputs()
+    assert processed.exists()  # reads never remove them; only the next data update does
+    shutil.rmtree(processed)
+    without_csvs = outputs()
+
+    assert with_csvs == without_csvs
+    assert with_csvs[0]["global"]["completed_cells"] == 1  # only the imported company counts

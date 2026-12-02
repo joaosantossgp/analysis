@@ -25,8 +25,8 @@ class AnnualSourceCache:
         except OSError:
             return None
 
-    def configure(self, raw_dir, processed_dir, report_type, base_url) -> bool:
-        scope = (Path(raw_dir).resolve(), Path(processed_dir).resolve(), report_type, base_url)
+    def configure(self, raw_dir, report_type, base_url) -> bool:
+        scope = (Path(raw_dir).resolve(), report_type, base_url)
         if self._scope is not None and self._scope != scope:
             self.clear()
         self._scope = scope
@@ -41,48 +41,42 @@ class AnnualSourceCache:
 
     def _discard_source(self, zip_path) -> None:
         self._sources.pop(zip_path, None)
-        for path, (source, frame, size) in list(self._frames.items()):
+        for key, (source, frame, size) in list(self._frames.items()):
             if source == zip_path:
                 self.retained_bytes -= size
-                del self._frames[path]
+                del self._frames[key]
 
     def prepared(self, zip_path) -> bool:
         zip_path = Path(zip_path).resolve()
         with self._lock:
-            signatures = self._sources.get(zip_path)
-            if self.active and signatures and all(
-                self.signature(path) == signature for path, signature in signatures.items()
-            ):
+            signature = self._sources.get(zip_path)
+            if self.active and signature is not None and self.signature(zip_path) == signature:
                 return True
             self._discard_source(zip_path)
             return False
 
-    def remember_prepared(self, zip_path, files, zip_signature) -> None:
+    def remember_prepared(self, zip_path, zip_signature) -> None:
         zip_path = Path(zip_path).resolve()
         with self._lock:
             self._discard_source(zip_path)
-            signatures = {Path(path).resolve(): self.signature(path) for path in files}
-            signatures[zip_path] = self.signature(zip_path)
-            if (self.active and files and signatures[zip_path] == zip_signature
-                    and all(signature is not None for signature in signatures.values())):
-                self._sources[zip_path] = signatures
+            if self.active and zip_signature is not None and self.signature(zip_path) == zip_signature:
+                self._sources[zip_path] = zip_signature
 
-    def get(self, filepath):
-        path = Path(filepath).resolve()
+    def get(self, zip_path, member):
+        key = (Path(zip_path).resolve(), member)
         with self._lock:
-            entry = self._frames.get(path)
+            entry = self._frames.get(key)
             if entry is not None and self.prepared(entry[0]):
                 return entry[1].copy(deep=True)
         return None
 
-    def retain(self, filepath, frame):
-        path = Path(filepath).resolve()
+    def retain(self, zip_path, member, frame):
+        source = Path(zip_path).resolve()
         with self._lock:
-            source = next((source for source, files in self._sources.items() if path in files), None)
-            if source is not None and self.prepared(source):
+            if self.prepared(source):
                 size = int(frame.memory_usage(index=True, deep=True).sum())
                 if self.retained_bytes + size <= self.MAX_BYTES:
-                    self._frames[path] = (source, frame, size)
+                    self._frames[(source, member)] = (source, frame, size)
                     self.retained_bytes += size
                     return frame.copy(deep=True)
         return frame

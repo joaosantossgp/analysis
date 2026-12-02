@@ -4,6 +4,7 @@ from copy import deepcopy
 import io
 import json
 from pathlib import Path
+import zipfile
 
 import pandas as pd
 import pytest
@@ -125,11 +126,13 @@ def test_source_projection_keeps_version_currency_and_original_value(scraper, tm
     filename = "itr_cia_aberta_DRE_con_2024.csv"
     source = row("2024-03-31", "1.9300000000", code="3.99.01.02", description="ON")
     source.update(ORDEM_EXERC="\u00daLTIMO", ESCALA_MOEDA="UNIDADE")
-    with (tmp_path / filename).open("w", encoding="latin1", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=list(source), delimiter=";")
-        writer.writeheader()
-        writer.writerow(source)
-    scraper.processed_dir = str(tmp_path)
+    text_buffer = io.StringIO(newline="")
+    writer = csv.DictWriter(text_buffer, fieldnames=list(source), delimiter=";")
+    writer.writeheader()
+    writer.writerow(source)
+    with zipfile.ZipFile(tmp_path / "itr_cia_aberta_2024.zip", "w") as archive:
+        archive.writestr(filename, text_buffer.getvalue().encode("latin1"))
+    scraper.raw_dir = str(tmp_path)
     scraper.suffix = "con"
     scraper._csv_cache = {}
     scraper.setores_map = {}
