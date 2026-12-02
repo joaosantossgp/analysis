@@ -140,6 +140,8 @@ implementation.
   account, year, period, unit, missing-input and reconciliation context.
 - company metadata is updated in `companies`
 - refresh status is persisted in `company_refresh_status`
+- the schema is versioned by `src/financials/migrations.py`
+  ([Schema Versioning](architecture.md#schema-versioning))
 - Excel export is available in `output/reports/`
 
 **5. Query**

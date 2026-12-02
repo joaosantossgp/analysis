@@ -13,12 +13,12 @@ import os
 import sys
 from pathlib import Path
 
-from sqlalchemy import create_engine
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 
 from src.financials.marts import rebuild_financial_marts
+from src.platform.db import create_sqlite_engine
 from src.platform.settings import build_settings
 
 logging.basicConfig(
@@ -65,7 +65,7 @@ def main() -> int:
 
     _prefer_documents_data_root()
     settings = build_settings(project_root=ROOT)
-    engine = create_engine(settings.paths.sqlite_url)
+    engine = create_sqlite_engine(settings.paths.sqlite_url)
 
     rebuild_directory = args.directory_only or not (args.periods_only or args.kpi_accounts_only)
     rebuild_periods = args.periods_only or not (args.directory_only or args.kpi_accounts_only)

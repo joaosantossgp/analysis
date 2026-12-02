@@ -122,8 +122,12 @@ def collect_startup_report(
                 )
             )
         else:
+            from src.financials.migrations import SchemaVersionError, schema_version  # noqa: PLC0415
+
             try:
                 engine = build_engine(settings)
+                with engine.connect() as conn:
+                    schema_version(conn)
                 inspector = inspect(engine)
                 missing_tables = [
                     table_name
@@ -139,6 +143,10 @@ def collect_startup_report(
                             paths.db_path if not settings.database_url else None,
                         )
                     )
+            except SchemaVersionError as exc:
+                issues.append(
+                    _issue("error", "database-schema-newer", str(exc), paths.db_path if not settings.database_url else None)
+                )
             except Exception as exc:
                 issues.append(
                     _issue(
