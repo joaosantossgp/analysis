@@ -7,6 +7,21 @@ import type {
 } from "./types";
 import { NOW, YEAR, FIXTURE_COMPANIES } from "./mock.fixtures";
 
+const MOCK_B3_STATUS = {
+  last_run: {
+    started_at: new Date(Date.now() - 3 * 86_400_000 - 60_000).toISOString(),
+    finished_at: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+    requested: FIXTURE_COMPANIES.length,
+    succeeded: FIXTURE_COMPANIES.length - 2,
+    not_listed: 1,
+    failed: 1,
+    errors: ["[mock] B3 listing page timed out for one company"],
+  },
+  stored_companies: FIXTURE_COMPANIES.length - 2,
+  stale: false,
+  stale_after_days: 30,
+};
+
 export const MOCK_JOB_RUNNING: RefreshJobStatus = {
   job_id: "mock-job-running-001",
   state: "running",
@@ -243,5 +258,9 @@ export function createMockRefreshMethods(): Partial<BridgeApi> {
       source: "mock-fixture",
       warnings: [],
     }),
+
+    get_b3_classification_status: async () => ({ ok: true, ...MOCK_B3_STATUS }),
+
+    refresh_b3_classification: async () => ({ ok: true, ...MOCK_B3_STATUS.last_run }),
   };
 }
