@@ -174,4 +174,5 @@ Do not copy commands from historical plans.
 | `data/reference/gics_structure.csv` | Current GICS codes and names (no definitions) used by curation |
 | `data/curation/gics_curated.csv` | Curated GICS sub-industry per active CVM company (to be loaded by the app, #518); review evidence and cost reports live beside it |
 | `src/financials/excel_exporter.py` | Financial workbook auditability |
+| `src/financials/migrations.py` | Schema of every installed `cvm_financials.db`; append a migration, never edit an applied one ([Schema Versioning](../architecture.md#schema-versioning)) |
 | `apps/api/`, `railway.toml` | HTTP API/deploy surface; still active |

@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from sqlalchemy import bindparam, create_engine, inspect, text
+from sqlalchemy import bindparam, inspect, text
 
 from src.platform.contracts import (
     CompanyRefreshResult,
@@ -13,7 +13,7 @@ from src.platform.contracts import (
     RefreshRequest,
     RefreshResult,
 )
-from src.platform.db import build_engine
+from src.platform.db import build_engine, create_sqlite_engine
 from src.platform.observability import append_jsonl, log_event
 from src.refresh.jobs import ensure_refresh_runtime_tables_for_connection
 from src.financials.scraper import CVMScraper
@@ -36,10 +36,7 @@ class HeadlessRefreshService:
     def _engine_for(self, db_path_override: Path | None = None):
         if db_path_override is None:
             return build_engine(self.settings)
-        return create_engine(
-            f"sqlite:///{Path(db_path_override).resolve()}",
-            connect_args={"check_same_thread": False},
-        )
+        return create_sqlite_engine(f"sqlite:///{Path(db_path_override).resolve()}")
 
     @staticmethod
     def _table_exists(engine, table_name: str) -> bool:

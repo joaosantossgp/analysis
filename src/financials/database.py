@@ -6,17 +6,13 @@ import logging
 import json
 from datetime import datetime, timezone
 import pandas as pd
-from sqlalchemy import create_engine, event, inspect, text, Engine
+from sqlalchemy import inspect, text, Engine
 from sqlalchemy.exc import OperationalError
 
 from src.companies.gics_manual_mapping import resolve_gics_classification
-from src.companies.universe import ensure_company_universe_tables_for_connection
-from src.companies.coverage import ensure_coverage_tables_for_connection
-from src.financials.excel_mapping import ensure_excel_mapping_tables_for_connection
-from src.financials.marts import ensure_financial_mart_tables_for_connection
-from src.refresh.jobs import ensure_refresh_runtime_tables_for_connection
 from src.energy_kpi.schema import get_energy_kpi_engine
-from src.companies.market_history import ensure_market_history_tables_for_connection
+from src.financials.migrations import migrate_schema
+from src.platform.db import create_sqlite_engine
 
 logger = logging.getLogger(__name__)
 
@@ -24,136 +20,12 @@ SQLITE_WRITE_MAX_RETRIES = 3
 
 
 def init_db_tables(engine: Engine) -> None:
-    """Create all required tables if they do not exist.
+    """Bring the database to the latest schema version, then backfill company metadata.
 
-    Safe to call multiple times (idempotent). Used by CVMDatabase on init
-    and by the API lifespan to ensure tables exist before the healthcheck runs.
+    Safe to call multiple times. Used by CVMDatabase on init and by app and API
+    startup. Raises SchemaVersionError for a database newer than this app.
     """
-    pk = "INTEGER PRIMARY KEY AUTOINCREMENT"
-    real = "REAL"
-    with engine.connect() as pragma_conn:
-        pragma_conn.execute(text("PRAGMA journal_mode = WAL"))
-        pragma_conn.execute(text("PRAGMA synchronous = NORMAL"))
-
-    with engine.begin() as conn:
-        conn.execute(text(f"""
-            CREATE TABLE IF NOT EXISTS financial_reports (
-                id {pk},
-                "COMPANY_NAME" TEXT,
-                "CD_CVM" INTEGER,
-                "COMPANY_TYPE" TEXT,
-                "STATEMENT_TYPE" TEXT,
-                "REPORT_YEAR" INTEGER,
-                "PERIOD_LABEL" TEXT,
-                "LINE_ID_BASE" TEXT,
-                "CD_CONTA" TEXT,
-                "DS_CONTA" TEXT,
-                "STANDARD_NAME" TEXT,
-                "QA_CONFLICT" BOOLEAN,
-                "VL_CONTA" {real},
-                UNIQUE("CD_CVM", "STATEMENT_TYPE", "PERIOD_LABEL", "LINE_ID_BASE")
-            )
-        """))
-        conn.execute(text(f"""
-            CREATE TABLE IF NOT EXISTS qa_logs (
-                id {pk},
-                "COMPANY_NAME" TEXT,
-                "CD_CVM" INTEGER,
-                "ERROR_TYPE" TEXT,
-                "STATEMENT_TYPE" TEXT,
-                "PERIOD" TEXT,
-                "LINE_ID_BASE" TEXT,
-                "CD_CONTA" TEXT,
-                "DESCRIPTION" TEXT,
-                "ACTION" TEXT
-            )
-        """))
-        inspector = inspect(conn, raiseerr=False)
-        if inspector is not None:
-            columns = {column['name'] for column in inspector.get_columns('qa_logs')}
-            for name, datatype in {'REPORT_YEAR': 'INTEGER', 'DETAILS_JSON': 'TEXT'}.items():
-                if name not in columns:
-                    conn.execute(text(f'ALTER TABLE qa_logs ADD COLUMN "{name}" {datatype}'))
-        conn.execute(text('''
-            CREATE TABLE IF NOT EXISTS financial_source_observations (
-                observation_id TEXT PRIMARY KEY,
-                cd_cvm INTEGER NOT NULL,
-                statement_type TEXT NOT NULL,
-                report_year INTEGER,
-                payload_json TEXT NOT NULL,
-                imported_at TEXT NOT NULL
-            )
-        '''))
-        conn.execute(text('''
-            CREATE INDEX IF NOT EXISTS idx_financial_sources_company_year
-            ON financial_source_observations(cd_cvm, report_year, statement_type)
-        '''))
-        conn.execute(text('''
-            CREATE TABLE IF NOT EXISTS financial_value_lineage (
-                cd_cvm INTEGER NOT NULL,
-                statement_type TEXT NOT NULL,
-                report_year INTEGER NOT NULL,
-                period_label TEXT NOT NULL,
-                line_id_base TEXT NOT NULL,
-                payload_json TEXT NOT NULL,
-                PRIMARY KEY(cd_cvm, statement_type, period_label, line_id_base)
-            )
-        '''))
-        conn.execute(text("""
-            CREATE TABLE IF NOT EXISTS companies (
-                cd_cvm          INTEGER PRIMARY KEY,
-                company_name    TEXT NOT NULL,
-                nome_comercial  TEXT,
-                cnpj            TEXT,
-                setor_cvm       TEXT,
-                gics_sector     TEXT,
-                gics_sector_slug TEXT,
-                gics_industry_group TEXT,
-                gics_industry   TEXT,
-                gics_sub_industry TEXT,
-                company_type    TEXT NOT NULL DEFAULT 'comercial',
-                ticker_b3       TEXT,
-                coverage_rank   INTEGER,
-                is_active       INTEGER NOT NULL DEFAULT 1,
-                updated_at      TEXT NOT NULL
-            )
-        """))
-        conn.execute(text("""
-            CREATE TABLE IF NOT EXISTS company_views (
-                cd_cvm         INTEGER PRIMARY KEY REFERENCES companies(cd_cvm) ON DELETE CASCADE,
-                view_count     INTEGER NOT NULL DEFAULT 0,
-                last_viewed_at TEXT NOT NULL
-            )
-        """))
-        ensure_refresh_runtime_tables_for_connection(conn)
-        ensure_company_universe_tables_for_connection(conn)
-        ensure_coverage_tables_for_connection(conn)
-        ensure_excel_mapping_tables_for_connection(conn)
-        ensure_market_history_tables_for_connection(conn)
-        ensure_financial_mart_tables_for_connection(conn)
-        _ensure_company_columns(conn)
-
-    _index_ddl = [
-        'CREATE INDEX {c}IF NOT EXISTS idx_company_views_count ON company_views(view_count DESC)',
-        'CREATE INDEX {c}IF NOT EXISTS idx_fr_cd_cvm_stmt_year ON financial_reports("CD_CVM", "STATEMENT_TYPE", "REPORT_YEAR")',
-        'CREATE INDEX {c}IF NOT EXISTS idx_fr_cvm_year ON financial_reports("CD_CVM", "REPORT_YEAR", "PERIOD_LABEL")',
-        "CREATE INDEX {c}IF NOT EXISTS idx_companies_ticker ON companies(ticker_b3)",
-        # #582: each refresh deletes QA by this scope per statement-year; without it every delete scans qa_logs.
-        'CREATE INDEX {c}IF NOT EXISTS idx_qa_logs_scope ON qa_logs("CD_CVM", "STATEMENT_TYPE", "REPORT_YEAR")',
-        'CREATE INDEX {c}IF NOT EXISTS idx_fr_year_period ON financial_reports("REPORT_YEAR", "PERIOD_LABEL")',
-        # #586: no read path uses these (EXPLAIN QUERY PLAN of every financial_reports reader on a
-        # 436-company DB); each cost a write per inserted row. Reads use the unique key,
-        # idx_fr_cd_cvm_stmt_year, idx_fr_cvm_year and idx_fr_year_period.
-        'DROP INDEX {c}IF EXISTS idx_fr_cd_cvm',
-        'DROP INDEX {c}IF EXISTS idx_fr_cd_conta',
-        'DROP INDEX {c}IF EXISTS idx_fr_period_label',
-        'DROP INDEX {c}IF EXISTS idx_fr_cd_cvm_period_label',
-        'DROP INDEX {c}IF EXISTS idx_fr_cd_conta_period_label',
-    ]
-    with engine.begin() as idx_conn:
-        for ddl in _index_ddl:
-            idx_conn.execute(text(ddl.format(c="")))
-
+    migrate_schema(engine)
     logger.info("init_db_tables completed")
     _backfill_companies_metadata(engine)
 
@@ -238,45 +110,6 @@ def _backfill_companies_metadata(engine: Engine) -> None:
 
 
 
-def _ensure_company_columns(conn) -> None:
-    inspector = inspect(conn, raiseerr=False)
-    if inspector is None:
-        return
-    
-    existing = {
-        str(column.get("name") or "").lower()
-        for column in inspector.get_columns("companies")
-    }
-
-    # Add missing columns dynamically to support smooth database migrations/upgrades
-    columns_to_ensure = {
-        "nome_comercial": "TEXT",
-        "cnpj": "TEXT",
-        "setor_cvm": "TEXT",
-        "gics_sector": "TEXT",
-        "gics_sector_slug": "TEXT",
-        "gics_industry_group": "TEXT",
-        "gics_industry": "TEXT",
-        "gics_sub_industry": "TEXT",
-        "gics_sub_industry_code": "TEXT",
-        "classification_origin": "TEXT",
-        "company_type": "TEXT NOT NULL DEFAULT 'comercial'",
-        "ticker_b3": "TEXT",
-        "coverage_rank": "INTEGER",
-        "is_active": "INTEGER NOT NULL DEFAULT 1",
-        "updated_at": "TEXT NOT NULL DEFAULT ''"
-    }
-
-    for col_name, col_type in columns_to_ensure.items():
-        if col_name.lower() not in existing:
-            conn.execute(text(f"ALTER TABLE companies ADD COLUMN {col_name} {col_type}"))
-
-    # #525: the legacy sector column was replaced by the canonical gics_* columns.
-    # SQLite refuses DROP COLUMN on an indexed column, so drop its index first.
-    if "setor_analitico" in existing:
-        conn.execute(text("DROP INDEX IF EXISTS idx_companies_setor"))
-        conn.execute(text("ALTER TABLE companies DROP COLUMN setor_analitico"))
-
 SQLITE_WRITE_BACKOFF_SECONDS = 0.6
 DEFAULT_TO_SQL_CHUNKSIZE = 2000
 SQLITE_SAFE_MAX_VARIABLES = 900
@@ -295,33 +128,14 @@ class CVMDatabase:
     @staticmethod
     def _build_engine(db_path: str) -> Engine:
         url = os.getenv("DATABASE_URL", "")
-        if url and not url.startswith("sqlite"):
-            # Never echo the URL: it may carry credentials.
-            raise ValueError("DATABASE_URL must be a sqlite:/// URL; CVMAnalytics supports only SQLite.")
-        if url:
-            return create_engine(url, connect_args={"check_same_thread": False})
-        abs_path = os.path.abspath(db_path)
-        os.makedirs(os.path.dirname(abs_path), exist_ok=True)
-        engine = create_engine(
-            f"sqlite:///{abs_path}",
-            connect_args={"check_same_thread": False},
-        )
-
-        @event.listens_for(engine, "connect")
-        def _configure_sqlite_connection(dbapi_connection, _connection_record) -> None:
-            cursor = dbapi_connection.cursor()
-            try:
-                cursor.execute("PRAGMA busy_timeout = 5000")
-                cursor.execute("PRAGMA synchronous = NORMAL")
-                cursor.execute("PRAGMA temp_store = MEMORY")
-                cursor.execute("PRAGMA cache_size = -64000")
-            finally:
-                cursor.close()
-
-        return engine
+        if not url:
+            abs_path = os.path.abspath(db_path)
+            os.makedirs(os.path.dirname(abs_path), exist_ok=True)
+            url = f"sqlite:///{abs_path}"
+        return create_sqlite_engine(url)
 
     def _init_db(self):
-        """Creates the necessary tables if they don't exist."""
+        """Applies pending schema migrations."""
         init_db_tables(self._engine)
 
     def _upsert_company_metadata(self, conn, company_name: str, cvm_code: int,

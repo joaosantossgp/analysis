@@ -6,7 +6,6 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
 
 import sys
 import pytest
@@ -31,32 +30,9 @@ class _RecorderConn:
         return self
 
 
-class _Ctx:
-    def __init__(self, conn):
-        self._conn = conn
-
-    def __enter__(self):
-        return self._conn
-
-    def __exit__(self, exc_type, exc, tb):
-        return False
-
-
 class _FakeEngine:
     def __init__(self, dialect_name: str):
         self.dialect = SimpleNamespace(name=dialect_name)
-        self.connect_conn = _RecorderConn()
-        self.begin_conn = _RecorderConn()
-        self.connect_calls = 0
-        self.begin_calls = 0
-
-    def connect(self):
-        self.connect_calls += 1
-        return _Ctx(self.connect_conn)
-
-    def begin(self):
-        self.begin_calls += 1
-        return _Ctx(self.begin_conn)
 
 
 def _new_db_with_engine(engine):
@@ -75,32 +51,17 @@ class _FakeFrame:
         return None
 
 
-@patch("src.financials.database._backfill_companies_metadata")
-def test_init_db_applies_pragmas_for_sqlite_only(mock_backfill):
-    db = _new_db_with_engine(_FakeEngine("sqlite"))
-    db._init_db()
-
-    pragma_sql = "\n".join(sql for sql, _ in db._engine.connect_conn.calls)
-    assert "PRAGMA journal_mode = WAL" in pragma_sql
-    assert "PRAGMA synchronous = NORMAL" in pragma_sql
-
-    ddl_sql = "\n".join(sql for sql, _ in db._engine.begin_conn.calls)
-    assert "CREATE TABLE IF NOT EXISTS financial_reports" in ddl_sql
-    assert "CREATE TABLE IF NOT EXISTS qa_logs" in ddl_sql
-    # SQLite indexes use regular begin() — no CONCURRENTLY
-    assert "idx_fr_cd_cvm" in ddl_sql
-    assert "CONCURRENTLY" not in ddl_sql
-
-
 def test_startup_keeps_only_the_financial_reports_indexes_reads_use(tmp_path):
     from sqlalchemy import create_engine, text
 
     path = tmp_path / "legacy.db"
     CVMDatabase(str(path))._engine.dispose()
     legacy = create_engine(f"sqlite:///{path}")
-    with legacy.begin() as conn:  # indexes created by versions before #586
+    with legacy.begin() as conn:  # indexes created by versions before #586, which had no schema version
         conn.execute(text('CREATE INDEX idx_fr_cd_cvm ON financial_reports("CD_CVM")'))
         conn.execute(text('CREATE INDEX idx_fr_cd_conta_period_label ON financial_reports("CD_CONTA", "PERIOD_LABEL")'))
+        conn.execute(text("DROP TABLE schema_migrations"))
+        conn.execute(text("PRAGMA user_version = 0"))
     legacy.dispose()
 
     db = CVMDatabase(str(path))
