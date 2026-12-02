@@ -7,7 +7,6 @@ from sqlalchemy import exc, text
 from src.financials import excel_mapping
 from src.financials.database import init_db_tables
 from src.financials.excel_mapping import (
-    EXCEL_MAPPING_TABLES_ADR_0012,
     ExcelMappingRepository,
     ModelMappingDefinition,
     ModelMappingEntry,
@@ -18,6 +17,80 @@ from src.financials.financial_tables import period_label
 from src.financials.resolver import ModelResolver
 from src.platform.db import build_engine
 from src.platform.settings import build_settings
+
+# The ADR 0012 shape of the Excel mapping tables (analyst work), as the cutover migration (#728) will create
+# it: STRICT, declared keys, overrides keyed by cd_cvm with the period label split (a null year and period is
+# GLOBAL: every period). Aliases and overrides name a model target that may exist only in code (the system
+# default mapping), so target_id has no key. Kept here until then: DDL outside migrations.py may only shrink.
+ADR_0012_DDL = (
+    """CREATE TABLE excel_mapping_presets (
+        preset_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT,
+        origin TEXT NOT NULL,
+        default_mapping_version TEXT NOT NULL,
+        sector_tags TEXT NOT NULL DEFAULT '[]',
+        notes TEXT,
+        validation_status TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    ) STRICT""",
+    """CREATE TABLE excel_mapping_entries (
+        preset_id TEXT NOT NULL REFERENCES excel_mapping_presets (preset_id) ON DELETE CASCADE,
+        target_id TEXT NOT NULL,
+        target_label TEXT NOT NULL,
+        group_name TEXT NOT NULL,
+        statement_type TEXT NOT NULL,
+        display_order INTEGER NOT NULL,
+        indent_level INTEGER NOT NULL DEFAULT 0,
+        required INTEGER NOT NULL DEFAULT 0 CHECK (required IN (0, 1)),
+        operation TEXT NOT NULL,
+        is_subtotal INTEGER NOT NULL DEFAULT 0 CHECK (is_subtotal IN (0, 1)),
+        PRIMARY KEY (preset_id, target_id)
+    ) STRICT""",
+    """CREATE TABLE excel_mapping_sources (
+        preset_id TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        statement_type TEXT NOT NULL,
+        line_id_base TEXT NOT NULL,
+        cd_conta TEXT,
+        label_snapshot TEXT,
+        sign INTEGER NOT NULL DEFAULT 1 CHECK (sign IN (-1, 1)),
+        PRIMARY KEY (preset_id, target_id, position),
+        FOREIGN KEY (preset_id, target_id)
+            REFERENCES excel_mapping_entries (preset_id, target_id) ON DELETE CASCADE
+    ) STRICT""",
+    """CREATE TABLE excel_mapping_company_defaults (
+        cd_cvm INTEGER PRIMARY KEY REFERENCES companies (cd_cvm),
+        preset_id TEXT NOT NULL REFERENCES excel_mapping_presets (preset_id),
+        updated_at TEXT NOT NULL
+    ) STRICT""",
+    """CREATE TABLE excel_mapping_aliases (
+        target_id TEXT NOT NULL,
+        normalized_phrase TEXT NOT NULL,
+        match_type TEXT NOT NULL,
+        scope TEXT NOT NULL DEFAULT 'global',
+        PRIMARY KEY (target_id, normalized_phrase)
+    ) STRICT""",
+    """CREATE TABLE excel_mapping_overrides (
+        cd_cvm INTEGER NOT NULL REFERENCES companies (cd_cvm),
+        target_id TEXT NOT NULL,
+        fiscal_year INTEGER,
+        period TEXT CHECK (period IN ('Q1', 'Q2', 'Q3', 'Q4', 'FY')),
+        source_code TEXT NOT NULL,
+        source_desc TEXT,
+        sign INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL,
+        CHECK ((fiscal_year IS NULL) = (period IS NULL))
+    ) STRICT""",
+    # One override per company, target and period; STRICT keys cannot hold the null of GLOBAL.
+    """CREATE UNIQUE INDEX idx_excel_mapping_overrides_company
+        ON excel_mapping_overrides (cd_cvm, target_id, ifnull(fiscal_year, 0), ifnull(period, ''))""",
+    "CREATE INDEX idx_excel_mapping_presets_name ON excel_mapping_presets (name)",
+    "CREATE INDEX idx_excel_mapping_sources_line ON excel_mapping_sources (statement_type, line_id_base)",
+    "CREATE INDEX idx_excel_mapping_aliases_target ON excel_mapping_aliases (target_id)",
+)
 
 TABLES = ("excel_mapping_presets", "excel_mapping_entries", "excel_mapping_sources",
           "excel_mapping_company_defaults", "excel_mapping_aliases", "excel_mapping_overrides")
@@ -77,7 +150,7 @@ def _target(engine):
     with engine.begin() as conn:
         for table in TABLES:
             conn.execute(text(f"DROP TABLE {table}"))
-        for statement in EXCEL_MAPPING_TABLES_ADR_0012:
+        for statement in ADR_0012_DDL:
             conn.execute(text(statement))
     return engine
 
