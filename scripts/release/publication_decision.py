@@ -114,7 +114,6 @@ RISK_AREAS: dict[str, tuple[str, ...]] = {
         "src/*scraper*",
         "src/companies/catalog.py",
         "src/companies/market_cap.py",
-        "src/news/fetcher.py",
     ),
     "desktop shell, bridge and updater": ("desktop/*",),
 }

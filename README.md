@@ -128,10 +128,10 @@ map.
 
 CVM DFP/ITR filings from `dados.cvm.gov.br` are the primary official source for
 financial statements. B3/CVM identifiers, GICS mappings, Yahoo Finance market
-data, Google News RSS, ONS/CCEE/ANEEL/OWID energy datasets, and user imports
+data, ONS/CCEE/ANEEL/OWID energy datasets, and user imports
 are separate sources with different reliability levels.
 
-Do not treat Yahoo Finance, yfinance, Google News, or other external/aggregator
+Do not treat Yahoo Finance, yfinance, or other external/aggregator
 sources as equivalent to CVM or B3 official data. Documentation and UI should
 distinguish official, external, reported, calculated, estimated, and imported
 data. Calculated values must remain traceable to source, company, period,

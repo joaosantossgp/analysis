@@ -62,18 +62,19 @@ Data completeness (`/settings/cvm_financials`) reports local-data completeness a
 separate surface.
 Company Excel mapping retains its route and dedicated window.
 
-News is retired from primary navigation. Old `/news/*` URLs show
+News was removed. Old `/news/*` URLs show
 [RetiredNewsPage](../../apps/desktop-web/src/routes/RetiredNewsPage.tsx#L4), and
 saved Home news widgets show
 [RetiredNewsCard](../../apps/desktop-web/src/components/home/widgets/RetiredNewsCard.tsx#L5)
-without querying news. The former `NewsPage.tsx` route file was removed;
-`src/news/`, the News bridge and downloaded data/settings remain preserved.
+without querying news. `src/news/`, the News bridge, `desktop/news_dev_server.py`
+and the News mocks and types were deleted (#721); a leftover `news.db` is only
+reported in Settings · Storage as removable.
 
 ## Top-Level Folders
 
 | Folder | Classification | Notes |
 |---|---|---|
-| `src/` | Active Python core | Settings, CVM ingestion, SQLite schema, read services, companies, financials, Excel, refresh jobs, energy modules and retained News backend |
+| `src/` | Active Python core | Settings, CVM ingestion, SQLite schema, read services, companies, financials, Excel, refresh jobs and energy modules |
 | `desktop/` | Active desktop runtime | pywebview entrypoint, bridge/mixins, services, updater, PyInstaller spec, build script |
 | `apps/desktop-web/` | Active packaged UI | Vite + React + TypeScript |
 | `apps/api/` | Active HTTP adapter | FastAPI adapter and API tests; not the packaged desktop UI |

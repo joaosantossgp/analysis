@@ -153,17 +153,19 @@ News workspace or a redirect to a news feed.
 Saved Home `top-news` widgets render
 [RetiredNewsCard](../apps/desktop-web/src/components/home/widgets/RetiredNewsCard.tsx#L5),
 which preserves the saved configuration, offers removal and does not query news.
-The widget is no longer offered for new layouts. News storage and backend code,
-including [NewsBridgeMixin](../desktop/bridge.py#L26) and `src/news/`, remain;
-retiring the UI did not delete downloaded data or saved settings.
+The widget is no longer offered for new layouts. These two components are all
+that remains of News: the backend, bridge methods, dev server, mocks and the
+`news.db` database were removed (#721). A `news.db` left on disk by an earlier
+version is never opened or deleted; Settings · Storage reports it as removable
+([News Data](data-sources.md#news-data)).
 
 ## Local-First Model
 
 The packaged app writes runtime data under
 `%USERPROFILE%\Documents\CVMAnalytics` unless overridden. The install folder is
 treated as application code/assets, not as mutable user data. Already-downloaded
-data remains usable offline; refreshes, market-data updates, news collection,
-and software update checks require network access.
+data remains usable offline; refreshes, market-data updates and software update
+checks require network access.
 
 SQLite databases, source files, caches, logs, and Excel outputs are local
 artifacts. The bridge exposes explicit loading, empty, error, and blocked states

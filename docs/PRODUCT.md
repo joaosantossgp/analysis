@@ -49,10 +49,11 @@ visible as a utility. Companies owns Directory, Coverage and Assets & Mapping.
 Coverage retains universes, prioritization, work queue and capacity planning;
 old `/coverage/*` links redirect without losing query parameters.
 
-News is retired from navigation, commands, routes and Settings controls. Old
-routes and saved News widgets explain retirement without querying news. Stored
-news, backend services and widget configuration remain intact; removing a saved
-widget requires an explicit user action.
+News was removed from navigation, commands, routes, Settings controls and the
+backend. Old routes and saved News widgets explain retirement without querying
+news. Widget configuration remains intact, and removing a saved widget requires
+an explicit user action. A `news.db` from an earlier version is never deleted
+by the app; Settings · Storage reports it as removable.
 
 While the local database has no statements, Home leads with one action,
 "Download CVM data", below the Analyst Workspace header; layout choices stay as

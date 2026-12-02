@@ -69,7 +69,7 @@ belongs outside the product or in a future research note until its role is clear
 ### Local-First
 
 Already-downloaded data must remain usable offline. Refreshes, software updates,
-news collection, market data updates, and external-source imports may require a
+market data updates, and external-source imports may require a
 network, but normal analysis should not depend on hidden remote calls.
 
 Runtime data belongs in the user's CVMAnalytics data root. Source files,
@@ -177,8 +177,8 @@ Current verified direction:
   prioritization, work queue and capacity. This is separate from issuer-level
   Coverage Status and Settings' local-data coverage.
 - The [implemented Coverage workflow](product-workflows.md#coverage-best-practices-v1)
-  records owner responsibility, manager decisions, export and retained local
-  News workload evidence. News task handoffs are unsupported after UI retirement.
+  records owner responsibility, manager decisions and export. It no longer
+  reads News workload; News was removed (#721).
 
 Target direction:
 
@@ -429,14 +429,14 @@ Current verified direction:
 - Current docs define source classes for official reported, official external
   dataset, external/unofficial, user import, calculated, and estimated/planned.
 - Current docs verify CVM financial statement ingestion, Yahoo/yfinance-backed
-  market data paths, retained News backend/data, energy sources, runtime data
-  roots, and source auditability requirements. News is retired from the active
-  interface; its [source policies](data-sources.md#news-data) still apply.
+  market data paths, energy sources, runtime data roots, and source
+  auditability requirements. News was removed; see
+  [News Data](data-sources.md#news-data) for a leftover `news.db`.
 
 Target direction:
 
-- Continue to distinguish CVM/B3 official data from Yahoo/yfinance, Google
-  News, and other external or aggregator sources.
+- Continue to distinguish CVM/B3 official data from Yahoo/yfinance and other
+  external or aggregator sources.
 - Preserve downloaded data and source snapshots where they support auditability.
 - Avoid repeated external calls when local snapshots or caches should be used.
 - Handle invalid tickers and unavailable sources explicitly.

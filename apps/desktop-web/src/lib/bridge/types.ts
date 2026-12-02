@@ -65,39 +65,6 @@ import type {
   CvmRegistryEntry
 } from "./types.distribution";
 
-import type {
-  AddCustomNewsSourceParams,
-  AddCustomNewsSourceResult,
-  BackfillNewsArticleContentParams,
-  BackfillNewsArticleContentResult,
-  ApplyNewsClassificationCorrectionParams,
-  ApplyNewsClassificationCorrectionResult,
-  NewsArticleClassificationResponse,
-  NewsArticleContentResponse,
-  UpdateNewsArticleStateParams,
-  UpdateNewsArticleStateResult,
-  NewsArticlesParams,
-  NewsArticlesResponse,
-  NewsCompanyScopeResponse,
-  NewsCollectionRunsResponse,
-  NewsGoogleCompanyFeedSettings,
-  NewsOverviewParams,
-  NewsOverviewResponse,
-  NewsRefreshStatus,
-  NewsRetentionStatus,
-  NewsSourceMutationResult,
-  NewsSourcesResponse,
-  SaveNewsGoogleCompanyFeedSettingsParams,
-  SaveNewsGoogleCompanyFeedSettingsResult,
-  SaveNewsRetentionPolicyParams,
-  SaveNewsRetentionPolicyResult,
-  CleanupNewsExtractedContentResult,
-  SetNewsCompanyScopeOverrideParams,
-  SetNewsCompanyScopeOverrideResult,
-  SetNewsCompanyScopeUniverseParams,
-  SetNewsCompanyScopeUniverseResult
-} from "./types.news";
-
 export type {
   DistributorEntry,
   DistributorDetail,
@@ -112,47 +79,6 @@ export type {
   AssetMappingEntry,
   CvmRegistryEntry
 };
-
-export type {
-  AddCustomNewsSourceParams,
-  AddCustomNewsSourceResult,
-  BackfillNewsArticleContentParams,
-  BackfillNewsArticleContentResult,
-  ApplyNewsClassificationCorrectionParams,
-  ApplyNewsClassificationCorrectionResult,
-  NewsArticle,
-  NewsArticleClassificationResponse,
-  NewsArticleContentResponse,
-  NewsArticleState,
-  NewsArticlesParams,
-  NewsArticlesResponse,
-  NewsCompanyScopeOverride,
-  NewsCompanyScopeResponse,
-  NewsCollectionRun,
-  NewsCollectionRunsResponse,
-  NewsGoogleCompanyFeedSettings,
-  NewsOverviewParams,
-  NewsOverviewResponse,
-  NewsOverviewSection,
-  NewsRefreshSourceResult,
-  NewsRefreshStatus,
-  NewsRetentionPolicy,
-  NewsRetentionStatus,
-  NewsSource,
-  NewsSourceMutationResult,
-  NewsSourcesResponse,
-  SaveNewsRetentionPolicyParams,
-  SaveNewsRetentionPolicyResult,
-  SaveNewsGoogleCompanyFeedSettingsParams,
-  SaveNewsGoogleCompanyFeedSettingsResult,
-  CleanupNewsExtractedContentResult,
-  SetNewsCompanyScopeOverrideParams,
-  SetNewsCompanyScopeOverrideResult,
-  SetNewsCompanyScopeUniverseParams,
-  SetNewsCompanyScopeUniverseResult,
-  UpdateNewsArticleStateParams,
-  UpdateNewsArticleStateResult
-} from "./types.news";
 
 export type {
   KPICatalogEntry,
@@ -300,28 +226,6 @@ export interface BridgeApi {
   start_storage_inventory_scan(params?: Record<string, unknown>): Promise<StartStorageInventoryScanResult>;
   get_storage_inventory_scan_status(params?: Record<string, unknown>): Promise<StorageScanStatus>;
   open_status_path(params: Record<string, unknown>): Promise<OpenStatusPathResult>;
-  get_news_articles(params?: NewsArticlesParams): Promise<NewsArticlesResponse>;
-  get_news_overview(params?: NewsOverviewParams): Promise<NewsOverviewResponse>;
-  get_news_company_scope(params?: Record<string, unknown>): Promise<NewsCompanyScopeResponse>;
-  get_news_google_company_feed_settings(params?: Record<string, unknown>): Promise<NewsGoogleCompanyFeedSettings>;
-  get_news_retention_status(params?: Record<string, unknown>): Promise<NewsRetentionStatus>;
-  get_news_article_classification(params: { article_id: string }): Promise<NewsArticleClassificationResponse>;
-  get_news_article_content(params: { article_id: string }): Promise<NewsArticleContentResponse>;
-  get_news_sources(params?: Record<string, unknown>): Promise<NewsSourcesResponse>;
-  get_news_collection_runs(params?: { limit?: number }): Promise<NewsCollectionRunsResponse>;
-  get_news_refresh_status(params?: Record<string, unknown>): Promise<NewsRefreshStatus>;
-  refresh_news_sources(params?: Record<string, unknown>): Promise<NewsRefreshStatus>;
-  set_news_source_enabled(params: { source_id: string; enabled: boolean }): Promise<NewsSourceMutationResult>;
-  set_news_source_priority(params: { source_id: string; priority: number }): Promise<NewsSourceMutationResult>;
-  add_custom_news_source(params: AddCustomNewsSourceParams): Promise<AddCustomNewsSourceResult>;
-  update_news_article_state(params: UpdateNewsArticleStateParams): Promise<UpdateNewsArticleStateResult>;
-  apply_news_classification_correction(params: ApplyNewsClassificationCorrectionParams): Promise<ApplyNewsClassificationCorrectionResult>;
-  set_news_company_scope_override(params: SetNewsCompanyScopeOverrideParams): Promise<SetNewsCompanyScopeOverrideResult>;
-  set_news_company_scope_universe(params: SetNewsCompanyScopeUniverseParams): Promise<SetNewsCompanyScopeUniverseResult>;
-  save_news_google_company_feed_settings(params: SaveNewsGoogleCompanyFeedSettingsParams): Promise<SaveNewsGoogleCompanyFeedSettingsResult>;
-  save_news_retention_policy(params: SaveNewsRetentionPolicyParams): Promise<SaveNewsRetentionPolicyResult>;
-  cleanup_news_extracted_content(params?: { dry_run?: boolean }): Promise<CleanupNewsExtractedContentResult>;
-  backfill_news_article_content(params?: BackfillNewsArticleContentParams): Promise<BackfillNewsArticleContentResult>;
   get_companies(params: Record<string, unknown>): Promise<CompanyDirectoryPage>;
   get_company_info(params: Record<string, unknown>): Promise<CompanyInfo>;
   get_company_financial_readiness(

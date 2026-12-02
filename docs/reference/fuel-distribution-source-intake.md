@@ -90,8 +90,8 @@ Default pilot shape:
   build metadata in SQLite;
 - publish only compact SQLite marts for default app reads.
 
-Do not write the full detail corpus directly into `cvm_financials.db`,
-`energy_kpis.db`, or `news.db`.
+Do not write the full detail corpus directly into `cvm_financials.db` or
+`energy_kpis.db`.
 
 ## Initial Fact Families
 

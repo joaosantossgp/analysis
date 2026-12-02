@@ -32,7 +32,6 @@ Key local paths:
 | Data update ends "Completed with N failures" | Open the Data panel: failed companies are listed with their error and a Retry |
 | Company has no history | It may exist in the catalog but have no local CVM statement rows; use **Update company** on its page |
 | Market widgets empty | Ticker mapping or unofficial market-data provider may be unavailable |
-| News content unavailable | Only metadata/feed summary may be stored; the app does not bypass paywalls |
 | Excel export fails | Check output directory permissions, open-file locks, and exporter tests |
 | Packaged app launches old version | Check Settings -> Diagnostics build provenance and release ZIP layout |
 | Updater fails | The top-bar Update pill reads "Update failed" and its panel shows the error; the installed version keeps running. Inspect `%LOCALAPPDATA%\CVMAnalytics\update_error.log` and rollback directory |
@@ -91,7 +90,7 @@ Before documenting a bug as fixed, record:
 - active data root and database path;
 - app version/build provenance;
 - bridge method or route involved;
-- source class involved: CVM, external market data, news, energy, user import,
+- source class involved: CVM, external market data, energy, user import,
   calculated;
 - minimal reproduction;
 - command/test or manual check used to validate the fix.

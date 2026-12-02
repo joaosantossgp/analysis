@@ -99,7 +99,7 @@ Financial statement exports must distinguish:
 - reported source rows from standardized model labels;
 - unavailable source lines from actual zero values;
 - CVM-reported values from CVMAnalytics-calculated KPIs/checks;
-- official CVM statement values from external market or news data.
+- official CVM statement values from external market data.
 
 DRE `3.99` per-share values remain BRL/share for REAL filings and display decimal
 precision on raw sheets. They are not scaled as BRL thousands or derived by
@@ -148,7 +148,7 @@ The coverage universe export produces a comprehensive, audit-grade workbook with
 - **Summary**: High-level universe parameters, company counts, and overall capacity metrics.
 - **Priorities**: The priority list of all companies in the universe, including their score, owner, score status, and any missing data flags. Blocked scores are exported as the string `"Blocked"` (never `0.0`), and partial scores as `"Partial"`. Missing numbers are exported as `"-"`.
 - **Priority Factors**: Granular breakdown mapping each company against every priority scoring factor (raw value, weight, contribution, and missing flags).
-- **Work Queue**: Active data-quality, news, checklist, and owner assignment tasks.
+- **Work Queue**: Active data-quality, checklist, and owner assignment tasks.
 - **Capacity**: Tier load breakdown, hours by analyst owner, and scenario assumptions.
 - **Decision History**: Audit trail of analyst assignments, score overrides, and manager decisions.
 - **Methodology**: Documentation of prioritization scoring rules, weights, capacity multipliers, and caveats.

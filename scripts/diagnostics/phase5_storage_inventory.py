@@ -47,12 +47,6 @@ SAFE_COUNT_TABLES_BY_DB: dict[str, set[str]] = {
         "plant_parcel_source_submarket_monthly_mart",
         "source_snapshots",
     },
-    "news": {
-        "news_sources",
-        "news_articles",
-        "news_refresh_status",
-        "news_classification_rules",
-    },
 }
 
 NEVER_DEFAULT_COUNT_TABLES = {
@@ -87,7 +81,6 @@ def _resolve_paths(data_dir_arg: str | None) -> tuple[Path, dict[str, Path], dic
         databases = {
             "cvm_financials": db_dir / "cvm_financials.db",
             "energy_kpis": db_dir / "energy_kpis.db",
-            "news": db_dir / "news.db",
         }
     else:
         settings = build_settings()
@@ -95,7 +88,6 @@ def _resolve_paths(data_dir_arg: str | None) -> tuple[Path, dict[str, Path], dic
         databases = {
             "cvm_financials": settings.paths.db_path.expanduser().resolve(),
             "energy_kpis": settings.paths.energy_kpi_db_path.expanduser().resolve(),
-            "news": settings.paths.news_db_path.expanduser().resolve(),
         }
 
     folders = {

@@ -254,6 +254,8 @@ def test_coverage_universe_service_lifecycle(test_engine):
     assert len(work_queue) > 0
     # Make sure petr4 model_updated task is NOT in the queue
     assert not any(t["cd_cvm"] == 9512 and t["task_type"] == "checklist_incomplete" and "model_updated" in (t.get("item_key") or "") for t in work_queue)
+    # News was removed (#721): the queue no longer reads a News database or emits News tasks.
+    assert not any(t["task_type"].startswith("news") for t in work_queue)
 
     # 11. Verify capacity calculations
     cap_data = service.get_capacity_data(u_id)

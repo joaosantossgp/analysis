@@ -5,7 +5,7 @@ import type { WidgetCommonProps } from "./shared/widgetTypes";
 export function RetiredNewsCard({ headerControls, isMinimized, onRemove }: WidgetCommonProps) {
   return <Panel title="News has been retired" actions={headerControls}>
     {!isMinimized && <div className="space-y-3 text-sm text-secondary">
-      <p>Your downloaded news and saved widget configuration have been preserved. This widget no longer loads news.</p>
+      <p>Your saved widget configuration is preserved. Downloaded news is left on disk and listed in Settings · Storage as removable. This widget no longer loads news.</p>
       <Link to="/empresas" className="text-id-link underline">Open Companies</Link>
       <button type="button" onClick={onRemove} className="block underline">Remove from layout</button>
     </div>}

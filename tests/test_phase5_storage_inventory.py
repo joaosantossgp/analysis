@@ -155,7 +155,7 @@ def test_inventory_json_schema_is_stable(tmp_path: Path):
         "databases",
         "folders",
     }
-    assert set(decoded["databases"]) == {"cvm_financials", "energy_kpis", "news"}
+    assert set(decoded["databases"]) == {"cvm_financials", "energy_kpis"}
     assert {"data_root", "db", "cache", "output", "logs"}.issubset(
         decoded["folders"]
     )

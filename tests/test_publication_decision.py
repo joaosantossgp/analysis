@@ -114,7 +114,6 @@ def test_malformed_last_publication_is_rejected(bad) -> None:
         "src/financials/marts.py",
         "src/companies/coverage.py",
         "src/companies/market_cap.py",
-        "src/news/fetcher.py",
         "desktop\\updater.py",
         "./desktop/updater.py",
     ],
@@ -236,7 +235,7 @@ def test_risk_areas_are_one_list_covering_the_five_areas() -> None:
         ("desktop/build_desktop.ps1", "packaging and build scripts"),
         ("desktop/updater.py", "desktop shell, bridge and updater"),
         ("requirements.txt", "dependency manifests"),
-        ("src/news/schema.py", "database schema and migrations"),
+        ("src/energy_kpi/schema.py", "database schema and migrations"),
         ("src/refresh/jobs.py", "ingestion and refresh"),
     ],
 )

@@ -39,9 +39,6 @@ describe("coverage work queue handoffs", () => {
       "unassigned_owner",
       "incomplete_checklist",
       "checklist_gap",
-      "news_mapping_unavailable",
-      "news_gap",
-      "news_db_unavailable",
     ];
 
     expect(SUPPORTED_COVERAGE_WORK_QUEUE_TYPES).toEqual(taskTypes);
@@ -50,7 +47,7 @@ describe("coverage work queue handoffs", () => {
       const handoff = resolveCoverageWorkQueueHandoff(
         {
           task_type: taskType,
-          cd_cvm: taskType === "news_db_unavailable" ? null : 9512,
+          cd_cvm: 9512,
           reason: `${taskType} reason`,
           severity: "low",
         },

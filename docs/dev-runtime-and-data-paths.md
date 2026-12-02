@@ -541,7 +541,7 @@ answer. Screens and API facades are unchanged.
 
 | Simulation | Answers | What shows |
 |---|---|---|
-| Offline | The browser's `navigator.onLine` reads false (screens read it, not the bridge); `start_data_update`, `request_refresh`, `apply_update`, `check_update` with `force`, and the market, B3, news and energy refreshes fail with "Simulated offline" without reaching the bridge | "· OFFLINE" in the data pill, "Offline — connect to download" |
+| Offline | The browser's `navigator.onLine` reads false (screens read it, not the bridge); `start_data_update`, `request_refresh`, `apply_update`, `check_update` with `force`, and the market, B3 and energy refreshes fail with "Simulated offline" without reaching the bridge | "· OFFLINE" in the data pill, "Offline — connect to download" |
 | Data update fails | `start_data_update` starts nothing and answers accepted; from then on `get_local_database_state` reads `failed` with "Simulated failure" | "Data update failed" in the data pill and Home |
 | App update available | `check_update` reads an available release named "simulated"; `apply_update` and `snooze_update` refuse | The top bar update pill and panel |
 | First run | `get_local_database_state` reads an empty database; `start_data_update` refuses | Home's empty-database hero, "EMPTY" pill |

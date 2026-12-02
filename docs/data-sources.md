@@ -8,7 +8,7 @@ CVMAnalytics must distinguish source reliability and data type explicitly.
 |---|---|---|
 | Official reported | Published by the legal/regulatory source | CVM DFP/ITR statement CSVs from `dados.cvm.gov.br`; B3/CVM identifiers when sourced from official registries |
 | Official external dataset | Official source outside CVM statements | ANEEL open data, ONS/CCEE datasets where the module records source metadata |
-| External/unofficial | Useful market or context data, not equivalent to CVM/B3 | Yahoo Finance/yfinance market cap and price history, Google News RSS |
+| External/unofficial | Useful market or context data, not equivalent to CVM/B3 | Yahoo Finance/yfinance market cap and price history |
 | User import | Operator-provided files | Manual source/import workflows and market-cap snapshots |
 | Calculated | Derived by CVMAnalytics | KPIs, model formulas, checks, coverage scores, transformed quarterly values |
 | Curated | Assigned by CVMAnalytics with recorded basis, confidence and evidence; not an official classification | GICS sub-industry per company (`data/curation/gics_curated.csv`, see `reference/gics-import.md`) |
@@ -159,24 +159,19 @@ statements.
 
 ## News Data
 
-News is retired from the active interface. Existing `/news/*` URLs show a
-[retirement notice](../apps/desktop-web/src/App.tsx#L154); the former
-`NewsPage.tsx` route file was removed. Saved settings and downloaded data remain, as do
-[`src/news/`](../src/news/) and the [News bridge](../desktop/bridge.py#L26).
-See [retired News UI](architecture.md#retired-news-ui) for compatibility behavior.
+News was removed by owner decision
+([ADR 0012](decisions/0012-financial-database-redesign.md)). The app has no
+News collection code, bridge methods or database: it no longer creates
+`db/news.db`, and Coverage no longer reads News workload or emits News tasks.
+Existing `/news/*` URLs show a
+[retirement notice](../apps/desktop-web/src/App.tsx#L144); see
+[retired News UI](architecture.md#retired-news-ui).
 
-The retained backend collects metadata and, when allowed, readable content from
-registered sources. Google News feeds remain aggregator sources, not official
-company or regulatory sources. Source reliability and content-storage policy
-remain explicit in the [source registry](../src/news/sources.py#L75) and
-[collection service](../src/news/service.py#L474). Paywalls must not be bypassed;
-the [article fetcher](../src/news/fetcher.py#L258) preserves paywalled/unavailable
-states instead of presenting protected content as available.
-
-Coverage still reads [local News workload](../src/companies/coverage.py#L706)
-without network calls. Its news-gap evidence remains visible, but the
-[News handoffs are unsupported](../apps/desktop-web/src/components/coverage/workQueueHandoffs.ts#L130).
-Retaining that data does not restore a News workspace.
+A `news.db` left by an earlier version is never opened, changed or deleted.
+The [storage inventory](../desktop/storage_inventory.py#L657) lists it in
+Settings · Storage as "News (retired, removable)" and as a reclaimable
+candidate; the user deletes it by hand when the downloaded articles are no
+longer needed.
 
 ## Energy And Utility Sources
 
@@ -273,7 +268,9 @@ Key local artifacts:
 
 - `db/cvm_financials.db`: CVM statements and app tables;
 - `db/energy_kpis.db`: energy KPI data;
-- `db/news.db`: local news metadata/content database;
+- `db/news.db`: only on installs from before News was removed; no longer
+  created or read, reported in Settings · Storage as removable
+  ([News Data](#news-data));
 - `input/raw` and `input/processed`: CVM source ZIPs and extracted files;
 - `cache`: health snapshots, active universe cache, processed presence index;
 - `metadata`: source/import metadata and storage inventory;
@@ -281,7 +278,7 @@ Key local artifacts:
 - `logs`: refresh/update/runtime logs depending on mode.
 
 Offline access means the app can read already-downloaded local data. It does
-not mean refresh/update/news/market-data operations work without network access.
+not mean refresh/update/market-data operations work without network access.
 
 Storage rules:
 
@@ -345,7 +342,7 @@ Rules:
 - Never silently fall back from official data to external data.
 - Never present mocks, placeholders, static definitions, or planned data as
   real observations.
-- Yahoo Finance/yfinance, Google News, and other aggregators are not equivalent
+- Yahoo Finance/yfinance and other aggregators are not equivalent
   to CVM or B3 official data.
 - Calculated values must remain traceable through
   `number -> formula/transformation -> source -> company/entity -> period -> unit -> timestamp`.

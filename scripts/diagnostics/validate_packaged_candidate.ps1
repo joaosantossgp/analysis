@@ -332,7 +332,6 @@ function New-ChildEnvironment {
     CVM_ENERGY_KPI_DB = (Join-Path $DataRoot 'db\energy_kpis.db')
     CVM_ENERGY_KPI_RAW_DIR = (Join-Path $DataRoot 'raw\energy')
     CVM_ENERGY_HOURLY_HOT_COLD_MANIFEST = (Join-Path $DataRoot 'analytics\energy\ccee_plant_generation_hourly\manifest.json')
-    CVM_NEWS_DB = (Join-Path $DataRoot 'db\news.db')
     CVM_OUTPUT_DIR = (Join-Path $DataRoot 'output')
     CVM_LOG_DIR = (Join-Path $DataRoot 'logs')
     CVM_CACHE_DIR = (Join-Path $DataRoot 'cache')

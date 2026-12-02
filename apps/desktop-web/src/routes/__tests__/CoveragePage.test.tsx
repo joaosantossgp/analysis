@@ -20,8 +20,8 @@ function render(section: "universes" | "prioritization" | "work-queue" | "capaci
     client.setQueryData(["coverage-universe-detail", universe.id], { ...universe, companies: [] });
     client.setQueryData(["coverage-scores", universe.id], []);
     client.setQueryData(["coverage-work-queue", universe.id], [{
-      task_type: "news_db_unavailable", reason: "News source unavailable",
-      suggested_action: "Review news source", severity: "high",
+      task_type: "missing_market_cap", reason: "Market cap unavailable",
+      suggested_action: "Import or refresh market cap data", severity: "high",
     }]);
     client.setQueryData(["coverage-capacity", universe.id], {
       available_hours: 1600, required_hours: 0, capacity_utilization_pct: 0,
@@ -53,7 +53,7 @@ describe("Coverage workspace composition", () => {
   it.each([
     ["universes", "Recommendation Package"],
     ["prioritization", "Fixture coverage"],
-    ["work-queue", "News source unavailable"],
+    ["work-queue", "Market cap unavailable"],
     ["capacity", "Partial source coverage"],
   ] as const)("renders the selected %s workspace from local query data", (section, message) => {
     const markup = render(section);
