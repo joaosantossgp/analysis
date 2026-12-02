@@ -3,8 +3,9 @@
 Status: Accepted (2026-12-02). The owner approved the direction and told the
 agent to proceed to implementation in chat on 2026-12-02 (goal #717). Not yet
 implemented beyond the dev-flagged dual write of #723, the dev-flagged reads and
-the marts rebuilt by every data update of #724, and the dev-flagged job store of
-#726 (see [Implementation notes](#implementation-notes)). The removal of the withdrawn
+the marts rebuilt by every data update of #724, the workbook equality and
+Excel mapping conversion of #725, and the dev-flagged job store of #726 (see
+[Implementation notes](#implementation-notes)). The removal of the withdrawn
 entity-registry code is still open (see "Removed"). It complements
 [ADR 0007](0007-local-analytical-storage.md) and
 [ADR 0008](0008-database-alignment-before-app-development.md); it does not
@@ -521,6 +522,71 @@ end of every data update, with or without the flag. Decisions:
   of them with no lineage record (in all 12 companies), and 1,179
   `ACCOUNT_IDENTITY_AMBIGUOUS` events. One company of 501 (cd_cvm 24228)
   imports nothing with or without the flag ("No supported statements found").
+
+**2026-12-02, #725.** Behind the same dev flag, company workbooks come from the
+new tables with the same sheets, columns and values. Decisions:
+
+- **No export reader needed a switch.** `build_company_excel_export` and the
+  bridge methods that call it (`download_company_excel`, `save_company_excel`,
+  `export_company_excel`) read only through `CVMQueryLayer` and the read
+  service, which #724 switched. Model mapping reads analyst work only
+  (`excel_mapping_*`), and no other exporter reads the financial tables. Proof:
+  flag-on workbooks are unchanged after the four current tables are emptied.
+- **`source_observations` has a fixed column list**
+  (`SOURCE_OBSERVATION_COLUMNS`, `docs/excel-exports.md`), used with the flag
+  off and on: the stored order of a BPA-first import, then any field outside
+  it in first-seen order. Before, the columns followed the stored payload order;
+  the only difference found between the two paths was the place of
+  `DT_INI_EXERC` when an import's first CSV was a DRE or DFC file (the Vale
+  fixture). `financial_qa` and `value_lineage` keep record field order, which
+  #724 already reproduces.
+- **Equality.** `compare_financial_reads.py` also builds each company's
+  workbooks (default scope, full history, DFC only, and the default scope with
+  a saved mapping override) four ways and compares them cell by cell: sheet
+  order and state, panes, filters, merged ranges, values, formulas as text and
+  number formats; only the export time is masked. It reports merged cells and
+  Excel error values as problems.
+- **Sample, not a budget** (31 companies imported offline from kept ZIPs,
+  2022-2026; 8 compared): 0 differences in 369 reads per mode and 128
+  workbooks, no merged cell or error value. The 8 cover two banks, the most
+  `ACCOUNT_IDENTITY_AMBIGUOUS` events of the sample (184), 2,582 unavailable
+  cells in one company (350 with no lineage record), ITR-only years, a partial
+  2026 (DRE and DFC only) and an evidence-only company (DRE and DFC only, every
+  year); the last two were imported from a subset of their real rows. Every
+  real import stored the fixed column order. One bank's (cd_cvm 19348) full
+  export is refused with and without the flag ("Required model line Net Income
+  is unresolved for period 1Q22"): the flag-off export path, which this slice
+  does not change, refuses it. Building a full workbook took
+  0.2-2.3 s with the flag off and 0-18% longer with it (median of 3); no query
+  needed a fix, since an export reads one company.
+- **Excel mapping tables (analyst work).** Additive only: no table changes
+  shape in this slice. The target DDL is `ADR_0012_DDL` in
+  `tests/test_excel_mapping_upgrade.py`, run there as the cutover migration
+  will run it (DDL outside `migrations.py` may only shrink, and no migration
+  may apply it yet): `STRICT`; entries
+  reference presets and sources reference entries, both `ON DELETE CASCADE`;
+  company defaults reference `companies` and presets (a preset in use cannot be
+  deleted); overrides use `cd_cvm` (FK) and split `period_label` into
+  `fiscal_year` and `period`, with both null for `GLOBAL` (every period), unique
+  by an expression index because `STRICT` key columns cannot be null. Aliases
+  and overrides keep `target_id` without a key: a target can exist only in code
+  (the system default mapping). `ExcelMappingRepository.save_preset` now updates
+  the preset row in place instead of deleting it, which declared keys need (a
+  delete would fail or cascade into company defaults); output is unchanged.
+- **What #727 must call.** In the new database, after migrations and after the
+  `companies` rows are copied (the keys refuse a default or override of a
+  missing company), with the cutover's mapping tables in place:
+  `copy_excel_mappings(old_connection, new_connection)` inside the new
+  database's transaction. It copies every row, returns the row count per table
+  for the verification step, and raises `ValueError` before commit for a row
+  the new tables cannot hold (an override label that is neither `GLOBAL` nor a
+  period label, or a key violation, listed). #728 replaces
+  `ensure_excel_mapping_tables_for_connection` with a migration that runs
+  `ADR_0012_DDL` (moved into `migrations.py`), and switches `ModelResolver` override reads
+  and writes to `cd_cvm`, `fiscal_year` and `period` (`period_label()` rebuilds
+  the label). That migration drops the current mapping tables, so it may run
+  only on the new, empty database: run on the analyst's database, it would
+  delete the rows #727 has to copy.
 
 **2026-12-02, #726.** Data update state was traced end to end before the store
 moved. Five stores existed (S1-S5):

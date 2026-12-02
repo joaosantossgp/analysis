@@ -49,10 +49,12 @@ Keep detail in the owning contract or dated evidence. Last updated: 2026-12-02.
   dev flag `CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES`. #724 makes every financial
   read use them behind the same flag (migration 3 views, unchanged contracts)
   and rebuilds the financial marts as the last step of every data update, with
-  or without the flag. #726 moves data update runs, worker jobs and per-company
-  status to one store behind the same flag (migration 4); the ADR records the
-  trace of the old stores. Excel export, the upgrade flow and the cutover are
-  not yet implemented.
+  or without the flag. #725 proves the company workbooks equal with the flag off
+  and on (fixed `source_observations` columns) and adds the ADR 0012 shape of the
+  Excel mapping tables with the copy the upgrade will run. #726 moves data
+  update runs, worker jobs and per-company status to one store behind the same
+  flag (migration 4); the ADR records the trace of the old stores. The upgrade
+  flow and the cutover are not yet implemented.
 - The [maintenance audit](research/2026-11-16-documentation-architecture-governance-audit.md)
   records the first round (#509-#511). Later CI/refactoring recommendations remain proposals.
 - Canonical company classification delivered (#516, #517-#525): one curated GICS

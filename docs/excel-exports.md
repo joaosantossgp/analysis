@@ -44,6 +44,32 @@ value text, filing version, currency/scale and source identity. The lineage
 sheet distinguishes reported, calculated and unavailable cells. Refresh does
 not write workbooks; every workbook comes from this on-demand export.
 
+Audit sheet columns. Every cell is text, exactly as stored; a field a record
+does not have is blank.
+
+- `source_observations` has a fixed column list,
+  `SOURCE_OBSERVATION_COLUMNS` in `src/financials/excel_exporter.py` (#725):
+  `CNPJ_CIA`, `DT_REFER`, `VERSAO`, `CD_CVM`, `GRUPO_DFP`, `MOEDA`,
+  `ESCALA_MOEDA`, `ORDEM_EXERC`, `DT_FIM_EXERC`, `CD_CONTA`, `DS_CONTA`,
+  `VL_CONTA`, `ST_CONTA_FIXA`, `DS_CONTA_norm`, `LINE_ID_BASE`,
+  `RAW_VL_CONTA`, `PERIOD_TYPE`, `STMT_TYPE_INTERNAL`, `REPORT_TYPE`,
+  `SOURCE_FILE`, `COMPANY_TYPE`, `DT_INI_EXERC`, `STATEMENT_TYPE`, `UNIT`,
+  `observation_id`, `imported_at`. This is the order an import stores when the
+  first CSV it reads is a balance-sheet file, which is the usual case. Before
+  #725 the columns followed the stored order, so an import whose first CSV was
+  a DRE or DFC file put `DT_INI_EXERC` after `ORDEM_EXERC`. A field outside
+  the list (records of older imports) follows it, in first-seen order.
+- `financial_qa` and `value_lineage` take their columns from the records, in
+  first-seen field order; `financial_qa` lists source observation ids in
+  `source_ids`.
+
+With the Python dev flag `CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES=1` (source runs
+only), every workbook is built from the [ADR 0012](decisions/0012-financial-database-redesign.md)
+tables through the same read layer, with the same sheets, columns and values
+(#725). `scripts/diagnostics/compare_financial_reads.py` builds each company's
+workbooks with the flag off and on and compares them cell by cell, except the
+export time.
+
 Single-statement scoped exports contain the relevant raw sheet plus metadata.
 They also include available source/lineage and QA evidence. Metadata marks
 legacy source evidence as unavailable rather than implying a clean QA result.
@@ -120,6 +146,7 @@ Use the narrowest relevant validation:
 pytest tests/test_excel_exporter.py -q
 pytest tests/test_excel_mapping.py -q
 pytest tests/test_period_scope.py -q
+pytest tests/test_financial_reads_new_tables.py -q  # workbooks equal with the dev flag off and on
 ```
 
 For release candidates, also validate:

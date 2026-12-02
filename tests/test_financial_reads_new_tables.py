@@ -4,19 +4,24 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text
 
+from pathlib import Path
+
 from scripts.diagnostics.compare_financial_reads import (
     _drop_volatile,
+    _exports,
     _first_difference,
     _plain,
     _reads,
+    _workbook,
     compare_financial_reads,
 )
 from src.companies.classification import set_user_classification, sync_curated_classification
 from src.financials import marts
+from src.financials.excel_exporter import SOURCE_OBSERVATION_COLUMNS
 from src.financials.financial_tables import NEW_TABLES_FLAG, reports_table
 from src.financials.marts import MART_NAMES, refresh_financial_marts
 from src.financials.read_service import CVMReadService
-from test_financial_tables import _import, importer  # noqa: F401  (fixture)
+from test_financial_tables import VALE_ROWS, _import, _write_zips, importer  # noqa: F401  (fixture)
 
 OLD_TABLES = ("financial_reports", "qa_logs", "financial_source_observations", "financial_value_lineage")
 
@@ -28,6 +33,42 @@ def vale(importer, monkeypatch):  # noqa: F811
     _import(importer)
     monkeypatch.delenv(NEW_TABLES_FLAG)
     return importer
+
+
+def _with_model_lines(rows: list[dict]) -> list[dict]:
+    """Vale 2024 plus the lines the default Model requires (BPA 1, BPP 2, DRE 3.05 and 3.11), cut from its DRE
+    3.01 rows: 2024 becomes a complete package. Synthetic values in CVM's file shape."""
+    extra = []
+    for row in rows:
+        if row["CD_CONTA"] != "3.01":
+            continue
+        for code, label in (("3.05", "Resultado Antes do Resultado Financeiro e dos Tributos"),
+                            ("3.11", "Lucro/Prejuizo Consolidado do Periodo")):
+            extra.append({**row, "CD_CONTA": code, "DS_CONTA": label, "VL_CONTA": f"{float(row['VL_CONTA']) / 4:.10f}"})
+        if row["DT_INI_EXERC"].endswith("-01-01"):  # one balance per reporting date; balance files have no start
+            stock = {key: value for key, value in row.items() if key != "DT_INI_EXERC"}
+            for statement, code, label in (("BPA", "1", "Ativo Total"), ("BPP", "2", "Passivo Total")):
+                extra.append({**stock, "SOURCE_FILE": row["SOURCE_FILE"].replace("DRE", statement),
+                              "GRUPO_DFP": f"DF Consolidado - {label}", "CD_CONTA": code, "DS_CONTA": label,
+                              "VL_CONTA": "500000000.0000000000"})
+    return rows + extra
+
+
+@pytest.fixture
+def vale_model(importer, monkeypatch):  # noqa: F811
+    """``vale`` with a complete 2024, so the default export builds a Model; its first CSV is now a BPA file."""
+    raw = Path(importer.raw_dir)
+    for archive in raw.glob("*.zip"):
+        archive.unlink()
+    _write_zips(raw, _with_model_lines(VALE_ROWS))
+    monkeypatch.setenv(NEW_TABLES_FLAG, "1")
+    _import(importer)
+    monkeypatch.delenv(NEW_TABLES_FLAG)
+    return importer
+
+
+def _sheets(workbook: dict) -> dict[str, dict]:
+    return {sheet["name"]: sheet for sheet in workbook["sheets"]}
 
 
 def _builds(engine) -> dict[str, tuple]:
@@ -44,8 +85,48 @@ def test_every_financial_read_is_equal_with_the_flag_on_and_from_marts(vale):
     assert {flag: build["status"] for flag, build in report["mart_builds"].items()} == {"off": "success", "on": "success"}
 
 
-def test_flag_on_reads_never_touch_the_current_tables(vale, monkeypatch):
-    """Emptying the current tables changes nothing a flag-on read returns: no reader was left on them."""
+def test_vale_workbooks_hold_evidence_only_with_observation_columns_in_the_fixed_order(vale):
+    """No balance sheet, so no complete period: the export holds evidence only. The first CSV the import read was
+    a DRE file, so its stored payloads put DT_INI_EXERC earlier; the sheet keeps the fixed order (#725)."""
+    service = CVMReadService(settings=vale.settings)
+    try:
+        workbooks = {name: _workbook(build()) for name, build in _exports(service, 4170).items()}
+        payload = service.query_layer.get_statement_provenance(4170, [2024], "DRE")["source_observations"][0]
+    finally:
+        service.engine.dispose()
+
+    full = _sheets(workbooks["full"])
+    assert "Model" not in full and "Financial evidence only" in full["README"]["rows"][0][0][0]
+    assert list(payload) != list(SOURCE_OBSERVATION_COLUMNS)
+    assert [value for value, _ in full["source_observations"]["rows"][0]] == list(SOURCE_OBSERVATION_COLUMNS)
+    assert workbooks["override"] == workbooks["full"]  # no Model, so the override has nothing to change
+    assert "raw_DFC" in _sheets(workbooks["DFC"]) and "raw_DRE" not in _sheets(workbooks["DFC"])
+
+
+def test_workbooks_with_a_model_and_a_mapping_override_are_equal_with_the_flag_on(vale_model):
+    report = compare_financial_reads(vale_model.settings)
+
+    assert report["differences"] == []
+    assert (report["workbooks"], report["workbook_errors"], report["workbook_problems"]) == (16, [], [])
+    service = CVMReadService(settings=vale_model.settings)
+    try:
+        workbooks = {name: _workbook(build()) for name, build in _exports(service, 4170).items()}
+        payload = service.query_layer.get_statement_provenance(4170, [2024], "DRE")["source_observations"][0]
+    finally:
+        service.engine.dispose()
+
+    full, override = _sheets(workbooks["full"]), _sheets(workbooks["override"])
+    assert list(full)[:2] == ["Model", "README"]
+    assert list(payload) == list(SOURCE_OBSERVATION_COLUMNS)  # what a BPA-first import stores
+    assert override["Model"] != full["Model"]  # the saved override moved revenue to another source line
+    assert "manual override applied for periods: 2024" in str(override["mapping_audit"]["rows"])
+    assert "manual override" not in str(full["mapping_audit"]["rows"])
+
+
+@pytest.mark.parametrize("imported", ["vale", "vale_model"])
+def test_flag_on_reads_never_touch_the_current_tables(imported, request, monkeypatch):
+    """Emptying the current tables changes nothing a flag-on read or workbook returns: no reader was left on them."""
+    vale = request.getfixturevalue(imported)
     engine = vale.db._engine
     sync_curated_classification(engine)
     monkeypatch.setenv(NEW_TABLES_FLAG, "1")
@@ -66,6 +147,7 @@ def test_flag_on_reads_never_touch_the_current_tables(vale, monkeypatch):
     assert {name: _first_difference(before[name], after[name]) for name in before if before[name] != after[name]} == {}
     assert before["4170.DRE.matrix.exclude_conflicts=False"]["table"]["rows"]
     assert before["4170.DRE.qa"]
+    assert all("sheets" in before[f"4170.workbook.{name}"] for name in ("full", "full_history", "DFC", "override"))
 
 
 def test_flag_on_reads_follow_the_classification_view(vale, monkeypatch):

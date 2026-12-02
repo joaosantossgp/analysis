@@ -1,4 +1,5 @@
-"""Compare every public financial read with the dev flag off and on, and mart-backed with raw (#724).
+"""Compare every public financial read and company workbook with the dev flag off and on, and
+mart-backed with raw (#724, #725).
 
 For a database whose companies were imported with CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES=1
 (both the current and the ADR 0012 tables hold them):
@@ -7,8 +8,10 @@ For a database whose companies were imported with CVMANALYTICS_DEV_NEW_FINANCIAL
 
 ``<data root>`` is the project root whose ``data/db/cvm_financials.db`` is read. The
 script REBUILDS THE FINANCIAL MARTS of that database (once per source), so run it on a
-copy. It reads each output four ways -- flag off / on, raw reads / marts -- and reports
-every difference from flag off with raw reads, which is the behavior before #724.
+copy; each company's override workbook also saves and deletes one Excel mapping override. It
+reads each output four ways -- flag off / on, raw reads / marts -- and reports every difference
+from flag off with raw reads, which is the behavior before #724. Workbooks are compared cell by
+cell (values, formulas, number formats, sheet order and state), except the export time.
 Exits 1 when a difference is found.
 """
 from __future__ import annotations
@@ -89,7 +92,8 @@ def _service(settings, flag: str, source: str):
 
 
 def _reads(service, settings, cd_cvms: list[int], seconds: dict[str, float] | None = None) -> dict[str, object]:
-    """Every public read of a financial fact, by name; ``seconds`` collects each read's time. Exports are #725."""
+    """Every public read of a financial fact and every company workbook, by name; ``seconds`` collects
+    each read's time (a workbook's: its build)."""
     from src.financials.local_data_coverage import build_local_data_coverage_report
     from src.platform.contracts import RefreshRequest, default_incremental_refresh_policy
     from src.refresh.jobs import RefreshJobRepository
@@ -134,6 +138,10 @@ def _reads(service, settings, cd_cvms: list[int], seconds: dict[str, float] | No
             provenance = read(f"{cd}.{stmt}.provenance", lambda: q.get_statement_provenance(cd, years, stmt))
             out[f"{cd}.{stmt}.qa_key_order"] = [list(event) for event in qa]
             out[f"{cd}.{stmt}.lineage_key_order"] = [list(record) for record in provenance["value_lineage"]]
+        for name, export in _exports(service, cd).items():
+            key = f"{cd}.workbook.{name}"
+            read(key, export)  # times the build only, not the comparison below
+            out[key] = _workbook(out[key])
     read("directory", lambda: service.list_companies(page_size=200))
     read("directory.search", lambda: service.list_companies(search="a", page_size=50))
     read("directory.light", lambda: q.get_companies_directory_light())
@@ -176,6 +184,66 @@ def _reads(service, settings, cd_cvms: list[int], seconds: dict[str, float] | No
     read("selector.annual_statement_presence", lambda: selector._load_annual_statement_presence(start, end))
     read("selector.local_year_span", selector._load_local_year_span)
     return out
+
+
+# Workbook export (#725): the export time is the only cell allowed to differ; an Excel error value or a
+# merged cell would make Excel repair the file (docs/excel-exports.md).
+_EXPORT_TIME_LABELS = {"Generated at", "Export timestamp"}
+_EXCEL_ERRORS = ("#NUM!", "#REF!", "#VALUE!", "#DIV/0!", "#NAME?", "#N/A", "#NULL!")
+OVERRIDE = ("DRE:3.01", "3.05")  # the harness override: revenue read from EBIT (a line every Model needs)
+
+
+def _exports(service, cd: int) -> dict:
+    """The company workbooks the bridge builds: default scope, full history, one statement, and the default
+    scope with a saved mapping override for the latest annual year (or every period)."""
+    from src.financials.resolver import ModelResolver
+
+    def build(**kwargs):
+        try:
+            return service.build_company_excel_export(cd, **kwargs)[1]
+        except ValueError as exc:  # the export's refusals (no evidence, invalid mapping) are outputs too
+            return {"error": str(exc)}
+
+    def with_override():
+        years = service.get_available_years(cd)
+        period = str(years[-1]) if years else "GLOBAL"
+        resolver = ModelResolver(service.engine)
+        resolver.save_override(cd, OVERRIDE[0], period, OVERRIDE[1], "override (compare_financial_reads)")
+        try:
+            return build()
+        finally:
+            resolver.delete_override(cd, OVERRIDE[0], period)
+
+    return {"full": build, "full_history": lambda: build(period_scope="full_history"),
+            "DFC": lambda: build(statement_type="DFC"), "override": with_override}
+
+
+def _workbook(payload):
+    """A workbook as data: sheets in order with state, panes, filter and merged ranges, and every cell's value
+    (formulas as text) and number format, export time masked. ``problems``: merged cells and error values."""
+    import io
+
+    import openpyxl
+
+    if not isinstance(payload, bytes):
+        return payload
+    book = openpyxl.load_workbook(io.BytesIO(payload))
+    sheets, problems = [], []
+    for ws in book.worksheets:
+        merged = [str(cells) for cells in ws.merged_cells.ranges]
+        problems += [f"{ws.title}!{cells} is merged" for cells in merged]
+        rows = []
+        for row in ws.iter_rows():
+            problems += [f"{ws.title}!{c.coordinate} = {c.value}" for c in row
+                         if isinstance(c.value, str) and c.value.startswith(_EXCEL_ERRORS)]
+            values = [[c.value, c.number_format] for c in row]
+            if any(value in _EXPORT_TIME_LABELS for value, _ in values):
+                values = [[v if v is None or v in _EXPORT_TIME_LABELS else "<export time>", f] for v, f in values]
+            rows.append(values)
+        sheets.append({"name": ws.title, "state": ws.sheet_state, "freeze_panes": ws.freeze_panes,
+                       "auto_filter": ws.auto_filter.ref, "merged": merged, "rows": rows})
+    book.close()
+    return {"sheets": sheets, "problems": problems}
 
 
 def _years_in(service) -> list[int]:
@@ -236,7 +304,13 @@ def compare_financial_reads(settings, cd_cvms: list[int] | None = None, *, timin
         for name, value in results[mode].items():
             if value != baseline.get(name):
                 differences.append(f"{'/'.join(mode)} {name} {_first_difference(baseline.get(name), value)}")
+    workbooks = {f"{'/'.join(mode)} {name}": value for mode, reads in results.items()
+                 for name, value in reads.items() if ".workbook." in name}
     report = {"companies": len(cd_cvms), "reads": len(baseline), "differences": differences,
+              "workbooks": len(workbooks),
+              "workbook_errors": sorted({value["error"] for value in workbooks.values() if "error" in value}),
+              "workbook_problems": [f"{name}: {problem}" for name, value in workbooks.items()
+                                    for problem in value.get("problems", [])],
               "mart_builds": {flag: {k: v for k, v in build.items() if k != "rebuilt_at"} for flag, build in builds.items()}}
     if timings:
         # Total per mode, and per read kind (company reads summed over companies).
