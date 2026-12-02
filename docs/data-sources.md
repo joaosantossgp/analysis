@@ -150,8 +150,8 @@ refresh. Normal reads do not repair data or download filings.
 
 The financial marts (class Mart in ADR 0012: calculated, always rebuildable) are
 rebuilt from the statement rows as the last step of every data update, and
-record their source table. A data update marks them stale when it starts
-writing; a failed rebuild is recorded as `failed` with its error in
+record their source table. Each company import marks them stale in the
+transaction that writes its rows; a failed rebuild is recorded as `failed` with its error in
 `financial_mart_builds` and in the update log. Reads use a mart only when its
 last build succeeded from the source they read (#724); otherwise they read the
 raw tables, as before. A successful

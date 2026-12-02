@@ -18,7 +18,7 @@ from src.platform.observability import append_jsonl, log_event
 from src.refresh.jobs import ensure_refresh_runtime_tables_for_connection
 from src.financials.scraper import CVMScraper
 from src.financials.financial_tables import reports_table
-from src.financials.marts import mark_financial_marts_stale, refresh_financial_marts
+from src.financials.marts import refresh_financial_marts
 from src.financials.source_cache import AnnualSourceCache
 from src.platform.settings import AppSettings, get_settings
 from src.financials.utils import current_reporting_year_cap, now_iso_seconds
@@ -416,19 +416,17 @@ class HeadlessRefreshService:
 
         return updated
 
-    def _run_mart_step(self, step):
+    def _refresh_marts(self, stage_callback) -> None:
+        """Last step of a data update: rebuild the financial marts each import marked stale (#724).
+
+        ``refresh_financial_marts`` records and returns a failure instead of raising; reads
+        then keep using the raw tables.
+        """
         engine = self._engine_for()
         try:
-            return step(engine)
-        except Exception:
-            self.logger.exception("financial mart step %s failed", getattr(step, "__name__", step))
-            return None
+            marts = refresh_financial_marts(engine)
         finally:
             engine.dispose()
-
-    def _refresh_marts(self, stage_callback) -> None:
-        """Last step of a data update: rebuild the financial marts; a failure is logged and reads fall back."""
-        marts = self._run_mart_step(refresh_financial_marts) or {"status": "failed", "error": "see the log"}
         log_event(self.logger, "refresh-marts", status=marts["status"], elapsed_ms=marts.get("elapsed_ms"),
                   error=marts.get("error"))
         if stage_callback is not None:
@@ -516,8 +514,6 @@ class HeadlessRefreshService:
             self._persist_refresh_log(result)
             return result
 
-        # Reads use the raw tables while this run writes; its last step rebuilds the marts (#724).
-        self._run_mart_step(mark_financial_marts_stale)
         cancelled_state = {"value": False}
 
         def _should_cancel() -> bool:

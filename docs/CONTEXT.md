@@ -147,9 +147,9 @@ implementation.
   ([Schema Versioning](architecture.md#schema-versioning))
 - the last step of every data update (`HeadlessRefreshService.execute`) rebuilds
   the financial marts (`company_financial_directory_mart`,
-  `company_financial_period_mart`, `company_kpi_account_mart`); the run marks
-  them stale before it writes, so reads use the raw tables until the rebuild,
-  and a failed rebuild is recorded in `financial_mart_builds` and reads keep
+  `company_financial_period_mart`, `company_kpi_account_mart`); each company
+  import marks them stale in its transaction, so reads use the raw tables until
+  the rebuild, and a failed rebuild is recorded in `financial_mart_builds` and reads keep
   using the raw tables (#724)
 - Excel export is available in `output/reports/`
 

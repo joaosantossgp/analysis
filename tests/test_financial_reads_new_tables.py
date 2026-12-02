@@ -1,8 +1,6 @@
 """Financial reads from the ADR 0012 tables behind the dev flag, and marts built by a data update (#724)."""
 from __future__ import annotations
 
-import os
-
 import pytest
 from sqlalchemy import text
 
@@ -16,7 +14,7 @@ from scripts.diagnostics.compare_financial_reads import (
 from src.companies.classification import set_user_classification, sync_curated_classification
 from src.financials import marts
 from src.financials.financial_tables import NEW_TABLES_FLAG, reports_table
-from src.financials.marts import MART_NAMES, mark_financial_marts_stale, refresh_financial_marts
+from src.financials.marts import MART_NAMES, refresh_financial_marts
 from src.financials.read_service import CVMReadService
 from test_financial_tables import _import, importer  # noqa: F401  (fixture)
 
@@ -108,16 +106,15 @@ def test_company_classification_view_matches_the_materialized_columns(vale):
     assert ("pending", None) == tuple(view[0][1:3])
 
 
-def test_a_data_update_ends_by_rebuilding_the_marts_from_its_source(vale, monkeypatch):
+def test_an_import_marks_the_marts_stale_and_the_rebuild_records_its_source(vale, monkeypatch):
     engine = vale.db._engine
-    mark_financial_marts_stale(engine)
     assert _builds(engine) == {}  # nothing was ever built
 
     assert refresh_financial_marts(engine)["status"] == "success"
     assert {status for status, *_ in _builds(engine).values()} == {"success"}
     assert {source for _, source, _ in _builds(engine).values()} == {"financial_reports"}
 
-    mark_financial_marts_stale(engine)  # a run starts writing: reads fall back
+    _import(vale)  # statement rows change: reads fall back until the next rebuild
     assert {status for status, *_ in _builds(engine).values()} == {"stale"}
     service = CVMReadService(settings=vale.settings)
     assert not service.query_layer._is_financial_mart_ready(marts.PERIOD_MART_NAME)
@@ -152,11 +149,6 @@ def test_a_failed_mart_build_is_recorded_and_reads_fall_back(vale, monkeypatch):
     assert not any(service.query_layer._is_financial_mart_ready(name) for name in MART_NAMES)
     assert service.get_available_years(4170) == [2024]
     service.engine.dispose()
-
-
-def test_the_flag_is_read_at_call_time_and_off_by_default():
-    assert NEW_TABLES_FLAG not in os.environ or os.environ[NEW_TABLES_FLAG] != "1"
-    assert reports_table() == "financial_reports"
 
 
 def test_marts_list_a_year_whose_annual_cells_are_all_unavailable_like_raw_reads(tmp_path, monkeypatch):

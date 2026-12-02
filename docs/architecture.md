@@ -67,8 +67,8 @@ from the typed tables; GICS reads use `company_classification_sql()` in
 
 The financial marts are rebuilt by `refresh_financial_marts` as the last step of
 `HeadlessRefreshService.execute`, so every data update, retry and single-company
-job ends with a full rebuild in one transaction; `execute` first marks them
-stale. `CVMQueryLayer` uses a mart only when `financial_mart_builds` says its
+job ends with a full rebuild in one transaction; each company import marks them
+stale in its own transaction. `CVMQueryLayer` uses a mart only when `financial_mart_builds` says its
 last build succeeded from the current `reports_table()`; any other state reads
 the raw tables. `invalidate_read_caches()` clears that check.
 

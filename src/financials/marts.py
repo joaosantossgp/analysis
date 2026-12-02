@@ -216,11 +216,9 @@ def rebuild_financial_marts(
 MART_NAMES = (PERIOD_MART_NAME, DIRECTORY_MART_NAME, KPI_ACCOUNT_MART_NAME)
 
 
-def mark_financial_marts_stale(engine) -> None:
-    """A data update is about to write: reads use the raw tables until it rebuilds the marts."""
-    with engine.begin() as conn:
-        ensure_financial_mart_tables_for_connection(conn)
-        conn.execute(text("UPDATE financial_mart_builds SET status = 'stale' WHERE status = 'success'"))
+def mark_financial_marts_stale(conn) -> None:
+    """Statement rows changed in this transaction: reads use the raw tables until the next rebuild."""
+    conn.execute(text("UPDATE financial_mart_builds SET status = 'stale' WHERE status = 'success'"))
 
 
 def refresh_financial_marts(engine) -> dict[str, Any]:

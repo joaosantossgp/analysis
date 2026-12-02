@@ -470,12 +470,15 @@ end of every data update, with or without the flag. Decisions:
   in every row of the dev database (287 companies) and of both samples; flag-on
   reads read null, so there is nothing to derive into the directory mart. The
   cutover drops it.
-- **Marts at the end of every data update.** `HeadlessRefreshService.execute`
-  marks the marts stale before writing and ends with a full rebuild in one
-  transaction (`refresh_financial_marts`); every path (data update, retry,
-  single-company job, scripts) goes through it. Full, not per company: a run that
-  dies after writing leaves the marts stale, and the next run's full rebuild
-  repairs them without any bookkeeping. `financial_mart_builds.source_table`
+- **Marts at the end of every data update.** Each company import marks the marts
+  stale in the transaction that writes its rows, and
+  `HeadlessRefreshService.execute` ends with a full rebuild in one transaction
+  (`refresh_financial_marts`); every path (data update, retry, single-company
+  job, scripts) goes through it. Marking at the write, not at run start, keeps
+  two overlapping runs honest: the first one's rebuild cannot hide rows the
+  second writes later. Full, not per company: a run that dies after writing
+  leaves the marts stale, and the next run's full rebuild repairs them without
+  any bookkeeping. `financial_mart_builds.source_table`
   records the source; reads use a mart only after a successful build from the
   source they read. A failed rebuild rolls back, records each mart `failed` with
   its error, logs `refresh-marts` and adds a line to the update log; reads keep

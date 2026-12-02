@@ -71,13 +71,17 @@ def _first_difference(a, b, path="") -> str:
     return f"{path}: {a!r} != {b!r}"
 
 
-def _service(settings, flag: str, source: str):
-    from src.financials.read_service import CVMReadService
-
+def _set_flag(flag: str) -> None:
     if flag == "on":
         os.environ[NEW_TABLES_FLAG] = "1"
     else:
         os.environ.pop(NEW_TABLES_FLAG, None)
+
+
+def _service(settings, flag: str, source: str):
+    from src.financials.read_service import CVMReadService
+
+    _set_flag(flag)
     service = CVMReadService(settings=settings)
     if source == "raw":
         service.query_layer._is_financial_mart_ready = lambda _name: False
@@ -212,7 +216,7 @@ def compare_financial_reads(settings, cd_cvms: list[int] | None = None, *, timin
         cd_cvms = cd_cvms or known
         for flag, source in MODES:
             if source == "marts":
-                os.environ.pop(NEW_TABLES_FLAG, None) if flag == "off" else os.environ.__setitem__(NEW_TABLES_FLAG, "1")
+                _set_flag(flag)
                 builds[flag] = refresh_financial_marts(engine)
             service = _service(settings, flag, source)
             per_read: dict[str, float] = {}
