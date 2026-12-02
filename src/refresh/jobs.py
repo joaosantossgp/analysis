@@ -11,7 +11,7 @@ from sqlalchemy import bindparam, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
-from src.financials.financial_tables import reports_table
+from src.financials.financial_tables import new_tables_enabled, reports_table
 
 JOB_STATE_QUEUED = "queued"
 JOB_STATE_RUNNING = "running"
@@ -41,6 +41,10 @@ REFRESH_STAGE_ORDER = (
     JOB_STAGE_PERSIST_REPORTS,
     JOB_STAGE_FINALIZING,
 )
+QUEUED_MESSAGE = "Request queued for internal processing."
+PLANNING_MESSAGE = "Planning the internal refresh."
+STALE_REQUEUED_MESSAGE = "The previous run expired and the request went back to the queue."
+STALE_FAILED_MESSAGE = "The run expired repeatedly and was stopped."
 
 
 def utc_now() -> datetime:
@@ -352,6 +356,15 @@ def _next_enqueue_sequence(conn) -> int:
     return int(sequence)
 
 
+def open_job_repository(engine: Engine) -> "RefreshJobRepository":
+    """The worker queue: ``refresh_jobs``, or ``data_update_jobs`` with the dev flag on (#726)."""
+    if new_tables_enabled():
+        from src.refresh.data_update_store import DataUpdateJobRepository  # noqa: PLC0415
+
+        return DataUpdateJobRepository(engine)
+    return RefreshJobRepository(engine)
+
+
 class RefreshJobRepository:
     def __init__(self, engine: Engine):
         self.engine = engine
@@ -459,7 +472,7 @@ class RefreshJobRepository:
                         "enqueue_sequence": enqueue_sequence,
                         "progress_current": 0,
                         "progress_total": 1,
-                        "progress_message": "Solicitacao enfileirada para processamento interno.",
+                        "progress_message": QUEUED_MESSAGE,
                         "baseline_read_model_fingerprint": baseline_snapshot.fingerprint,
                         "baseline_readable_years_count": baseline_snapshot.readable_years_count,
                         "baseline_latest_readable_year": baseline_snapshot.latest_readable_year,
@@ -601,7 +614,7 @@ class RefreshJobRepository:
                         "stage": JOB_STAGE_PLANNING,
                         "progress_current": 0,
                         "progress_total": 1,
-                        "progress_message": "Planejando o refresh interno.",
+                        "progress_message": PLANNING_MESSAGE,
                     },
                 )
                 if int(claimed.rowcount or 0) <= 0:
@@ -814,9 +827,7 @@ class RefreshJobRepository:
                 job = RefreshJobRecord.from_row(dict(row))
                 recovered += 1
                 if job.attempt_count >= int(max_attempts):
-                    terminal_message = (
-                        "O processamento expirou repetidamente e foi encerrado."
-                    )
+                    terminal_message = STALE_FAILED_MESSAGE
                     conn.execute(
                         text(
                             """
@@ -851,9 +862,7 @@ class RefreshJobRepository:
                         )
                     continue
 
-                queue_message = (
-                    "A execucao anterior expirou e a solicitacao voltou para a fila."
-                )
+                queue_message = STALE_REQUEUED_MESSAGE
                 conn.execute(
                     text(
                         """

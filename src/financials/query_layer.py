@@ -39,6 +39,7 @@ from src.financials.financial_tables import (
     reports_table,
 )
 from src.financials.marts import DIRECTORY_MART_NAME, KPI_ACCOUNT_MART_NAME, PERIOD_MART_NAME
+from src.refresh.data_update_store import refresh_status_table
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -1090,12 +1091,12 @@ class CVMQueryLayer:
 
         inspector = inspect(self.engine)
         has_financial_reports = inspector.has_table(reports_table())
-        has_refresh_status = inspector.has_table("company_refresh_status")
+        has_refresh_status = inspector.has_table(refresh_status_table())
         has_status_read_model = False
         if has_refresh_status:
             status_columns = {
                 str(column.get("name") or "").lower()
-                for column in inspector.get_columns("company_refresh_status")
+                for column in inspector.get_columns(refresh_status_table())
             }
             has_status_read_model = "read_model_updated_at" in status_columns
 
@@ -1127,8 +1128,8 @@ class CVMQueryLayer:
             f"CASE WHEN {latest_readable_year} IS NOT NULL THEN c.updated_at ELSE NULL END"
         )
         if has_status_read_model:
-            status_join = """
-            LEFT JOIN company_refresh_status crs ON crs.cd_cvm = c.cd_cvm
+            status_join = f"""
+            LEFT JOIN {refresh_status_table()} crs ON crs.cd_cvm = c.cd_cvm
             """
             read_model_updated_at = (
                 "COALESCE(crs.read_model_updated_at, "
@@ -1185,12 +1186,12 @@ class CVMQueryLayer:
 
     def _get_company_info_with_read_model_state_from_marts(self, cd_cvm: int) -> dict:
         inspector = inspect(self.engine)
-        has_refresh_status = inspector.has_table("company_refresh_status")
+        has_refresh_status = inspector.has_table(refresh_status_table())
         has_status_read_model = False
         if has_refresh_status:
             status_columns = {
                 str(column.get("name") or "").lower()
-                for column in inspector.get_columns("company_refresh_status")
+                for column in inspector.get_columns(refresh_status_table())
             }
             has_status_read_model = "read_model_updated_at" in status_columns
 
@@ -1199,8 +1200,8 @@ class CVMQueryLayer:
             "CASE WHEN annual.latest_readable_year IS NOT NULL THEN c.updated_at ELSE NULL END"
         )
         if has_status_read_model:
-            status_join = """
-            LEFT JOIN company_refresh_status crs ON crs.cd_cvm = c.cd_cvm
+            status_join = f"""
+            LEFT JOIN {refresh_status_table()} crs ON crs.cd_cvm = c.cd_cvm
             """
             read_model_updated_at = (
                 "COALESCE(crs.read_model_updated_at, "

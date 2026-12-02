@@ -7,6 +7,7 @@ from typing import Any, Callable
 
 from src.companies.identity import CompanyIdentityResolver
 from src.financials.financial_tables import reports_table
+from src.refresh.data_update_store import refresh_status_table
 
 
 _STATUS_SORT_ORDER = {
@@ -83,10 +84,11 @@ def build_local_data_coverage_report(
                 except Exception:
                     pass
 
-            if "company_refresh_status" in present:
+            status_table = refresh_status_table()
+            if status_table in present:
                 crs_cols: set[str] = set()
                 try:
-                    cur.execute('PRAGMA table_info("company_refresh_status")')
+                    cur.execute(f'PRAGMA table_info("{status_table}")')
                     crs_cols = {str(r[1]).lower() for r in cur.fetchall()}
                 except Exception:
                     crs_cols = set()
@@ -100,7 +102,7 @@ def build_local_data_coverage_report(
                         "last_success_at, last_error"
                         + ignored_select
                         + ignored_reason_select
-                        + ' FROM "company_refresh_status" '
+                        + f' FROM "{status_table}" '
                         + "WHERE cd_cvm IS NOT NULL"
                     )
                     for row in cur.fetchall():

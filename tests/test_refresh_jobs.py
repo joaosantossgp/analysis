@@ -13,22 +13,38 @@ from src.platform.contracts import (
     RefreshResult,
 )
 from src.financials.database import init_db_tables
+from src.financials.financial_tables import NEW_TABLES_FLAG, new_tables_enabled
 from src.platform.db import build_engine
+from src.refresh.data_update_store import refresh_jobs_table, refresh_status_table
 from src.refresh.job_worker import RefreshJobWorker, RefreshWorkerConfig
 from src.refresh.jobs import (
     JOB_STATE_ERROR,
     JOB_STATE_NO_DATA,
     JOB_STATE_SUCCESS,
     RefreshJobRepository,
+    open_job_repository,
 )
 from src.platform.settings import build_settings
+
+
+@pytest.fixture(params=["refresh_jobs", "data_update_jobs"])
+def store(request, monkeypatch):
+    """Each repository test runs on the current store and, with the dev flag on, on the #726 store."""
+    if request.param == "data_update_jobs":
+        monkeypatch.setenv(NEW_TABLES_FLAG, "1")
+        # The job store is under test; the read-model snapshot keeps reading the rows these tests insert.
+        monkeypatch.setattr("src.refresh.jobs.reports_table", lambda: "financial_reports")
+        monkeypatch.setattr("src.refresh.job_worker.reports_table", lambda: "financial_reports")
+    return request.param
 
 
 def _make_repository(tmp_path):
     settings = build_settings(project_root=tmp_path)
     settings.paths.db_path.parent.mkdir(parents=True, exist_ok=True)
     engine = build_engine(settings)
-    repository = RefreshJobRepository(engine)
+    if new_tables_enabled():
+        init_db_tables(engine)
+    repository = open_job_repository(engine)
     repository.ensure_schema()
     return settings, repository
 
@@ -37,9 +53,9 @@ def _read_projection(repository: RefreshJobRepository, cd_cvm: int) -> dict:
     with repository.engine.connect() as conn:
         row = conn.execute(
             text(
-                """
+                f"""
                 SELECT *
-                FROM company_refresh_status
+                FROM {refresh_status_table()}
                 WHERE cd_cvm = :cd_cvm
                 """
             ),
@@ -52,15 +68,34 @@ def _read_job(repository: RefreshJobRepository, job_id: str) -> dict:
     with repository.engine.connect() as conn:
         row = conn.execute(
             text(
-                """
+                f"""
                 SELECT *
-                FROM refresh_jobs
+                FROM {refresh_jobs_table()}
                 WHERE id = :id
                 """
             ),
             {"id": str(job_id)},
         ).mappings().one()
     return dict(row)
+
+
+def _expire(repository: RefreshJobRepository, job_id: str) -> None:
+    """Backdates a running job's heartbeat past any lease."""
+    table, key, value = (
+        ("data_update_jobs", "run_id", int(job_id)) if new_tables_enabled() else ("refresh_jobs", "id", job_id)
+    )
+    with repository.engine.begin() as conn:
+        conn.execute(
+            text(
+                f"""
+                UPDATE {table}
+                SET started_at = '2000-01-01T00:00:00+00:00',
+                    heartbeat_at = '2000-01-01T00:00:00+00:00'
+                WHERE {key} = :id
+                """
+            ),
+            {"id": value},
+        )
 
 
 def _insert_financial_report_row(
@@ -134,12 +169,10 @@ def _insert_financial_report_row(
 
 
 def test_refresh_job_repository_preserves_fifo_for_tied_requested_at(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, store
 ):
-    monkeypatch.setattr(
-        "src.refresh.jobs.utc_now_iso",
-        lambda: "2026-07-16T00:00:00+00:00",
-    )
+    for module in ("src.refresh.jobs", "src.refresh.data_update_store"):
+        monkeypatch.setattr(f"{module}.utc_now_iso", lambda: "2026-07-16T00:00:00+00:00")
     job_ids = iter(("z" * 32, "a" * 32))
     monkeypatch.setattr(
         "src.refresh.jobs.uuid4",
@@ -224,7 +257,7 @@ def test_refresh_job_repository_migrates_legacy_jobs_with_sequence_default(tmp_p
     assert migrated["enqueue_sequence"] == 0
 
 
-def test_refresh_job_repository_projects_zero_based_queue_positions(tmp_path):
+def test_refresh_job_repository_projects_zero_based_queue_positions(tmp_path, store):
     _, repository = _make_repository(tmp_path)
 
     first = repository.enqueue_job(
@@ -259,7 +292,7 @@ def test_refresh_job_repository_projects_zero_based_queue_positions(tmp_path):
     assert second_projection["queue_position"] == 1
 
 
-def test_refresh_job_repository_updates_progress_projection_fields(tmp_path):
+def test_refresh_job_repository_updates_progress_projection_fields(tmp_path, store):
     _, repository = _make_repository(tmp_path)
     queued = repository.enqueue_job(
         cd_cvm=4170,
@@ -294,7 +327,7 @@ def test_refresh_job_repository_updates_progress_projection_fields(tmp_path):
     assert job_row["worker_id"] == "worker-a"
 
 
-def test_refresh_job_repository_recovers_stale_jobs_and_enforces_attempt_limit(tmp_path):
+def test_refresh_job_repository_recovers_stale_jobs_and_enforces_attempt_limit(tmp_path, store):
     _, repository = _make_repository(tmp_path)
     queued = repository.enqueue_job(
         cd_cvm=4170,
@@ -308,18 +341,7 @@ def test_refresh_job_repository_recovers_stale_jobs_and_enforces_attempt_limit(t
     for expected_attempt in (1, 2):
         claimed = repository.claim_next_job(worker_id=f"worker-{expected_attempt}")
         assert claimed is not None
-        with repository.engine.begin() as conn:
-            conn.execute(
-                text(
-                    """
-                    UPDATE refresh_jobs
-                    SET started_at = '2000-01-01T00:00:00+00:00',
-                        heartbeat_at = '2000-01-01T00:00:00+00:00'
-                    WHERE id = :id
-                    """
-                ),
-                {"id": claimed.id},
-            )
+        _expire(repository, claimed.id)
 
         recovered = repository.recover_stale_jobs(lease_seconds=60, max_attempts=3)
         assert recovered == 1
@@ -332,18 +354,7 @@ def test_refresh_job_repository_recovers_stale_jobs_and_enforces_attempt_limit(t
 
     claimed = repository.claim_next_job(worker_id="worker-3")
     assert claimed is not None
-    with repository.engine.begin() as conn:
-        conn.execute(
-            text(
-                """
-                UPDATE refresh_jobs
-                SET started_at = '2000-01-01T00:00:00+00:00',
-                    heartbeat_at = '2000-01-01T00:00:00+00:00'
-                WHERE id = :id
-                """
-            ),
-            {"id": claimed.id},
-        )
+    _expire(repository, claimed.id)
 
     recovered = repository.recover_stale_jobs(lease_seconds=60, max_attempts=3)
     assert recovered == 1
@@ -351,7 +362,7 @@ def test_refresh_job_repository_recovers_stale_jobs_and_enforces_attempt_limit(t
     projection = _read_projection(repository, 4170)
     job_row = _read_job(repository, claimed.id)
     assert projection["last_status"] == "error"
-    assert "expirou" in str(projection["last_error"]).lower()
+    assert "expired" in str(projection["last_error"]).lower()
     assert job_row["state"] == "error"
     assert int(job_row["attempt_count"]) == 3
 
@@ -385,7 +396,7 @@ class _StubRefreshService:
         return replace(self.result, request=request)
 
 
-def test_refresh_job_worker_emits_worker_heartbeat_without_jobs(tmp_path):
+def test_refresh_job_worker_emits_worker_heartbeat_without_jobs(tmp_path, store):
     settings, repository = _make_repository(tmp_path)
     result = RefreshResult(
         request=RefreshRequest(companies=(), start_year=2010, end_year=2025),
@@ -419,6 +430,7 @@ def test_refresh_job_worker_emits_worker_heartbeat_without_jobs(tmp_path):
 )
 def test_refresh_job_worker_persists_terminal_states(
     tmp_path,
+    store,
     status: str,
     expected_last_status: str,
     expected_last_error: str | None,
@@ -496,7 +508,7 @@ def test_refresh_job_worker_persists_terminal_states(
         assert expected_last_error in str(projection["last_error"])
 
 
-def test_refresh_job_worker_maps_technical_success_without_readable_change_to_no_data(tmp_path):
+def test_refresh_job_worker_maps_technical_success_without_readable_change_to_no_data(tmp_path, store):
     settings, repository = _make_repository(tmp_path)
     queued = repository.enqueue_job(
         cd_cvm=4170,

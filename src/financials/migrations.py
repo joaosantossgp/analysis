@@ -8,6 +8,7 @@ elsewhere.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from sqlalchemy import inspect, text
@@ -427,12 +428,180 @@ def _read_views(conn) -> None:
         conn.exec_driver_sql(ddl)
 
 
+_JOB_ACTIVE = "state IN ('queued', 'running')"
+_DATA_UPDATE_STORE = (
+    # SQLite cannot alter a CHECK, so data_update_runs is rebuilt with the same ids (financial_values and
+    # qa_events keep their import_run_id). Its two migration-2 states take the job vocabulary.
+    """CREATE TABLE data_update_runs_new (
+        id                   INTEGER PRIMARY KEY,
+        kind                 TEXT NOT NULL CHECK (kind IN ('company_import', 'company', 'data_update', 'retry', 'batch')),
+        cd_cvm               INTEGER,
+        mode                 TEXT CHECK (mode IN ('full', 'missing', 'outdated', 'failed')),
+        source_scope         TEXT,
+        start_year           INTEGER,
+        end_year             INTEGER,
+        state                TEXT NOT NULL CHECK (state IN (
+            'queued', 'running', 'success', 'partial', 'error', 'cancelled', 'interrupted')),
+        requested_at         TEXT NOT NULL,
+        started_at           TEXT,
+        finished_at          TEXT,
+        updated_at           TEXT,
+        error_message        TEXT,
+        companies_total      INTEGER,
+        companies_done       INTEGER,
+        companies_failed     INTEGER,
+        current_cd_cvm       INTEGER,
+        stage                TEXT,
+        progress_current     INTEGER,
+        progress_total       INTEGER,
+        companies_started_at TEXT
+    ) STRICT""",
+    """INSERT INTO data_update_runs_new (id, kind, source_scope, start_year, end_year, state, requested_at,
+        started_at, finished_at, error_message, companies_total, companies_done)
+    SELECT id, kind, source_scope, start_year, end_year,
+        CASE state WHEN 'succeeded' THEN 'success' WHEN 'failed' THEN 'error' ELSE state END,
+        requested_at, started_at, finished_at, error_message, companies_total, companies_done
+    FROM data_update_runs""",
+    "DROP TABLE data_update_runs",
+    "ALTER TABLE data_update_runs_new RENAME TO data_update_runs",
+    "CREATE INDEX idx_data_update_runs_kind ON data_update_runs (kind, requested_at)",
+    # The worker queue: one company inside a run. The id gives FIFO order (was refresh_job_enqueue_counter).
+    # cd_cvm has no foreign key here or below: catalog companies without a companies row are queued, failed
+    # and ignored (a first import that fails rolls its companies row back).
+    """CREATE TABLE data_update_jobs (
+        id                              INTEGER PRIMARY KEY,
+        run_id                          INTEGER NOT NULL REFERENCES data_update_runs (id) ON DELETE CASCADE,
+        cd_cvm                          INTEGER NOT NULL,
+        state                           TEXT NOT NULL CHECK (state IN (
+            'queued', 'running', 'success', 'no_data', 'error', 'already_current')),
+        stage                           TEXT,
+        attempt_count                   INTEGER NOT NULL DEFAULT 0,
+        worker_id                       TEXT,
+        started_at                      TEXT,
+        heartbeat_at                    TEXT,
+        finished_at                     TEXT,
+        error_message                   TEXT,
+        progress_current                INTEGER,
+        progress_total                  INTEGER,
+        progress_message                TEXT,
+        baseline_read_model_fingerprint TEXT,
+        baseline_readable_years_count   INTEGER,
+        baseline_latest_readable_year   INTEGER,
+        UNIQUE (run_id, cd_cvm)
+    ) STRICT""",
+    f"CREATE UNIQUE INDEX idx_data_update_jobs_active_company ON data_update_jobs (cd_cvm) WHERE {_JOB_ACTIVE}",
+    "CREATE INDEX idx_data_update_jobs_state ON data_update_jobs (state, id)",
+    """CREATE TABLE data_update_run_log (
+        run_id   INTEGER NOT NULL REFERENCES data_update_runs (id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        message  TEXT NOT NULL,
+        PRIMARY KEY (run_id, position)
+    ) STRICT, WITHOUT ROWID""",
+    # Durable result per company; live progress is read from its run's job.
+    """CREATE TABLE company_data_status (
+        cd_cvm                INTEGER PRIMARY KEY,
+        last_attempt_at       TEXT,
+        last_success_at       TEXT,
+        last_status           TEXT CHECK (last_status IN ('success', 'no_data', 'error')),
+        last_error            TEXT,
+        last_start_year       INTEGER,
+        last_end_year         INTEGER,
+        last_rows_inserted    INTEGER,
+        read_model_updated_at TEXT,
+        last_run_id           INTEGER REFERENCES data_update_runs (id),
+        ignored               INTEGER NOT NULL DEFAULT 0 CHECK (ignored IN (0, 1)),
+        ignored_at            TEXT,
+        ignored_reason        TEXT,
+        updated_at            TEXT NOT NULL
+    ) STRICT""",
+    # refresh_jobs rows rebuilt from the queue: same columns; the public job id is the run id.
+    """CREATE VIEW compat_refresh_jobs AS
+    SELECT
+        CAST(j.run_id AS TEXT) AS id,
+        j.cd_cvm AS cd_cvm,
+        (SELECT company_name FROM companies WHERE cd_cvm = j.cd_cvm) AS company_name,
+        r.source_scope AS source_scope,
+        r.start_year AS start_year,
+        r.end_year AS end_year,
+        j.state AS state,
+        j.stage AS stage,
+        r.requested_at AS requested_at,
+        j.id AS enqueue_sequence,
+        j.started_at AS started_at,
+        j.heartbeat_at AS heartbeat_at,
+        j.finished_at AS finished_at,
+        j.attempt_count AS attempt_count,
+        j.worker_id AS worker_id,
+        j.error_message AS error_message,
+        j.progress_current AS progress_current,
+        j.progress_total AS progress_total,
+        j.progress_message AS progress_message,
+        j.baseline_read_model_fingerprint AS baseline_read_model_fingerprint,
+        j.baseline_readable_years_count AS baseline_readable_years_count,
+        j.baseline_latest_readable_year AS baseline_latest_readable_year
+    FROM data_update_jobs j
+    JOIN data_update_runs r ON r.id = j.run_id
+    WHERE j.state <> 'already_current'""",
+    # company_refresh_status rows: the durable result, with the live columns of the company's running job,
+    # else of its last run's job (none for a batch run: those columns are null, as the batch writer left them).
+    # A queued job shows while it is the company's last run: a later batch result hides it until claimed,
+    # as when the job was copied into company_refresh_status.
+    f"""CREATE VIEW compat_company_refresh_status AS
+    SELECT
+        s.cd_cvm AS cd_cvm,
+        COALESCE((SELECT company_name FROM companies WHERE cd_cvm = s.cd_cvm), CAST(s.cd_cvm AS TEXT)) AS company_name,
+        CASE WHEN r.kind = 'company' THEN r.source_scope ELSE 'local' END AS source_scope,
+        CASE WHEN j.{_JOB_ACTIVE} THEN r.requested_at ELSE s.last_attempt_at END AS last_attempt_at,
+        s.last_success_at AS last_success_at,
+        CASE WHEN j.{_JOB_ACTIVE} THEN j.state ELSE s.last_status END AS last_status,
+        CASE WHEN j.{_JOB_ACTIVE} THEN NULL ELSE s.last_error END AS last_error,
+        CASE WHEN j.{_JOB_ACTIVE} THEN r.start_year ELSE s.last_start_year END AS last_start_year,
+        CASE WHEN j.{_JOB_ACTIVE} THEN r.end_year ELSE s.last_end_year END AS last_end_year,
+        s.last_rows_inserted AS last_rows_inserted,
+        s.updated_at AS updated_at,
+        CASE WHEN j.state <> 'already_current' THEN CAST(j.run_id AS TEXT) END AS job_id,
+        j.stage AS stage,
+        CASE WHEN j.state = 'queued' THEN
+            (SELECT COUNT(*) FROM data_update_jobs q WHERE q.state = 'queued' AND q.id < j.id) END AS queue_position,
+        j.progress_current AS progress_current,
+        j.progress_total AS progress_total,
+        j.progress_message AS progress_message,
+        j.started_at AS started_at,
+        j.heartbeat_at AS heartbeat_at,
+        CASE WHEN j.id IS NULL THEN s.last_attempt_at ELSE j.finished_at END AS finished_at,
+        s.read_model_updated_at AS read_model_updated_at,
+        s.ignored AS ignored,
+        s.ignored_at AS ignored_at,
+        s.ignored_reason AS ignored_reason
+    FROM company_data_status s
+    LEFT JOIN data_update_runs r ON r.id = COALESCE(
+        (SELECT a.run_id FROM data_update_jobs a WHERE a.cd_cvm = s.cd_cvm AND a.state = 'running'), s.last_run_id)
+    LEFT JOIN data_update_jobs j ON j.run_id = r.id AND j.cd_cvm = s.cd_cvm""",
+)
+
+
+def _data_update_store(conn) -> None:
+    """Version 4: one store for data update runs, jobs and per-company status (#726).
+
+    Additive for the current schema: ``refresh_jobs`` and ``company_refresh_status``
+    are untouched. Rebuilds ``data_update_runs`` (dev-flag rows only) with wider
+    CHECKs; ``migrate_schema`` runs it with foreign keys off and checks them after.
+    Only the dev-flagged job store writes these tables.
+    """
+    for ddl in _DATA_UPDATE_STORE:
+        conn.exec_driver_sql(ddl)
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "financial_tables", _financial_tables),
     (3, "read_views", _read_views),
+    (4, "data_update_store", _data_update_store),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
+# Versions that rebuild a table other tables reference: SQLite would delete the children's parent
+# rows on DROP TABLE, so they run with foreign keys off and these child tables are checked after.
+_REBUILT_PARENTS = {4: ("financial_values", "qa_events")}
 
 
 def schema_version(conn) -> int:
@@ -446,13 +615,30 @@ def schema_version(conn) -> int:
     return version
 
 
+@contextmanager
+def _transaction(conn, *, foreign_keys: bool):
+    """One transaction on ``conn``; ``foreign_keys=False`` turns enforcement off around it (a no-op inside one)."""
+    if foreign_keys:
+        with conn.begin():
+            yield
+        return
+    conn.exec_driver_sql("PRAGMA foreign_keys = OFF")
+    conn.commit()
+    try:
+        with conn.begin():
+            yield
+    finally:
+        conn.exec_driver_sql("PRAGMA foreign_keys = ON")
+        conn.commit()
+
+
 def migrate_schema(engine: Engine) -> None:
     """Apply pending migrations in order, each in its own transaction."""
     with engine.connect() as conn:
         if schema_version(conn) == LATEST_VERSION:
             return
     for version, name, apply in MIGRATIONS:
-        with engine.begin() as conn:
+        with engine.connect() as conn, _transaction(conn, foreign_keys=version not in _REBUILT_PARENTS):
             # pysqlite opens no transaction before DDL, so each statement would commit alone.
             # IMMEDIATE takes the write lock first: two starting processes cannot both apply a version.
             conn.exec_driver_sql("BEGIN IMMEDIATE")
@@ -463,6 +649,9 @@ def migrate_schema(engine: Engine) -> None:
                 "(version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)"
             )
             apply(conn)
+            for child in _REBUILT_PARENTS.get(version, ()):
+                if conn.exec_driver_sql(f"PRAGMA foreign_key_check({child})").first() is not None:
+                    raise RuntimeError(f"migration {version} ({name}) left {child} rows without their parent")
             conn.execute(
                 text("INSERT INTO schema_migrations (version, name, applied_at) VALUES (:version, :name, :applied_at)"),
                 {"version": version, "name": name,

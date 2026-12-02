@@ -14,6 +14,7 @@ import math
 import os
 import re
 import sys
+from datetime import datetime, timezone
 
 from sqlalchemy import bindparam, text
 
@@ -63,11 +64,7 @@ def write_financial_tables(conn, cd_cvm: int, reports: dict, qa_events: list[dic
     frames = {statement: frame for statement, frame in reports.items() if frame is not None and not frame.empty}
     basis = _basis_by_statement(frames)
     observations = [obs for frame in frames.values() for obs in frame.attrs["source_observations"]]
-    run_id = conn.execute(text(
-        "INSERT INTO data_update_runs (kind, start_year, end_year, state, requested_at, started_at, finished_at, "
-        "companies_total, companies_done) VALUES ('company_import', :start, :end, 'succeeded', :at, :at, :at, 1, 1)"
-    ), {"start": min((y for _, y in scopes), default=None), "end": max((y for _, y in scopes), default=None),
-        "at": imported_at}).lastrowid
+    run_id = _insert_import_run(conn, cd_cvm, scopes, imported_at, error=None)
     file_ids = _source_file_ids(conn, observations, source_files, imported_at)
     account_ids = _account_ids(conn, observations)
     observation_ids = _observation_ids(conn, cd_cvm, observations, file_ids, account_ids, imported_at)
@@ -85,6 +82,23 @@ def write_financial_tables(conn, cd_cvm: int, reports: dict, qa_events: list[dic
     _write_values(conn, cd_cvm, frames, basis, account_ids, observation_ids, run_id)
     _write_qa_events(conn, cd_cvm, qa_events, basis, account_ids, observation_ids, run_id)
     return run_id
+
+
+def _insert_import_run(conn, cd_cvm: int, scopes, at: str, *, error: str | None) -> int:
+    years = [year for _, year in scopes]
+    return conn.execute(text(
+        "INSERT INTO data_update_runs (kind, cd_cvm, start_year, end_year, state, requested_at, started_at, "
+        "finished_at, updated_at, error_message, companies_total, companies_done) VALUES ('company_import', :cvm, "
+        ":start, :end, :state, :at, :at, :at, :at, :error, 1, :done)"
+    ), {"cvm": int(cd_cvm), "start": min(years, default=None), "end": max(years, default=None), "at": at,
+        "state": "error" if error else "success", "error": error, "done": 0 if error else 1}).lastrowid
+
+
+def record_failed_import(engine, cd_cvm: int, scopes, error: BaseException) -> None:
+    """An import that rolled back leaves one ``error`` run, in its own transaction (#726)."""
+    at = datetime.now(timezone.utc).isoformat()
+    with engine.begin() as conn:
+        _insert_import_run(conn, cd_cvm, scopes, at, error=f"{error.__class__.__name__}: {error}")
 
 
 def _basis_by_statement(frames: dict) -> dict[str, str]:

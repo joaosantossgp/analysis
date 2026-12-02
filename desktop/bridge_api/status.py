@@ -287,7 +287,7 @@ class StatusBridgeMixin(StatusUpdatesMixin, StatusSettingsHealthMixin, StatusDia
         subprocess.Popen(["xdg-open", str(target)])
 
     def set_company_ignored(self, params=None) -> dict:
-        """Toggle the per-company `ignored` flag in company_refresh_status."""
+        """Toggle the per-company `ignored` flag in company_refresh_status (company_data_status with the dev flag)."""
         if not self._is_write_allowed():
             return self._sanitize_for_json(self._write_blocked_response("set_company_ignored"))
         import sqlite3  # noqa: PLC0415
@@ -316,40 +316,48 @@ class StatusBridgeMixin(StatusUpdatesMixin, StatusSettingsHealthMixin, StatusDia
                 ensure_refresh_runtime_tables_for_connection,
             )
             from sqlalchemy import text as _text  # noqa: PLC0415
+            from src.financials.financial_tables import new_tables_enabled  # noqa: PLC0415
+            from src.refresh.data_update_store import set_ignored  # noqa: PLC0415
 
             svc = self._svc()
-            with svc.engine.begin() as conn:
-                ensure_refresh_runtime_tables_for_connection(conn)
-                # INSERT-or-UPDATE so flipping ignored on a company that has
-                # never been touched by the refresh pipeline still works.
-                conn.execute(
-                    _text(
-                        """
-                        INSERT INTO company_refresh_status (
-                            cd_cvm, company_name, source_scope,
-                            last_attempt_at, last_status, last_start_year, last_end_year,
-                            updated_at, ignored, ignored_at, ignored_reason
-                        ) VALUES (
-                            :cd_cvm, :company_name, 'local',
-                            NULL, NULL, NULL, NULL,
-                            :updated_at, :ignored, :ignored_at, :ignored_reason
-                        )
-                        ON CONFLICT(cd_cvm) DO UPDATE SET
-                            ignored = excluded.ignored,
-                            ignored_at = excluded.ignored_at,
-                            ignored_reason = excluded.ignored_reason,
-                            updated_at = excluded.updated_at
-                        """
-                    ),
-                    {
-                        "cd_cvm": int(cd_cvm),
-                        "company_name": str(p.get("company_name") or cd_cvm),
-                        "updated_at": now_iso,
-                        "ignored": int(ignored_flag),
-                        "ignored_at": now_iso if ignored_flag else None,
-                        "ignored_reason": reason if ignored_flag else None,
-                    },
-                )
+            if new_tables_enabled():
+                with svc.engine.begin() as conn:
+                    set_ignored(conn, cd_cvm=cd_cvm, ignored=bool(ignored_flag),
+                                ignored_at=now_iso if ignored_flag else None,
+                                reason=reason if ignored_flag else None, updated_at=now_iso)
+            else:
+                with svc.engine.begin() as conn:
+                    ensure_refresh_runtime_tables_for_connection(conn)
+                    # INSERT-or-UPDATE so flipping ignored on a company that has
+                    # never been touched by the refresh pipeline still works.
+                    conn.execute(
+                        _text(
+                            """
+                            INSERT INTO company_refresh_status (
+                                cd_cvm, company_name, source_scope,
+                                last_attempt_at, last_status, last_start_year, last_end_year,
+                                updated_at, ignored, ignored_at, ignored_reason
+                            ) VALUES (
+                                :cd_cvm, :company_name, 'local',
+                                NULL, NULL, NULL, NULL,
+                                :updated_at, :ignored, :ignored_at, :ignored_reason
+                            )
+                            ON CONFLICT(cd_cvm) DO UPDATE SET
+                                ignored = excluded.ignored,
+                                ignored_at = excluded.ignored_at,
+                                ignored_reason = excluded.ignored_reason,
+                                updated_at = excluded.updated_at
+                            """
+                        ),
+                        {
+                            "cd_cvm": int(cd_cvm),
+                            "company_name": str(p.get("company_name") or cd_cvm),
+                            "updated_at": now_iso,
+                            "ignored": int(ignored_flag),
+                            "ignored_at": now_iso if ignored_flag else None,
+                            "ignored_reason": reason if ignored_flag else None,
+                        },
+                    )
             svc.invalidate_read_caches()
             self._clear_data_coverage_cache()
             return self._sanitize_for_json({
@@ -478,16 +486,24 @@ class StatusBridgeMixin(StatusUpdatesMixin, StatusSettingsHealthMixin, StatusDia
             return self._sanitize_for_json({"state": "unknown", "error": str(exc)})
 
     def _local_state_jobs(self, jobs_path: Path) -> list[dict[str, Any]]:
+        from src.financials.financial_tables import new_tables_enabled  # noqa: PLC0415
+
         manager = getattr(self, "_refresh_manager", None)
         if manager is not None:
             return manager.snapshot_jobs()
-        if not jobs_path.exists():
+        if new_tables_enabled():  # #726: the runs the job manager stored in the database
+            from src.refresh.batch_jobs import BatchRefreshJobManager  # noqa: PLC0415
+            from src.refresh.data_update_store import read_batch_runs  # noqa: PLC0415
+
+            jobs = read_batch_runs(self._svc().settings.paths.db_path, limit=BatchRefreshJobManager.MAX_STORED_JOBS)
+        elif not jobs_path.exists():
             return []
-        try:
-            payload = json.loads(jobs_path.read_text(encoding="utf-8"))
-        except Exception:
-            return []
-        jobs = [j for j in (payload or {}).get("jobs") or [] if isinstance(j, dict)]
+        else:
+            try:
+                payload = json.loads(jobs_path.read_text(encoding="utf-8"))
+            except Exception:
+                return []
+            jobs = [j for j in (payload or {}).get("jobs") or [] if isinstance(j, dict)]
         # No manager in this process means nothing is running here: a job left
         # active by a closed app reads as interrupted, without rewriting the file.
         return [

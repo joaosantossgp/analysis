@@ -15,9 +15,10 @@ from src.platform.contracts import (
 )
 from src.platform.db import build_engine, create_sqlite_engine
 from src.platform.observability import append_jsonl, log_event
+from src.refresh.data_update_store import write_company_results
 from src.refresh.jobs import ensure_refresh_runtime_tables_for_connection
 from src.financials.scraper import CVMScraper
-from src.financials.financial_tables import reports_table
+from src.financials.financial_tables import new_tables_enabled, reports_table
 from src.financials.marts import refresh_financial_marts
 from src.financials.source_cache import AnnualSourceCache
 from src.platform.settings import AppSettings, get_settings
@@ -293,7 +294,9 @@ class HeadlessRefreshService:
         companies: tuple[CompanyRefreshResult, ...],
         *,
         db_path_override: Path | None = None,
+        run_id: int | None = None,
     ) -> int:
+        """Records each company's result; with the dev flag on in ``company_data_status`` (#726)."""
         if not companies:
             return 0
 
@@ -353,7 +356,9 @@ class HeadlessRefreshService:
 
                 updated += 1
 
-            if refresh_status_params:
+            if refresh_status_params and new_tables_enabled():
+                write_company_results(conn, refresh_status_params, run_id=run_id)
+            elif refresh_status_params:
                 conn.execute(
                     text("""
                         INSERT INTO company_refresh_status (
@@ -451,6 +456,7 @@ class HeadlessRefreshService:
         should_cancel: Callable[[], bool] | None = None,
         persist_refresh_status: bool = True,
         source_cache: AnnualSourceCache | None = None,
+        run_id: int | None = None,
     ) -> RefreshResult:
         # Market-cap snapshots are read-only during refresh flows. They remain
         # available to offline consumers but are never fetched or replaced here.
@@ -566,7 +572,7 @@ class HeadlessRefreshService:
                 )
             )
         synced_companies = (
-            self.sync_refresh_status(request, companies)
+            self.sync_refresh_status(request, companies, run_id=run_id)
             if persist_refresh_status
             else 0
         )

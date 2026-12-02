@@ -58,21 +58,15 @@ class RefreshBridgeMixin:
                 for job in manager.snapshot_jobs()
                 if job.get("job_id")
             }
-        jobs_path = self._refresh_jobs_path()
-        if not jobs_path.exists():
-            return {}
-        try:
-            payload = json.loads(jobs_path.read_text(encoding="utf-8"))
-        except Exception:
-            return {}
-        if not isinstance(payload, dict) or not isinstance(payload.get("jobs"), list):
+        raw_jobs = self._stored_refresh_jobs()
+        if raw_jobs is None:
             return {}
 
         # Read-only: a job left active by a closed app reads as interrupted here,
         # without rewriting the store the job manager owns.
         now_iso = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
         jobs: dict[str, dict[str, Any]] = {}
-        for raw_job in payload["jobs"]:
+        for raw_job in raw_jobs:
             if not isinstance(raw_job, dict) or not raw_job.get("job_id"):
                 continue
             job = self._persistable_refresh_job(raw_job)
@@ -87,6 +81,28 @@ class RefreshBridgeMixin:
             jobs[str(job["job_id"])] = job
 
         return jobs
+
+    def _stored_refresh_jobs(self) -> list[Any] | None:
+        """Batch jobs as the job manager stored them: ``refresh_jobs.json``, or ``data_update_runs``
+        with the dev flag on (#726). Reads only."""
+        from src.financials.financial_tables import new_tables_enabled  # noqa: PLC0415
+
+        if new_tables_enabled():
+            from src.platform.settings import get_settings  # noqa: PLC0415
+            from src.refresh.batch_jobs import BatchRefreshJobManager  # noqa: PLC0415
+            from src.refresh.data_update_store import read_batch_runs  # noqa: PLC0415
+
+            return read_batch_runs(get_settings().paths.db_path, limit=BatchRefreshJobManager.MAX_STORED_JOBS)
+        jobs_path = self._refresh_jobs_path()
+        if not jobs_path.exists():
+            return None
+        try:
+            payload = json.loads(jobs_path.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+        if not isinstance(payload, dict) or not isinstance(payload.get("jobs"), list):
+            return None
+        return payload["jobs"]
 
     @staticmethod
     def _db_worker_refresh_rows(
@@ -710,6 +726,13 @@ class RefreshBridgeMixin:
         from sqlalchemy import text  # noqa: PLC0415
         from src.refresh.jobs import ensure_refresh_runtime_tables_for_connection  # noqa: PLC0415
 
+        from src.financials.financial_tables import new_tables_enabled  # noqa: PLC0415
+
+        if new_tables_enabled():
+            from src.refresh.data_update_store import read_ignored  # noqa: PLC0415
+
+            with engine.connect() as conn:
+                return read_ignored(conn)
         with engine.begin() as conn:
             ensure_refresh_runtime_tables_for_connection(conn)
             rows = conn.execute(
@@ -730,7 +753,17 @@ class RefreshBridgeMixin:
         from sqlalchemy import text  # noqa: PLC0415
         from src.refresh.jobs import ensure_refresh_runtime_tables_for_connection  # noqa: PLC0415
 
+        from src.financials.financial_tables import new_tables_enabled  # noqa: PLC0415
+
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        if new_tables_enabled():
+            from src.refresh.data_update_store import set_ignored  # noqa: PLC0415
+
+            with engine.begin() as conn:
+                for row in rows:
+                    set_ignored(conn, cd_cvm=row["cd_cvm"], ignored=True, ignored_at=row["ignored_at"],
+                                reason=row["ignored_reason"], updated_at=now)
+            return
         with engine.begin() as conn:
             ensure_refresh_runtime_tables_for_connection(conn)
             conn.execute(
@@ -817,9 +850,13 @@ class RefreshBridgeMixin:
             return self._sanitize_for_json(self._write_blocked_response("dev_reset_jobs"))
         try:
             from sqlalchemy import text  # noqa: PLC0415
+            from src.financials.financial_tables import new_tables_enabled  # noqa: PLC0415
+
+            tables = ("data_update_jobs", "company_data_status") if new_tables_enabled() else (
+                "refresh_jobs", "company_refresh_status")
             with self._svc().engine.begin() as conn:
-                conn.execute(text("DELETE FROM refresh_jobs"))
-                conn.execute(text("DELETE FROM company_refresh_status"))
+                for table in tables:
+                    conn.execute(text(f"DELETE FROM {table}"))
             return self._sanitize_for_json({"ok": True})
         except Exception as exc:
             return self._sanitize_for_json({"ok": False, "error": str(exc)})
@@ -832,20 +869,45 @@ class RefreshBridgeMixin:
         import uuid  # noqa: PLC0415
         from datetime import datetime  # noqa: PLC0415
         from sqlalchemy import text  # noqa: PLC0415
+        from src.financials.financial_tables import new_tables_enabled  # noqa: PLC0415
         from src.refresh.jobs import ensure_refresh_runtime_tables  # noqa: PLC0415
 
         mode = str((params or {}).get("mode") or "success").lower()
         engine = self._svc().engine
-        ensure_refresh_runtime_tables(engine)
+        # Dev flag (#726): the job store is data_update_jobs, and a job id is its run id.
+        new_store = new_tables_enabled()
+        if not new_store:
+            ensure_refresh_runtime_tables(engine)
 
         _MOCK_CVM = 99999999
         _MOCK_NAME = "DEV_MOCK_COMPANY"
         now = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S")
 
+        def _update(job_id: str, assignments: str, values: dict) -> None:
+            table, key = ("data_update_jobs", "run_id") if new_store else ("refresh_jobs", "id")
+            with engine.begin() as conn:
+                conn.execute(text(f"UPDATE {table} SET {assignments} WHERE {key} = :id"),
+                             {**values, "id": int(job_id) if new_store else job_id})
+
         def _upsert(job_id: str, state: str, stage: str | None = None,
                     cur: int = 0, tot: int = 10, err: str | None = None,
-                    finished: bool = False) -> None:
+                    finished: bool = False) -> str:
             fin = now if finished else None
+            values = {"cvm": _MOCK_CVM, "state": state, "stage": stage, "now": now, "fin": fin,
+                      "cur": cur, "tot": tot, "err": err}
+            if new_store:
+                with engine.begin() as conn:
+                    run_id = conn.execute(text(
+                        "INSERT INTO data_update_runs (kind, source_scope, start_year, end_year, state, "
+                        "requested_at, started_at, finished_at, updated_at) VALUES ('company', 'dev_mock', 2024, "
+                        "2024, :state, :now, :now, :fin, :now)"
+                    ), values).lastrowid
+                    conn.execute(text(
+                        "INSERT INTO data_update_jobs (run_id, cd_cvm, state, stage, started_at, finished_at, "
+                        "progress_current, progress_total, error_message) VALUES (:run_id, :cvm, :state, :stage, "
+                        ":now, :fin, :cur, :tot, :err)"
+                    ), {**values, "run_id": run_id})
+                return str(run_id)
             with engine.begin() as conn:
                 conn.execute(text("DELETE FROM refresh_jobs WHERE id = :id"), {"id": job_id})
                 conn.execute(
@@ -863,14 +925,15 @@ class RefreshBridgeMixin:
                         "cur": cur, "tot": tot, "err": err,
                     },
                 )
+            return job_id
 
         if mode in ("success", "partial", "fail"):
             jid = str(uuid.uuid4())
             if mode == "success":
-                _upsert(jid, "success", "finalizing", 10, 10, finished=True)
+                jid = _upsert(jid, "success", "finalizing", 10, 10, finished=True)
             elif mode == "fail":
-                _upsert(jid, "error", None, 0, 10,
-                        err="[dev_simulate] Simulated failure", finished=True)
+                jid = _upsert(jid, "error", None, 0, 10,
+                              err="[dev_simulate] Simulated failure", finished=True)
             else:  # partial
                 _upsert(str(uuid.uuid4()), "success", "finalizing", 10, 10, finished=True)
                 _upsert(str(uuid.uuid4()), "error", None, 3, 10,
@@ -878,8 +941,7 @@ class RefreshBridgeMixin:
             return self._sanitize_for_json({"ok": True, "mode": mode, "job_id": jid})
 
         # slow — advance through stages in background; worker ignores RUNNING rows
-        jid = str(uuid.uuid4())
-        _upsert(jid, "running", "planning", 0, 10)
+        jid = _upsert(str(uuid.uuid4()), "running", "planning", 0, 10)
 
         def _advance() -> None:
             import time as _t  # noqa: PLC0415
@@ -891,24 +953,11 @@ class RefreshBridgeMixin:
             ]
             for stage, cur, tot in stages:
                 _t.sleep(3)
-                with engine.begin() as conn:
-                    conn.execute(
-                        text(
-                            "UPDATE refresh_jobs SET stage=:stage, progress_current=:cur, "
-                            "progress_total=:tot WHERE id=:id"
-                        ),
-                        {"stage": stage, "cur": cur, "tot": tot, "id": jid},
-                    )
+                _update(jid, "stage=:stage, progress_current=:cur, progress_total=:tot",
+                        {"stage": stage, "cur": cur, "tot": tot})
             _t.sleep(2)
-            with engine.begin() as conn:
-                conn.execute(
-                    text(
-                        "UPDATE refresh_jobs SET state='success', stage='finalizing', "
-                        "progress_current=10, progress_total=10, "
-                        "finished_at=:now WHERE id=:id"
-                    ),
-                    {"now": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S"), "id": jid},
-                )
+            _update(jid, "state='success', stage='finalizing', progress_current=10, progress_total=10, "
+                         "finished_at=:now", {"now": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S")})
 
         threading.Thread(target=_advance, daemon=True).start()
         return self._sanitize_for_json({"ok": True, "mode": "slow", "job_id": jid})
@@ -939,6 +988,8 @@ class RefreshBridgeMixin:
         """Return raw app_settings and recent refresh_jobs for the dev inspector."""
         try:
             from sqlalchemy import text  # noqa: PLC0415
+            from src.refresh.data_update_store import refresh_jobs_table  # noqa: PLC0415
+
             engine = self._svc().engine
             with engine.connect() as conn:
                 settings_rows = [
@@ -962,7 +1013,7 @@ class RefreshBridgeMixin:
                             "SELECT id, cd_cvm, company_name, state, stage, "
                             "progress_current, progress_total, error_message, "
                             "requested_at, started_at, finished_at "
-                            "FROM refresh_jobs ORDER BY requested_at DESC LIMIT 30"
+                            f"FROM {refresh_jobs_table()} ORDER BY requested_at DESC LIMIT 30"
                         )
                     )
                 ]

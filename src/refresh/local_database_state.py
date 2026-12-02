@@ -198,6 +198,7 @@ def read_local_database_facts(engine: Any) -> tuple[bool, list[dict[str, Any]]]:
     from sqlalchemy import inspect, text  # noqa: PLC0415
 
     from src.financials.financial_tables import reports_table  # noqa: PLC0415
+    from src.refresh.data_update_store import refresh_status_table  # noqa: PLC0415
 
     inspector = inspect(engine)
     present = set(inspector.get_table_names()) | set(inspector.get_view_names())
@@ -208,11 +209,11 @@ def read_local_database_facts(engine: Any) -> tuple[bool, list[dict[str, Any]]]:
             has_statements = bool(
                 conn.execute(text(f"SELECT EXISTS(SELECT 1 FROM {reports_table()})")).scalar()
             )
-        if "company_refresh_status" in present:
+        if refresh_status_table() in present:
             name_col, join = ("c.company_name", "LEFT JOIN companies c ON c.cd_cvm = s.cd_cvm") if "companies" in present else ("NULL", "")
             rows = conn.execute(
                 text(
-                    f"SELECT s.cd_cvm, {name_col}, s.last_error FROM company_refresh_status s {join} "
+                    f"SELECT s.cd_cvm, {name_col}, s.last_error FROM {refresh_status_table()} s {join} "
                     "WHERE s.last_error IS NOT NULL AND s.last_error <> '' "
                     "ORDER BY s.last_attempt_at DESC LIMIT 50"
                 )

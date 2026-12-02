@@ -3,8 +3,8 @@
 Status: Accepted (2026-12-02). The owner approved the direction and told the
 agent to proceed to implementation in chat on 2026-12-02 (goal #717). Not yet
 implemented beyond the dev-flagged dual write of #723, the dev-flagged reads and
-the marts rebuilt by every data update of #724 (see
-[Implementation notes](#implementation-notes)). The removal of the withdrawn
+the marts rebuilt by every data update of #724, and the dev-flagged job store of
+#726 (see [Implementation notes](#implementation-notes)). The removal of the withdrawn
 entity-registry code is still open (see "Removed"). It complements
 [ADR 0007](0007-local-analytical-storage.md) and
 [ADR 0008](0008-database-alignment-before-app-development.md); it does not
@@ -280,24 +280,31 @@ Never deleted or rewritten by a data update. Converted on upgrade.
 
 **`schema_migrations`**: `version` INTEGER PK, `name`, `applied_at`.
 
-**`data_update_runs`**: one row per explicit data update or import.
-`id` PK, `kind`, `source_scope`, `start_year`, `end_year`, `state`,
-`requested_at`, `started_at`, `finished_at`, `error_message`,
-`companies_total`, `companies_done`. Until the job store moves here, each
-company import commits one `company_import` row with its values (#723).
+**`data_update_runs`**: one row per data update (a batch run or one
+single-company request) and per company import. `id` PK, `kind`
+(`data_update`, `retry`, `batch`, `company`, `company_import`), `cd_cvm` (of a
+`company_import`), `mode`, `source_scope`, `start_year`, `end_year`, `state`,
+`requested_at`, `started_at`, `finished_at`, `updated_at`, `error_message`,
+`companies_total`, `companies_done`, `companies_failed`, and the live progress
+of a batch run (`current_cd_cvm`, `stage`, `progress_current`,
+`progress_total`, `companies_started_at`). **`data_update_run_log`**: a batch
+run's log lines (`run_id` FK, `position`, `message`). A failed company import is
+recorded as an `error` run after its rollback (#726).
 
-**`data_update_jobs`**: one company inside a run. Replaces `refresh_jobs`,
-`refresh_job_enqueue_counter`, `refresh_jobs.json` and the progress columns of
-`company_refresh_status`. `id` PK, `run_id` FK, `cd_cvm` FK, `state`, `stage`,
+**`data_update_jobs`**: one company inside a run; the persistent worker queue.
+Replaces `refresh_jobs`, `refresh_job_enqueue_counter` and the progress
+columns of `company_refresh_status`; batch runs replace `refresh_jobs.json`.
+`id` PK (FIFO order), `run_id` FK, `cd_cvm`, `state`, `stage`,
 `attempt_count`, `worker_id`, `started_at`, `heartbeat_at`, `finished_at`,
-`error_message`, `progress_current`, `progress_total`, `progress_message`.
-Needs validation: the desktop job manager (`refresh_jobs.json`) and the
-database worker (`refresh_jobs`) were not traced end to end for this record.
+`error_message`, `progress_current`, `progress_total`, `progress_message`, and
+the read-model baseline the worker compares at the end. Traced in the #726 note
+below.
 
 **`company_data_status`** (was `company_refresh_status`): durable result only.
-`cd_cvm` PK FK, `last_attempt_at`, `last_success_at`, `last_status`,
-`last_error`, `last_start_year`, `last_end_year`, `last_run_id` FK, `ignored`,
-`ignored_at`, `ignored_reason`.
+`cd_cvm` PK, `last_attempt_at`, `last_success_at`, `last_status`,
+`last_error`, `last_start_year`, `last_end_year`, `last_rows_inserted`,
+`read_model_updated_at`, `last_run_id` FK, `ignored`, `ignored_at`,
+`ignored_reason`, `updated_at`.
 
 **`b3_classification_refresh_log`**: unchanged, plus an `id` PK.
 
@@ -514,6 +521,128 @@ end of every data update, with or without the flag. Decisions:
   of them with no lineage record (in all 12 companies), and 1,179
   `ACCOUNT_IDENTITY_AMBIGUOUS` events. One company of 501 (cd_cvm 24228)
   imports nothing with or without the flag ("No supported statements found").
+
+**2026-12-02, #726.** Data update state was traced end to end before the store
+moved. Five stores existed (S1-S5):
+
+- **S1** `refresh_jobs` + `refresh_job_enqueue_counter` (`src/refresh/jobs.py`,
+  `RefreshJobRepository`): the persistent per-company worker queue.
+- **S2** `<data root>/refresh_jobs.json` (`BatchRefreshJobManager._save_jobs`,
+  `src/refresh/batch_jobs.py`): history of the desktop batch runs.
+- **S3** `company_refresh_status`: per-company result, the analyst's ignore
+  flags, and a copy of the worker job's live progress.
+- **S4** `app_settings` `refresh_worker_*`
+  (`desktop/bridge_api/refresh.py::_record_refresh_worker_diagnostic`): worker
+  liveness.
+- **S5** `output/logs/refresh_runs.jsonl`
+  (`HeadlessRefreshService._persist_refresh_log`): one line per
+  `HeadlessRefreshService.execute`.
+
+| Flow | Writes | Reads |
+|---|---|---|
+| Full data update from the shell (ADR 0010) | `start_data_update` -> `DesktopRefreshJobManager.request_refresh` -> `BatchRefreshJobManager._enqueue_batch_refresh` keeps the job in memory and writes S2 (every state change, progress at most every 2 s). Its thread (`_run_job`) runs `HeadlessRefreshService.execute`; `sync_refresh_status` writes the S3 results and nulls S3's progress columns. S5 is appended and the marts are rebuilt. Failed companies are retried once inside the run | `get_refresh_status` (live manager, or `_load_refresh_jobs_light` on S2 + S1); `get_local_database_state` (`_local_state_jobs` on the manager or S2, `read_local_database_facts` on S3 errors) |
+| Single-company update | `request_refresh({cd_cvm})` -> `CVMReadService.request_company_refresh` (`refresh_commands.py`) -> `enqueue_job` or `mark_already_current`: S1 + S3. The desktop worker thread (`_start_refresh_worker` -> `RefreshJobWorker`) claims, heartbeats every 5 s, reports progress and completes: each call writes S1 and copies the job to S3. It runs `execute` with `persist_refresh_status=False` (S5 and marts only) and writes S4 | `list_refresh_status` (`read_service_coverage.py`: S3 + active S1) -> `RefreshStatusDTO`; the job list merges S1 (`job_projection.list_db_worker_jobs`) |
+| HTTP adapter | `POST /companies/{cd}/request-refresh`: as the single-company row; it runs no worker, so the job waits for a desktop worker. `POST /refresh/batch`: `ApiRefreshJobManager`, in memory only (no S2); its results reach S3 through `sync_refresh_status` | `GET /refresh-status`: `list_refresh_status`. `/refresh/jobs*`: the API process's memory |
+| App closed mid-run | A batch job left queued/running in S2 is rewritten `interrupted` by the next `BatchRefreshJobManager.__init__` (`_mark_unfinished_jobs_interrupted`). A worker job left `running` in S1 stays so until a worker's `recover_stale_jobs` requeues it after its 60 s lease (or fails it after 3 attempts) | Light readers show S2 jobs as interrupted without writing; S3 shows the worker job `stalled` (`_is_refresh_tracking_stalled`); `_refresh_worker_runtime_status` flags `stale` from S4's heartbeat age and S1's active count |
+| Cancel | `cancel_refresh` sets the in-memory cancel event of a batch run, which ends `cancelled` in S2. Worker jobs cannot be cancelled ("Job nao esta em execucao") | as above |
+| Failure | Batch: an exception ends the run `error`, failed companies make it `partial`, S3 holds each error; a run that cannot start is recorded by `record_failed_start` (S2). Worker: `complete_job(error)` (S1 + S3). A rolled-back import left no run row | as above |
+| Retry | `start_data_update({mode: failed})` picks S3's failed companies (`resolve_refresh_batch_selection`); a new single-company request after an error is a new S1 job; a stale running job is requeued with its attempt count | as above |
+| Stale detection | worker lease (`recover_stale_jobs`, S1 heartbeat); read-side `stalled` (S1 heartbeat or requested time, S3 queue position); worker liveness (S4 heartbeat older than 30 s with S1 active jobs); stale data for the shell (`derive_local_database_state`: last full update in S2 against CVM filing deadlines) | |
+
+Other S3 readers: `query_layer` (company read-model time), `read_service_query`
+(financial readiness, directory failed flags), `local_data_coverage`, the
+desktop selector (`desktop/services.py`), diagnostics and cache fingerprints.
+Other S3 writers: `set_company_ignored`, a database rebuild
+(`_restore_ignored_companies`) and the dev tools (`dev_reset_jobs`,
+`dev_simulate_refresh` writes S1).
+
+**The two job paths are different features.** A batch run is one in-process
+thread over many companies with run-level progress, a cancel event and a
+history file, and no per-company queue. The worker is a durable per-company FIFO
+queue with claims, leases, heartbeats and retries, and cannot be cancelled. S3
+is shared by both. The store keeps them apart:
+
+- **Every data update is a `data_update_runs` row.** A batch run is a
+  `data_update`, `retry` or `batch` run; its live state stays in the manager's
+  memory, as before, and is saved to the run row and `data_update_run_log`
+  where the file was written. A single-company request is a `company` run with
+  one `data_update_jobs` row, which is the worker queue. Its public job id is
+  the run id, so batch and worker ids never collide. An already-current request
+  is a finished `company` run whose job is `already_current` and never entered
+  the queue.
+- **Live progress is read, not copied.** `company_data_status` keeps the result
+  and `last_run_id`. Migration 4 adds two views, `compat_company_refresh_status`
+  and `compat_refresh_jobs`, in the columns of the tables they replace.
+  `refresh_status_table()` and `refresh_jobs_table()`
+  (`src/refresh/data_update_store.py`) name the source of every read. The
+  status view takes the live columns from the company's running job, else from
+  its last run's job: none for a batch run, which leaves them null as the batch
+  writer did. Heartbeats and progress therefore touch one job row instead of two.
+  As with the old copy, a batch result that lands while a worker job is still
+  queued hides that job until it is claimed (the company then reads as idle and
+  a new request is refused as already active). This is kept for equality and
+  can be fixed on its own.
+- **One seam per writer.** `open_job_repository()` returns
+  `DataUpdateJobRepository` (same methods and records as
+  `RefreshJobRepository`, same claim, FIFO, unique-active-job and lease rules)
+  with the flag on. `BatchRefreshJobManager` saves through `BatchRunStore`
+  instead of the file. `sync_refresh_status`, `set_company_ignored`, the
+  database rebuild and the dev tools branch on the flag. A failed save of a
+  batch run is logged, not raised: the in-memory run keeps going and the next
+  save retries.
+- **Failed imports are recorded.** With the flag, `CVMDatabase.insert_company_data`
+  writes an `error` `company_import` run in its own transaction after a
+  rollback; `company_import` rows now carry `cd_cvm`.
+- **Schema (migration 4, additive).** SQLite cannot alter a CHECK, so
+  `data_update_runs` is rebuilt: new table, copy, drop, rename, same ids. The
+  migration runner runs this version with foreign keys off, because dropping
+  the parent would otherwise delete the references of `financial_values` and
+  `qa_events`. It then checks those tables with `PRAGMA foreign_key_check`,
+  which fails the migration if any reference is broken, and turns foreign keys
+  back on. Existing rows are dev-flag rows only (packaged databases have none).
+  The two migration-2 states take the job vocabulary (`succeeded` -> `success`,
+  `failed` -> `error`), so one state vocabulary serves runs, jobs and the
+  public payloads.
+- **Differences from the schema above as first written:**
+  - `cd_cvm` has no foreign key in the three tables. Status and ignore flags are
+    recorded for catalog companies that have no `companies` row: the Data
+    Coverage universe is the catalog, and a first import that fails rolls back
+    its `companies` row.
+  - `stage` has no CHECK: stage names come from the scraper callbacks, and an
+    unknown one must not fail a running job.
+  - `company_data_status` keeps `last_rows_inserted`, `read_model_updated_at` and
+    `updated_at`, which current readers need.
+  - `company_name` and `source_scope` are not stored: they come from
+    `companies` and the run. For a company never updated and absent from
+    `companies`, the status name is its code instead of the name the UI passed
+    when ignoring it.
+- **Not moved:** S4 (worker liveness keys) and S5 (a log, not a store). The HTTP
+  adapter's batch runs stay in that process's memory, as before. Persisting them
+  would show another process's runs in the desktop history, and its start would
+  mark the desktop's running run interrupted. Their company results reach
+  `company_data_status` with no run.
+- **Upgrade (#727).** The analyst's ignore flags are the only
+  `company_refresh_status` content to convert. Attach the legacy database as
+  `legacy` and call `copy_ignored_from_legacy(conn, converted_at=...)`. It runs
+  `IGNORED_FROM_LEGACY_SQL`, which copies `ignored = 1` rows with their
+  `ignored_at` and `ignored_reason`, and is idempotent. Results and progress are
+  not converted: the data is downloaded again.
+- **Equality.** `tests/test_data_update_store_equality.py` scripts each
+  scenario twice, flag off and on, in fresh data roots. The scenarios are a
+  worker success, already current, two queued jobs and a refused duplicate
+  (bridge and HTTP), failure, no data, a batch failure retry, a retry after
+  failure, a data update cancelled mid-run with a single-company request made
+  while it runs, a partial data update, a running job with progress, a stale
+  job after a restart and its recovery, a batch run live mid-run then
+  interrupted by a restart (without and with a job manager), ignored
+  companies, a start that failed and the flags a database rebuild keeps. After
+  each step it compares every public output, ignoring ids and timestamps:
+  `get_refresh_status` (list and by job), `list_refresh_status`,
+  `get_local_database_state`, `get_data_coverage`, `get_data_update_settings`,
+  database diagnostics, worker status, the failed-company selection and
+  `GET /refresh-status`. The two runs show no difference. With the flag on,
+  `refresh_jobs`, `refresh_job_enqueue_counter` and `company_refresh_status`
+  stay empty and no `refresh_jobs.json` is written.
 
 ## Alternatives considered
 
