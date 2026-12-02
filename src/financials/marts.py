@@ -9,8 +9,10 @@ from typing import Any
 
 from sqlalchemy import inspect, text
 
+from src.companies.sector_taxonomy import company_classification_sql
+from src.financials.financial_tables import reports_table
+
 MART_BUILD_VERSION = "cvm_financial_marts_v1"
-SOURCE_TABLE_NAME = "financial_reports"
 DIRECTORY_MART_NAME = "company_financial_directory_mart"
 PERIOD_MART_NAME = "company_financial_period_mart"
 KPI_ACCOUNT_MART_NAME = "company_kpi_account_mart"
@@ -38,8 +40,8 @@ logger = logging.getLogger(__name__)
 def ensure_financial_mart_tables_for_connection(conn) -> None:
     """Create additive CVM financial mart tables.
 
-    These marts are rebuildable from financial_reports and should not be used
-    as the audit source of truth.
+    These marts are rebuildable from financial_reports (or, with the dev flag,
+    financial_values) and should not be used as the audit source of truth.
     """
     conn.execute(text("""
         CREATE TABLE IF NOT EXISTS financial_mart_builds (
@@ -138,9 +140,10 @@ def rebuild_financial_marts(
 ) -> dict[str, Any]:
     """Rebuild selected CVM financial marts from local financial_reports.
 
-    The caller owns the transaction. Rebuilds are full-table for this first
-    phase because cvm_financials.db is small enough for predictable local
-    maintenance and does not yet have import batch high-water metadata.
+    The caller owns the transaction. Rebuilds are full-table: a data update runs
+    one at its end (``refresh_financial_marts``). With the dev flag on they read
+    ``compat_financial_reports`` and record it as ``source_table``; reads use a mart
+    only when its source matches theirs (#724).
     """
     started = time.perf_counter()
     rebuilt_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -154,36 +157,40 @@ def rebuild_financial_marts(
     }
 
     ensure_financial_mart_tables_for_connection(conn)
-    source_stats = _source_stats(conn)
+    source = reports_table()
+    source_stats = _source_stats(conn, source)
     try:
         if rebuild_periods:
-            result["period_rows"] = _rebuild_period_mart(conn, rebuilt_at)
+            result["period_rows"] = _rebuild_period_mart(conn, rebuilt_at, source)
             _record_mart_build(
                 conn,
                 mart_name=PERIOD_MART_NAME,
                 rebuilt_at=rebuilt_at,
                 row_count=int(result["period_rows"] or 0),
                 source_stats=source_stats,
+                source=source,
                 status="success",
             )
         if rebuild_directory:
-            result["directory_rows"] = _rebuild_directory_mart(conn, rebuilt_at)
+            result["directory_rows"] = _rebuild_directory_mart(conn, rebuilt_at, source)
             _record_mart_build(
                 conn,
                 mart_name=DIRECTORY_MART_NAME,
                 rebuilt_at=rebuilt_at,
                 row_count=int(result["directory_rows"] or 0),
                 source_stats=source_stats,
+                source=source,
                 status="success",
             )
         if rebuild_kpi_accounts:
-            result["kpi_account_rows"] = _rebuild_kpi_account_mart(conn, rebuilt_at)
+            result["kpi_account_rows"] = _rebuild_kpi_account_mart(conn, rebuilt_at, source)
             _record_mart_build(
                 conn,
                 mart_name=KPI_ACCOUNT_MART_NAME,
                 rebuilt_at=rebuilt_at,
                 row_count=int(result["kpi_account_rows"] or 0),
                 source_stats=source_stats,
+                source=source,
                 status="success",
                 metadata={"account_codes": KPI_ACCOUNT_CODES},
             )
@@ -195,6 +202,7 @@ def rebuild_financial_marts(
             rebuilt_at=rebuilt_at,
             row_count=0,
             source_stats=source_stats,
+            source=source,
             status="failed",
             error_message=str(exc),
         )
@@ -203,6 +211,43 @@ def rebuild_financial_marts(
         result["elapsed_ms"] = round((time.perf_counter() - started) * 1000, 2)
 
     return result
+
+
+MART_NAMES = (PERIOD_MART_NAME, DIRECTORY_MART_NAME, KPI_ACCOUNT_MART_NAME)
+
+
+def mark_financial_marts_stale(engine) -> None:
+    """A data update is about to write: reads use the raw tables until it rebuilds the marts."""
+    with engine.begin() as conn:
+        ensure_financial_mart_tables_for_connection(conn)
+        conn.execute(text("UPDATE financial_mart_builds SET status = 'stale' WHERE status = 'success'"))
+
+
+def refresh_financial_marts(engine) -> dict[str, Any]:
+    """Last step of a data update: rebuild every mart in one transaction (#724).
+
+    A failure rolls the rebuild back and records each mart as ``failed`` with the
+    error, so reads keep falling back to the raw tables; it is returned, not raised.
+    """
+    started = time.perf_counter()
+    try:
+        with engine.begin() as conn:
+            result = rebuild_financial_marts(conn)
+        return {"status": "success", **result}
+    except Exception as exc:
+        error = f"{exc.__class__.__name__}: {exc}"
+        rebuilt_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        try:
+            with engine.begin() as conn:
+                ensure_financial_mart_tables_for_connection(conn)
+                for mart_name in MART_NAMES:
+                    _record_mart_build(conn, mart_name=mart_name, rebuilt_at=rebuilt_at, row_count=0,
+                                       source_stats={}, source=reports_table(), status="failed",
+                                       error_message=error)
+        except Exception:
+            logger.exception("Could not record the failed CVM financial mart rebuild")
+        return {"status": "failed", "error": error,
+                "elapsed_ms": round((time.perf_counter() - started) * 1000, 2)}
 
 
 def get_financial_mart_status(conn) -> dict[str, Any]:
@@ -217,7 +262,12 @@ def get_financial_mart_status(conn) -> dict[str, Any]:
     return {str(row["mart_name"]): dict(row) for row in rows}
 
 
-def _rebuild_period_mart(conn, rebuilt_at: str) -> int:
+# A period with only unavailable cells is still a stored period: raw reads list its year (#724);
+# only available cells make it complete.
+_AVAILABLE = '("QA_CONFLICT" = false OR "QA_CONFLICT" IS NULL)'
+
+
+def _rebuild_period_mart(conn, rebuilt_at: str, source: str) -> int:
     conn.execute(text(f"DELETE FROM {PERIOD_MART_NAME}"))
     conn.execute(text(f"""
         INSERT INTO {PERIOD_MART_NAME} (
@@ -245,29 +295,28 @@ def _rebuild_period_mart(conn, rebuilt_at: str) -> int:
                 WHEN UPPER("PERIOD_LABEL") LIKE '4Q%' OR UPPER("PERIOD_LABEL") LIKE '4T%' THEN 4
                 ELSE NULL
             END AS quarter,
-            MAX(CASE WHEN "STATEMENT_TYPE" = 'BPA' THEN 1 ELSE 0 END) AS has_bpa,
-            MAX(CASE WHEN "STATEMENT_TYPE" = 'BPP' THEN 1 ELSE 0 END) AS has_bpp,
-            MAX(CASE WHEN "STATEMENT_TYPE" = 'DRE' THEN 1 ELSE 0 END) AS has_dre,
-            MAX(CASE WHEN "STATEMENT_TYPE" = 'DFC' THEN 1 ELSE 0 END) AS has_dfc,
+            MAX(CASE WHEN "STATEMENT_TYPE" = 'BPA' AND {_AVAILABLE} THEN 1 ELSE 0 END) AS has_bpa,
+            MAX(CASE WHEN "STATEMENT_TYPE" = 'BPP' AND {_AVAILABLE} THEN 1 ELSE 0 END) AS has_bpp,
+            MAX(CASE WHEN "STATEMENT_TYPE" = 'DRE' AND {_AVAILABLE} THEN 1 ELSE 0 END) AS has_dre,
+            MAX(CASE WHEN "STATEMENT_TYPE" = 'DFC' AND {_AVAILABLE} THEN 1 ELSE 0 END) AS has_dfc,
             CASE WHEN COUNT(DISTINCT CASE
-                WHEN "STATEMENT_TYPE" IN ('BPA', 'BPP', 'DRE', 'DFC') THEN "STATEMENT_TYPE"
+                WHEN "STATEMENT_TYPE" IN ('BPA', 'BPP', 'DRE', 'DFC') AND {_AVAILABLE} THEN "STATEMENT_TYPE"
             END) = 4 THEN 1 ELSE 0 END AS is_complete_standard_period,
             COUNT(*) AS source_row_count,
             MIN(id) AS first_source_report_id,
             MAX(id) AS last_source_report_id,
             :rebuilt_at AS rebuilt_at,
             :build_version AS build_version
-        FROM {SOURCE_TABLE_NAME}
+        FROM {source}
         WHERE "CD_CVM" IS NOT NULL
           AND "REPORT_YEAR" IS NOT NULL
           AND "PERIOD_LABEL" IS NOT NULL
-          AND ("QA_CONFLICT" = false OR "QA_CONFLICT" IS NULL)
         GROUP BY "CD_CVM", "REPORT_YEAR", "PERIOD_LABEL"
     """), {"rebuilt_at": rebuilt_at, "build_version": MART_BUILD_VERSION})
     return _table_count(conn, PERIOD_MART_NAME)
 
 
-def _rebuild_directory_mart(conn, rebuilt_at: str) -> int:
+def _rebuild_directory_mart(conn, rebuilt_at: str, source: str) -> int:
     conn.execute(text(f"DELETE FROM {DIRECTORY_MART_NAME}"))
     conn.execute(text(f"""
         INSERT INTO {DIRECTORY_MART_NAME} (
@@ -282,7 +331,7 @@ def _rebuild_directory_mart(conn, rebuilt_at: str) -> int:
                 COUNT(*) AS financial_row_count,
                 MIN("REPORT_YEAR") AS first_year,
                 MAX("REPORT_YEAR") AS latest_year
-            FROM {SOURCE_TABLE_NAME}
+            FROM {source}
             WHERE "CD_CVM" IS NOT NULL
             GROUP BY "CD_CVM"
         ),
@@ -307,7 +356,7 @@ def _rebuild_directory_mart(conn, rebuilt_at: str) -> int:
             c.cd_cvm,
             c.company_name,
             c.ticker_b3,
-            c.gics_sector,
+            {company_classification_sql("gics_sector")} AS gics_sector,
             c.company_type,
             CASE WHEN COALESCE(fr.financial_row_count, 0) > 0 THEN 1 ELSE 0 END AS has_financial_data,
             COALESCE(fr.financial_row_count, 0) AS financial_row_count,
@@ -326,7 +375,7 @@ def _rebuild_directory_mart(conn, rebuilt_at: str) -> int:
     return _table_count(conn, DIRECTORY_MART_NAME)
 
 
-def _rebuild_kpi_account_mart(conn, rebuilt_at: str) -> int:
+def _rebuild_kpi_account_mart(conn, rebuilt_at: str, source: str) -> int:
     conn.execute(text(f"DELETE FROM {KPI_ACCOUNT_MART_NAME}"))
     account_list = ", ".join(f"'{code}'" for code in KPI_ACCOUNT_CODES)
     conn.execute(text(f"""
@@ -347,7 +396,7 @@ def _rebuild_kpi_account_mart(conn, rebuilt_at: str) -> int:
             MAX(id) AS last_source_report_id,
             :rebuilt_at AS rebuilt_at,
             :build_version AS build_version
-        FROM {SOURCE_TABLE_NAME}
+        FROM {source}
         WHERE "CD_CVM" IS NOT NULL
           AND "REPORT_YEAR" IS NOT NULL
           AND "PERIOD_LABEL" IS NOT NULL
@@ -359,14 +408,14 @@ def _rebuild_kpi_account_mart(conn, rebuilt_at: str) -> int:
     return _table_count(conn, KPI_ACCOUNT_MART_NAME)
 
 
-def _source_stats(conn) -> dict[str, Any]:
+def _source_stats(conn, source: str) -> dict[str, Any]:
     row = conn.execute(text(f"""
         SELECT
             COUNT(*) AS source_row_count,
             MAX(id) AS source_max_report_id,
             MIN("REPORT_YEAR") AS source_min_year,
             MAX("REPORT_YEAR") AS source_max_year
-        FROM {SOURCE_TABLE_NAME}
+        FROM {source}
     """)).mappings().first()
     return dict(row or {})
 
@@ -382,6 +431,7 @@ def _record_mart_build(
     rebuilt_at: str,
     row_count: int,
     source_stats: dict[str, Any],
+    source: str,
     status: str,
     error_message: str | None = None,
     metadata: dict[str, Any] | None = None,
@@ -416,7 +466,7 @@ def _record_mart_build(
             "mart_name": mart_name,
             "build_version": MART_BUILD_VERSION,
             "rebuilt_at": rebuilt_at,
-            "source_table": SOURCE_TABLE_NAME,
+            "source_table": source,
             "source_row_count": source_stats.get("source_row_count"),
             "source_max_report_id": source_stats.get("source_max_report_id"),
             "source_min_year": source_stats.get("source_min_year"),

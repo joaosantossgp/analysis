@@ -115,7 +115,8 @@ def test_financial_marts_rebuild_is_idempotent_and_preserves_source_rows(tmp_pat
         source_count_after = conn.execute(text("SELECT COUNT(*) FROM financial_reports")).scalar()
 
         assert source_count_before == source_count_after == 15
-        assert first["period_rows"] == second["period_rows"] == 2
+        # 2025, 1Q26 and 2Q26, whose only cell is unavailable: raw reads list it too (#724).
+        assert first["period_rows"] == second["period_rows"] == 3
         assert first["directory_rows"] == second["directory_rows"] == 2
         assert first["kpi_account_rows"] == second["kpi_account_rows"] == 14
 
@@ -158,6 +159,17 @@ def test_financial_period_and_directory_marts_capture_complete_latest_period(tmp
                 "has_dre": 1,
                 "has_dfc": 1,
                 "is_complete_standard_period": 1,
+            },
+            {
+                "report_year": 2026,
+                "period_label": "2Q26",
+                "period_type": "quarter",
+                "quarter": 2,
+                "has_bpa": 0,
+                "has_bpp": 0,
+                "has_dre": 0,
+                "has_dfc": 0,
+                "is_complete_standard_period": 0,
             },
         ]
 

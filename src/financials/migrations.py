@@ -337,7 +337,101 @@ def _financial_tables(conn) -> None:
         conn.exec_driver_sql(ddl)
 
 
-MIGRATIONS = ((1, "baseline", _baseline), (2, "financial_tables", _financial_tables))
+_READ_VIEWS = (
+    # financial_reports rows rebuilt from financial_values: same columns, labels and flag (#724).
+    # Account and company columns are scalar subqueries, not joins: SQLite skips them when a
+    # query does not use the column (a join was not skipped, EXPLAIN QUERY PLAN). The company
+    # name and type come from companies, which owns them (ADR 0012).
+    """CREATE VIEW compat_financial_reports AS
+    SELECT
+        v.id AS id,
+        (SELECT company_name FROM companies WHERE cd_cvm = v.cd_cvm) AS "COMPANY_NAME",
+        v.cd_cvm AS "CD_CVM",
+        (SELECT company_type FROM companies WHERE cd_cvm = v.cd_cvm) AS "COMPANY_TYPE",
+        v.statement AS "STATEMENT_TYPE",
+        v.fiscal_year AS "REPORT_YEAR",
+        CASE v.period WHEN 'FY' THEN CAST(v.fiscal_year AS TEXT)
+            ELSE substr(v.period, 2, 1) || 'Q' || substr(CAST(v.fiscal_year AS TEXT), 3, 2) END AS "PERIOD_LABEL",
+        v.line_id AS "LINE_ID_BASE",
+        (SELECT cd_conta FROM accounts WHERE id = v.account_id) AS "CD_CONTA",
+        (SELECT description FROM accounts WHERE id = v.account_id) AS "DS_CONTA",
+        v.standard_name AS "STANDARD_NAME",
+        v.status = 'unavailable' AS "QA_CONFLICT",
+        v.value AS "VL_CONTA"
+    FROM financial_values v""",
+    # Created lazily by src/companies/classification.py until now; same columns. The view needs them.
+    """CREATE TABLE IF NOT EXISTS company_classification_curated (
+        cd_cvm              INTEGER PRIMARY KEY,
+        sub_industry_code   TEXT,
+        unclassified_reason TEXT,
+        basis               TEXT,
+        confidence          TEXT,
+        rationale           TEXT,
+        evidence_url        TEXT,
+        review_status       TEXT,
+        reviewer            TEXT,
+        review_date         TEXT,
+        proposed_by         TEXT,
+        gics_version        TEXT,
+        dataset_sha256      TEXT NOT NULL,
+        loaded_at           TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS company_classification_user (
+        cd_cvm               INTEGER PRIMARY KEY,
+        sub_industry_code    TEXT NOT NULL,
+        curated_code_at_edit TEXT,
+        edited_at            TEXT NOT NULL
+    )""",
+    # One row per company: the analyst's edit over the curated row, with the GICS path.
+    # Same rule as classification._columns_for; origin is null until the curated dataset is loaded.
+    """CREATE VIEW company_classification AS
+    SELECT
+        c.cd_cvm AS cd_cvm,
+        CASE
+            WHEN NOT EXISTS (SELECT 1 FROM company_classification_curated) AND u.cd_cvm IS NULL THEN NULL
+            WHEN ug.code IS NOT NULL THEN 'user'
+            WHEN cur.cd_cvm IS NULL THEN 'pending'
+            WHEN COALESCE(cur.sub_industry_code, '') = '' THEN 'unclassified'
+            WHEN cg.code IS NOT NULL THEN 'curated'
+            ELSE 'pending'
+        END AS origin,
+        COALESCE(ug.code, cg.code) AS sub_industry_code,
+        COALESCE(ug.name, cg.name) AS sub_industry_name,
+        COALESCE(ug.industry_code, cg.industry_code) AS industry_code,
+        COALESCE(ug.industry_name, cg.industry_name) AS industry_name,
+        COALESCE(ug.industry_group_code, cg.industry_group_code) AS industry_group_code,
+        COALESCE(ug.industry_group_name, cg.industry_group_name) AS industry_group_name,
+        COALESCE(ug.sector_code, cg.sector_code) AS sector_code,
+        COALESCE(ug.sector_name, cg.sector_name) AS sector_name,
+        COALESCE(ug.sector_slug, cg.sector_slug) AS sector_slug,
+        COALESCE(ug.gics_version, cg.gics_version) AS gics_version
+    FROM companies c
+    LEFT JOIN company_classification_user u ON u.cd_cvm = c.cd_cvm
+    LEFT JOIN gics_sub_industries ug ON ug.code = u.sub_industry_code
+    LEFT JOIN company_classification_curated cur ON cur.cd_cvm = c.cd_cvm
+    LEFT JOIN gics_sub_industries cg ON cg.code = cur.sub_industry_code""",
+    # Index of the QA row in its import, so reads keep the order of qa_logs ids. Null for rows
+    # written before migration 3 (dev-flag data only); those read in event order.
+    "ALTER TABLE qa_event_periods ADD COLUMN import_position INTEGER",
+)
+
+
+def _read_views(conn) -> None:
+    """Version 3: views the dev-flagged readers use to read the ADR 0012 tables (#724).
+
+    Additive: no table of the current schema changes. ``compat_financial_reports``
+    presents ``financial_values`` in the shape of ``financial_reports``;
+    ``company_classification`` replaces the classification copies on ``companies``.
+    """
+    for ddl in _READ_VIEWS:
+        conn.exec_driver_sql(ddl)
+
+
+MIGRATIONS = (
+    (1, "baseline", _baseline),
+    (2, "financial_tables", _financial_tables),
+    (3, "read_views", _read_views),
+)
 LATEST_VERSION = MIGRATIONS[-1][0]
 
 

@@ -322,16 +322,18 @@ class StatusSettingsHealthMixin:
         }
         if not Path(db_path).exists():
             return result
+        from src.financials.financial_tables import reports_table  # noqa: PLC0415
+
         try:
             with sqlite3.connect(str(db_path)) as conn:
                 cur = conn.cursor()
                 present = {
                     row[0]
-                    for row in cur.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+                    for row in cur.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')").fetchall()
                 }
                 for table, key in (
                     ("companies", "companies"),
-                    ("financial_reports", "financial_reports"),
+                    (reports_table(), "financial_reports"),
                 ):
                     if table not in present:
                         continue

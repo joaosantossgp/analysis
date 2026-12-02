@@ -233,7 +233,8 @@ def test_two_queued_companies_reuse_sources_without_claiming_or_mixing_them(tmp_
                                    'WHERE "PERIOD_LABEL" = \'2024\' ORDER BY "CD_CVM"')).all()
     assert actual == [(4170, 200.0), (9512, 100.0)]
     assert all(not scraper._csv_cache for scraper in scrapers)
-    assert Counter(job_id for job_id, _ in stages) == {first.id: 9, second.id: 9}
+    # Nine import stages and the financial mart rebuild that ends each run (#724).
+    assert Counter(job_id for job_id, _ in stages) == {first.id: 10, second.id: 10}
     assert worker._source_cache is None
 
 

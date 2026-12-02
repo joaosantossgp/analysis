@@ -25,6 +25,7 @@ from src.refresh.jobs import (
     RefreshJobRepository,
 )
 from src.refresh.service import HeadlessRefreshService
+from src.financials.financial_tables import reports_table
 from src.financials.source_cache import AnnualSourceCache
 from src.platform.settings import AppSettings, get_settings
 
@@ -386,9 +387,9 @@ class RefreshJobWorker:
         with self.engine.connect() as conn:
             total = conn.execute(
                 text(
-                    """
+                    f"""
                     SELECT COUNT(*) AS total
-                    FROM financial_reports
+                    FROM {reports_table()}
                     WHERE "CD_CVM" = :cd_cvm
                       AND "REPORT_YEAR" BETWEEN :start_year AND :end_year
                     """

@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from src.companies.identity import CompanyIdentityResolver
+from src.financials.financial_tables import reports_table
 
 
 _STATUS_SORT_ORDER = {
@@ -38,14 +39,15 @@ def build_local_data_coverage_report(
         with sqlite3.connect(str(db_path)) as conn:
             conn.row_factory = sqlite3.Row
             cur = conn.cursor()
-            cur.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            cur.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")
             present = {row[0] for row in cur.fetchall()}
+            reports = reports_table()
 
-            if "financial_reports" in present:
+            if reports in present:
                 try:
                     cur.execute(
                         'SELECT "CD_CVM" AS cd_cvm, MAX("REPORT_YEAR") AS y '
-                        'FROM "financial_reports" '
+                        f'FROM "{reports}" '
                         'WHERE "CD_CVM" IS NOT NULL '
                         '  AND "PERIOD_LABEL" = CAST("REPORT_YEAR" AS TEXT) '
                         'GROUP BY "CD_CVM"'
@@ -58,7 +60,7 @@ def build_local_data_coverage_report(
                 try:
                     cur.execute(
                         'SELECT "CD_CVM" AS cd_cvm, MAX("PERIOD_LABEL") AS p '
-                        'FROM "financial_reports" '
+                        f'FROM "{reports}" '
                         'WHERE "CD_CVM" IS NOT NULL '
                         '  AND "PERIOD_LABEL" IS NOT NULL '
                         '  AND "PERIOD_LABEL" <> CAST("REPORT_YEAR" AS TEXT) '

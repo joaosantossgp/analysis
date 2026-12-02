@@ -295,6 +295,8 @@ class StatusDiagnosticsMixin:
         """
         import sqlite3  # noqa: PLC0415
 
+        from src.financials.financial_tables import new_tables_enabled, reports_table  # noqa: PLC0415
+
         try:
             p = params or {}
             svc = self._svc()
@@ -325,26 +327,31 @@ class StatusDiagnosticsMixin:
                 try:
                     with sqlite3.connect(db_path_str) as conn:
                         cur = conn.cursor()
-                        cur.execute("SELECT name FROM sqlite_master WHERE type='table'")
+                        cur.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")
                         present = {row[0] for row in cur.fetchall()}
-                        if "financial_reports" in present:
-                            cur.execute('SELECT EXISTS(SELECT 1 FROM "financial_reports")')
+                        # Dev flag (#724): financial rows from the compat view; one qa_logs row per QA event period.
+                        sources = {"financial_reports": reports_table(),
+                                   "qa_logs": "qa_event_periods" if new_tables_enabled() else "qa_logs"}
+                        reports = sources["financial_reports"]
+                        if reports in present:
+                            cur.execute(f'SELECT EXISTS(SELECT 1 FROM "{reports}")')
                             has_statements = cur.fetchone()[0] == 1
                         if not summary_only:
-                            for table in counts.keys():
+                            for label in counts.keys():
+                                table = sources.get(label, label)
                                 if table not in present:
-                                    counts[table] = 0
+                                    counts[label] = 0
                                     continue
                                 try:
                                     cur.execute(f'SELECT COUNT(*) FROM "{table}"')
-                                    counts[table] = int(cur.fetchone()[0] or 0)
+                                    counts[label] = int(cur.fetchone()[0] or 0)
                                 except Exception:
-                                    counts[table] = None
-                        if "financial_reports" in present and not summary_only:
+                                    counts[label] = None
+                        if reports in present and not summary_only:
                             try:
                                 cur.execute(
                                     'SELECT "REPORT_YEAR", "PERIOD_LABEL" '
-                                    'FROM "financial_reports" '
+                                    f'FROM "{reports}" '
                                     'WHERE "REPORT_YEAR" IS NOT NULL '
                                     'ORDER BY "REPORT_YEAR" DESC, "PERIOD_LABEL" DESC '
                                     "LIMIT 1"

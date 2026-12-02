@@ -2,9 +2,11 @@
 
 ``CVMDatabase.insert_company_data`` calls ``write_financial_tables`` in its own
 transaction when ``new_tables_enabled()``, so the current and the new tables
-commit or roll back together. Nothing reads the new tables yet (#724);
-``scripts/diagnostics/compare_financial_tables.py`` checks them against the
-current ones.
+commit or roll back together. With the flag on, readers use them too (#724):
+``financial_reports`` reads go through ``reports_table()``; QA and provenance
+reads rebuild the current payloads with the ``read_*`` functions below.
+``scripts/diagnostics/compare_financial_tables.py`` checks the tables against
+the current ones.
 """
 from __future__ import annotations
 
@@ -15,7 +17,7 @@ import sys
 
 from sqlalchemy import bindparam, text
 
-from src.financials.periodization import QA_ACTION
+# periodization imports pandas; the dev flag and reports_table() are read on light paths.
 
 NEW_TABLES_FLAG = "CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES"
 _CHUNK = 900  # SQLite bound-parameter budget used elsewhere in this package
@@ -25,8 +27,14 @@ _QA_FIELDS = {"type", "statement", "cd_cvm", "line_id_base", "cd_conta", "descri
 
 
 def new_tables_enabled() -> bool:
-    """Dev flag: honored only when run from source, so the packaged (frozen) app never writes the new tables."""
+    """Dev flag: honored only when run from source, so the packaged (frozen) app never uses the new tables."""
     return os.environ.get(NEW_TABLES_FLAG) == "1" and not getattr(sys, "frozen", False)
+
+
+def reports_table() -> str:
+    """The one switch for ``financial_reports`` reads: with the dev flag on, the migration-3 view
+    ``compat_financial_reports`` over ``financial_values`` (#724). Writers keep naming the table."""
+    return "compat_financial_reports" if new_tables_enabled() else "financial_reports"
 
 
 def period_code(label: str) -> str:
@@ -63,6 +71,7 @@ def write_financial_tables(conn, cd_cvm: int, reports: dict, qa_events: list[dic
     file_ids = _source_file_ids(conn, observations, source_files, imported_at)
     account_ids = _account_ids(conn, observations)
     observation_ids = _observation_ids(conn, cd_cvm, observations, file_ids, account_ids, imported_at)
+    _company_cnpj(conn, cd_cvm, observations)
     for statement, year in scopes:
         params = {"cvm": cd_cvm, "basis": basis[statement], "stmt": statement, "year": year}
         conn.execute(text("DELETE FROM financial_values WHERE cd_cvm = :cvm AND basis = :basis "
@@ -163,6 +172,24 @@ def _observation_ids(conn, cd_cvm, observations, file_ids, account_ids, imported
     return {content_hash.hex(): observation_id for observation_id, content_hash in stored}
 
 
+def _company_cnpj(conn, cd_cvm, observations) -> None:
+    """Observations keep no ``CNPJ_CIA`` (#723); reads print it from ``companies.cnpj`` (#724), so it must be there."""
+    printed = {obs.get("CNPJ_CIA") for obs in observations} - {None}
+    if not printed:
+        return
+    if len(printed) > 1:
+        raise ValueError(f"observations of cd_cvm {cd_cvm} print {len(printed)} CNPJs; companies holds one")
+    cnpj = printed.pop()
+    digits = re.sub(r"\D", "", cnpj)
+    if _cnpj_as_published(digits) != cnpj:
+        raise ValueError(f"CNPJ_CIA {cnpj!r} is not printed as 00.000.000/0000-00; it would not read back")
+    stored = conn.execute(text("SELECT cnpj FROM companies WHERE cd_cvm = :cvm"), {"cvm": cd_cvm}).scalar()
+    if stored is None:
+        conn.execute(text("UPDATE companies SET cnpj = :cnpj WHERE cd_cvm = :cvm"), {"cnpj": digits, "cvm": cd_cvm})
+    elif re.sub(r"\D", "", stored) != digits:
+        raise ValueError(f"CNPJ_CIA {cnpj!r} differs from companies.cnpj {stored!r} for cd_cvm {cd_cvm}")
+
+
 def _frame_columns(frame) -> dict[str, list]:
     attrs = dict(frame.attrs)
     frame.attrs.clear()  # pandas deep-copies attrs into every column it hands out
@@ -218,8 +245,9 @@ def _write_values(conn, cd_cvm, frames, basis, account_ids, observation_ids, run
 
 def _write_qa_events(conn, cd_cvm, qa_events, basis, account_ids, observation_ids, run_id) -> None:
     """One event per problem; the periods it applies to and its source inputs are child rows."""
+    from src.financials.periodization import QA_ACTION
     groups: dict[tuple, list[tuple]] = {}
-    for event in qa_events:
+    for index, event in enumerate(qa_events):
         unknown = set(event) - _QA_FIELDS
         if unknown or event.get("action") != QA_ACTION:
             raise ValueError(f"QA event fields {sorted(unknown)} or action {event.get('action')!r} have no column")
@@ -230,7 +258,7 @@ def _write_qa_events(conn, cd_cvm, qa_events, basis, account_ids, observation_id
                event.get("description"), event.get("unit"), tuple(event.get("source_ids", ())),
                event.get("expected"), event.get("actual"), event.get("diff"))
         year = event.get("year") or label_year(event["period"])
-        groups.setdefault(key, []).append((year, period_code(event["period"]), missing[0] if missing else None))
+        groups.setdefault(key, []).append((year, period_code(event["period"]), missing[0] if missing else None, index))
     next_id = conn.execute(text("SELECT COALESCE(MAX(id), 0) + 1 FROM qa_events")).scalar()
     events, periods, inputs = [], [], []
     for (statement, kind, line, code, description, unit, source_ids, expected, actual, diff), event_periods in groups.items():
@@ -239,7 +267,9 @@ def _write_qa_events(conn, cd_cvm, qa_events, basis, account_ids, observation_id
             "line": line, "account": account_ids[(statement, code, description)] if code is not None else None,
             "unit": unit, "expected": expected, "actual": actual, "difference": diff, "run": run_id,
         })
-        periods += [{"event": next_id, "year": y, "period": p, "missing": m} for y, p, m in event_periods]
+        # import_position keeps the order qa_logs rows had (their id), which reads return (#724).
+        periods += [{"event": next_id, "year": y, "period": p, "missing": m, "position": i}
+                    for y, p, m, i in event_periods]
         inputs += [{"event": next_id, "position": p, "observation": observation_ids[source_id]}
                    for p, source_id in enumerate(source_ids)]
         next_id += 1
@@ -248,8 +278,163 @@ def _write_qa_events(conn, cd_cvm, qa_events, basis, account_ids, observation_id
             "INSERT INTO qa_events (id, cd_cvm, basis, statement, type, line_id, account_id, unit, expected, actual, "
             "difference, import_run_id) VALUES (:id, :cvm, :basis, :statement, :type, :line, :account, :unit, "
             ":expected, :actual, :difference, :run)"), events)
-        conn.execute(text("INSERT INTO qa_event_periods (event_id, fiscal_year, period, missing_input) "
-                          "VALUES (:event, :year, :period, :missing)"), periods)
+        conn.execute(text("INSERT INTO qa_event_periods (event_id, fiscal_year, period, missing_input, "
+                          "import_position) VALUES (:event, :year, :period, :missing, :position)"), periods)
     if inputs:
         conn.execute(text("INSERT INTO qa_event_inputs (event_id, position, observation_id) "
                           "VALUES (:event, :position, :observation)"), inputs)
+
+
+# Reads (#724): the same payloads the current tables return, rebuilt from typed columns.
+
+_EVENT_DETAILS = (("expected", "expected"), ("actual", "actual"), ("diff", "difference"))
+_OBSERVATION_SQL = (
+    "SELECT o.id, lower(hex(o.content_hash)) AS hash, o.cd_cvm, o.basis, o.filing_version, o.reference_date, "
+    "o.period_start, o.period_end, o.fiscal_year, o.raw_value, o.value, o.currency, o.scale, o.group_label, "
+    "o.is_fixed, o.first_imported_at, a.statement, a.cd_conta, a.description, a.description_norm, f.member_name, "
+    "f.filing_kind, c.cnpj, c.company_type FROM source_observations o JOIN accounts a ON a.id = o.account_id "
+    "JOIN source_files f ON f.id = o.source_file_id LEFT JOIN companies c ON c.cd_cvm = o.cd_cvm"
+)
+
+
+def _cnpj_as_published(cnpj):
+    """``companies.cnpj`` holds digits; the CSV prints ``00.000.000/0000-00``."""
+    digits = str(cnpj or "")
+    if len(digits) != 14 or not digits.isdigit():
+        return cnpj
+    return f"{digits[:2]}.{digits[2:5]}.{digits[5:8]}/{digits[8:12]}-{digits[12:]}"
+
+
+def observation_payload(row) -> dict:
+    """A ``financial_source_observations.payload_json`` rebuilt from ``source_observations``, in its key order.
+
+    ``CNPJ_CIA`` and ``COMPANY_TYPE`` are not stored per observation (#723): they come from ``companies``.
+    """
+    from src.financials.periodization import observation_unit
+    from src.financials.utils import generate_line_id_base
+    import pandas as pd
+
+    statement = row["statement"]
+    code = row["cd_conta"]
+    line_id = code.strip() if code and code.strip() else generate_line_id_base(
+        pd.Series({"CD_CONTA": code, "DS_CONTA_norm": row["description_norm"]}), statement)
+    payload = {
+        "CNPJ_CIA": _cnpj_as_published(row["cnpj"]), "DT_REFER": row["reference_date"],
+        "VERSAO": str(row["filing_version"]), "CD_CVM": row["cd_cvm"], "GRUPO_DFP": row["group_label"],
+        "MOEDA": row["currency"], "ESCALA_MOEDA": row["scale"], "ORDEM_EXERC": "ÚLTIMO",
+        "DT_FIM_EXERC": row["period_end"], "CD_CONTA": row["cd_conta"], "DS_CONTA": row["description"],
+        "VL_CONTA": row["value"], "ST_CONTA_FIXA": {1: "S", 0: "N"}.get(row["is_fixed"]),
+        "DS_CONTA_norm": row["description_norm"],
+        "LINE_ID_BASE": line_id,
+        "RAW_VL_CONTA": row["raw_value"], "PERIOD_TYPE": row["filing_kind"], "STMT_TYPE_INTERNAL": statement,
+        "REPORT_TYPE": row["basis"], "SOURCE_FILE": row["member_name"], "COMPANY_TYPE": row["company_type"],
+        "DT_INI_EXERC": row["period_start"], "STATEMENT_TYPE": statement,
+    }
+    payload["UNIT"] = observation_unit(payload, statement)
+    payload["observation_id"] = row["hash"]
+    return payload
+
+
+def read_observation_payloads(conn, hashes) -> dict[str, dict]:
+    """Payloads by observation id (hex); an id with no stored observation is left out."""
+    found = {}
+    keys = sorted(set(hashes))
+    for chunk in _chunks(keys):
+        rows = conn.execute(text(f"{_OBSERVATION_SQL} WHERE o.content_hash IN :hashes")
+                            .bindparams(bindparam("hashes", expanding=True)),
+                            {"hashes": [bytes.fromhex(key) for key in chunk]}).mappings()
+        found.update((row["hash"], observation_payload(row)) for row in rows)
+    return found
+
+
+def read_qa_events(conn, cd_cvm: int, statement: str, years) -> list[dict]:
+    """``qa_logs`` events of one statement and these years, as ``DETAILS_JSON`` held them, in qa_logs order."""
+    from src.financials.periodization import QA_ACTION
+    rows = conn.execute(text(
+        "SELECT e.id, e.cd_cvm, e.statement, e.type, e.line_id, e.unit, e.expected, e.actual, e.difference, "
+        "a.cd_conta, a.description, p.fiscal_year, p.period, p.missing_input FROM qa_events e "
+        "JOIN qa_event_periods p ON p.event_id = e.id LEFT JOIN accounts a ON a.id = e.account_id "
+        "WHERE e.cd_cvm = :cvm AND e.statement = :stmt AND p.fiscal_year IN :years "
+        "ORDER BY e.import_run_id, p.import_position IS NULL, p.import_position, e.id, p.fiscal_year, p.period"
+    ).bindparams(bindparam("years", expanding=True)),
+        {"cvm": int(cd_cvm), "stmt": statement, "years": [int(y) for y in years]}).mappings().all()
+    inputs: dict[int, list[str]] = {}
+    event_ids = sorted({row["id"] for row in rows})
+    for chunk in _chunks(event_ids):
+        for event_id, observation in conn.execute(text(
+                "SELECT i.event_id, lower(hex(o.content_hash)) FROM qa_event_inputs i JOIN source_observations o "
+                "ON o.id = i.observation_id WHERE i.event_id IN :ids ORDER BY i.event_id, i.position"
+        ).bindparams(bindparam("ids", expanding=True)), {"ids": chunk}):
+            inputs.setdefault(event_id, []).append(observation)
+    events = []
+    for row in rows:
+        # The key order periodization.build_statement gives an event.
+        event = {"type": row["type"], "statement": row["statement"], "cd_cvm": row["cd_cvm"],
+                 "line_id_base": row["line_id"], "cd_conta": row["cd_conta"], "description": row["description"],
+                 "year": row["fiscal_year"], "period": period_label(row["fiscal_year"], row["period"]),
+                 "unit": row["unit"], "source_ids": inputs.get(row["id"], []), "action": QA_ACTION}
+        if row["missing_input"] is not None:
+            event["missing_inputs"] = [row["missing_input"]]
+        for key, column in _EVENT_DETAILS:
+            if row[column] is not None:
+                event[key] = row[column]
+        events.append(event)
+    return events
+
+
+def read_statement_provenance(conn, cd_cvm: int, statement: str, years) -> dict:
+    """``financial_source_observations`` payloads and ``financial_value_lineage`` records, in the order
+    the current tables return them. A cell with no observation in its year has no lineage record (#723)."""
+    params = {"cvm": int(cd_cvm), "stmt": statement, "years": [int(y) for y in years]}
+    observations = [
+        dict(observation_payload(row), imported_at=row["first_imported_at"])
+        for row in conn.execute(text(
+            f"{_OBSERVATION_SQL} WHERE o.cd_cvm = :cvm AND a.statement = :stmt AND o.fiscal_year IN :years "
+            "ORDER BY o.fiscal_year, o.id").bindparams(bindparam("years", expanding=True)), params).mappings()
+    ]
+    cells = conn.execute(text(
+        "SELECT v.id, v.line_id, v.fiscal_year, v.period, v.statement, v.unit, v.status, v.formula, "
+        "v.source_observation_id, a.description FROM financial_values v JOIN accounts a ON a.id = v.account_id "
+        "WHERE v.cd_cvm = :cvm AND v.statement = :stmt AND v.fiscal_year IN :years AND v.unit IS NOT NULL"
+    ).bindparams(bindparam("years", expanding=True)), params).mappings().all()
+    hashes = dict(conn.execute(text(
+        "SELECT o.id, lower(hex(o.content_hash)) FROM source_observations o WHERE o.cd_cvm = :cvm"), params).all())
+    inputs: dict[int, list[str]] = {}
+    for chunk in _chunks([cell["id"] for cell in cells]):
+        for value_id, observation_id in conn.execute(text(
+                "SELECT value_id, observation_id FROM financial_value_inputs WHERE value_id IN :ids "
+                "ORDER BY value_id, position").bindparams(bindparam("ids", expanding=True)), {"ids": chunk}):
+            inputs.setdefault(value_id, []).append(hashes[observation_id])
+    lineage = []
+    for cell in cells:
+        source = cell["source_observation_id"]
+        lineage.append({
+            "line_id_base": cell["line_id"], "period": period_label(cell["fiscal_year"], cell["period"]),
+            "year": cell["fiscal_year"], "statement": cell["statement"], "unit": cell["unit"],
+            "status": cell["status"], "formula": cell["formula"], "description": cell["description"],
+            "source_ids": inputs.get(cell["id"]) or ([hashes[source]] if source is not None else []),
+        })
+    # financial_value_lineage is read through its key (cd_cvm, statement_type, period_label, line_id_base).
+    lineage.sort(key=lambda record: (record["period"], record["line_id_base"]))
+    return {"source_observations": observations, "value_lineage": lineage}
+
+
+def read_lineage_years(conn, cd_cvm: int, statement: str, years) -> set[int]:
+    """Years of ``read_statement_provenance`` lineage records, without building them."""
+    return {int(y) for (y,) in conn.execute(text(
+        "SELECT DISTINCT fiscal_year FROM financial_values WHERE cd_cvm = :cvm AND statement = :stmt "
+        "AND fiscal_year IN :years AND unit IS NOT NULL").bindparams(bindparam("years", expanding=True)),
+        {"cvm": int(cd_cvm), "stmt": statement, "years": [int(y) for y in years]})}
+
+
+def read_evidence_years(conn, cd_cvm: int, statement: str | None = None) -> list[int]:
+    """Years with values, observations or QA of a company (one statement or all)."""
+    scope = "AND {} = :stmt" if statement else ""
+    rows = conn.execute(text(
+        f"SELECT fiscal_year FROM financial_values WHERE cd_cvm = :cvm {scope.format('statement')} "
+        f"UNION SELECT o.fiscal_year FROM source_observations o JOIN accounts a ON a.id = o.account_id "
+        f"WHERE o.cd_cvm = :cvm {scope.format('a.statement')} "
+        f"UNION SELECT p.fiscal_year FROM qa_event_periods p JOIN qa_events e ON e.id = p.event_id "
+        f"WHERE e.cd_cvm = :cvm {scope.format('e.statement')} ORDER BY 1"
+    ), {"cvm": int(cd_cvm), "stmt": statement})
+    return [int(row[0]) for row in rows]

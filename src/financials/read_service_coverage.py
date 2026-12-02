@@ -19,6 +19,7 @@ from src.companies.catalog import (
     CompanyCatalogService,
 )
 from src.companies.classification import curated_company_columns
+from src.financials.financial_tables import new_tables_enabled, reports_table
 from src.companies.gics_manual_mapping import (
     GICS_11_SECTORS,
     gics_sector_sort_key,
@@ -798,15 +799,21 @@ class ReadServiceCoverageMixin:
             )
         return self._build_company_results(rows_df)
 
+    @staticmethod
+    def _coverage_rank_column() -> str:
+        # ADR 0012 drops companies.coverage_rank: nothing writes it (null in every database checked, #724).
+        return "NULL" if new_tables_enabled() else "coverage_rank"
+
     def _load_local_active_company_rows(self) -> list[dict[str, Any]]:
+        rank = self._coverage_rank_column()
         query = text(
-            """
-            SELECT cd_cvm, company_name, coverage_rank
+            f"""
+            SELECT cd_cvm, company_name, {rank} AS coverage_rank
             FROM companies
             WHERE COALESCE(is_active, 1) = 1
             ORDER BY
-                CASE WHEN coverage_rank IS NULL THEN 1 ELSE 0 END,
-                coverage_rank ASC,
+                CASE WHEN {rank} IS NULL THEN 1 ELSE 0 END,
+                {rank} ASC,
                 company_name ASC
             """
         )
@@ -814,13 +821,14 @@ class ReadServiceCoverageMixin:
             return [dict(row) for row in conn.execute(query).mappings().all()]
 
     def _load_ranked_company_rows(self, limit: int) -> list[dict[str, Any]]:
+        rank = self._coverage_rank_column()
         query = text(
-            """
-            SELECT cd_cvm, company_name, coverage_rank
+            f"""
+            SELECT cd_cvm, company_name, {rank} AS coverage_rank
             FROM companies
             WHERE COALESCE(is_active, 1) = 1
-              AND coverage_rank IS NOT NULL
-            ORDER BY coverage_rank ASC, company_name ASC
+              AND {rank} IS NOT NULL
+            ORDER BY {rank} ASC, company_name ASC
             LIMIT :limit
             """
         )
@@ -837,13 +845,13 @@ class ReadServiceCoverageMixin:
         start_year: int,
         end_year: int,
     ) -> dict[int, tuple[int, ...]]:
-        if not cd_cvms or not inspect(self.engine).has_table("financial_reports"):
+        if not cd_cvms or not inspect(self.engine).has_table(reports_table()):
             return {}
 
         query = text(
-            """
+            f"""
             SELECT "CD_CVM" AS cd_cvm, "REPORT_YEAR" AS report_year
-            FROM financial_reports
+            FROM {reports_table()}
             WHERE "CD_CVM" IN :cd_cvms
               AND "REPORT_YEAR" BETWEEN :start_year AND :end_year
               AND "STATEMENT_TYPE" IN :statement_types
@@ -879,13 +887,13 @@ class ReadServiceCoverageMixin:
         """Companies with at least one row in financial_reports (any period / tipo)."""
         if not cd_cvms:
             return set()
-        if not inspect(self.engine).has_table("financial_reports"):
+        if not inspect(self.engine).has_table(reports_table()):
             return set()
         unique_ids = sorted({int(cd_cvm) for cd_cvm in cd_cvms})
         query = text(
-            """
+            f"""
             SELECT DISTINCT "CD_CVM" AS cd_cvm
-            FROM financial_reports
+            FROM {reports_table()}
             WHERE "CD_CVM" IN :cd_cvms
             """
         ).bindparams(bindparam("cd_cvms", expanding=True))
@@ -2144,11 +2152,15 @@ class ReadServiceCoverageMixin:
                 return {
                     "database": str(db_path.resolve()),
                     "exists": True,
-                    "financial_reports": self._table_cache_fingerprint(
-                        conn,
-                        "financial_reports",
-                        max_columns=("REPORT_YEAR",),
-                    ),
+                    # Dev flag (#724): fingerprint the table reads use; the source name keeps caches apart.
+                    "financial_reports": {
+                        "source": reports_table(),
+                        **self._table_cache_fingerprint(
+                            conn,
+                            "financial_values" if new_tables_enabled() else "financial_reports",
+                            max_columns=("fiscal_year",) if new_tables_enabled() else ("REPORT_YEAR",),
+                        ),
+                    },
                     "companies": self._table_cache_fingerprint(
                         conn,
                         "companies",
