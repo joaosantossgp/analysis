@@ -379,7 +379,7 @@ const MOCK_STORAGE_INVENTORY: StorageInventory = {
     {
       id: "data",
       label: "Data root",
-      path: "C:\\Users\\Analyst\\Documents\\CVMAnalytics",
+      path: "C:\\Users\\Analyst\\Documents\\analytics_data",
       exists: true,
       category_id: "uncategorized",
       segment_id: "shared_metadata",
@@ -392,8 +392,8 @@ const MOCK_STORAGE_INVENTORY: StorageInventory = {
   excluded_roots: [
     {
       id: "db",
-      path: "C:\\Users\\Analyst\\Documents\\CVMAnalytics\\db",
-      reason: "nested under C:\\Users\\Analyst\\Documents\\CVMAnalytics",
+      path: "C:\\Users\\Analyst\\Documents\\analytics_data\\db",
+      reason: "nested under C:\\Users\\Analyst\\Documents\\analytics_data",
     },
   ],
   volumes: [
@@ -428,7 +428,7 @@ const MOCK_STORAGE_INVENTORY: StorageInventory = {
     {
       id: "cvm_financials",
       label: "CVM financials",
-      path: "C:\\Users\\Analyst\\Documents\\CVMAnalytics\\db\\cvm_financials.db",
+      path: "C:\\Users\\Analyst\\Documents\\analytics_data\\db\\cvm_financials.db",
       segment_id: "cvm_financials",
       segment_label: "CVM financial statements",
       exists: true,
@@ -453,7 +453,7 @@ const MOCK_STORAGE_INVENTORY: StorageInventory = {
     {
       id: "energy_kpis",
       label: "Energy KPIs",
-      path: "C:\\Users\\Analyst\\Documents\\CVMAnalytics\\db\\energy_kpis.db",
+      path: "C:\\Users\\Analyst\\Documents\\analytics_data\\db\\energy_kpis.db",
       segment_id: "energy_macro",
       segment_label: "Energy macro / SIN / CCEE / Distribution",
       exists: true,
@@ -480,7 +480,7 @@ const MOCK_STORAGE_INVENTORY: StorageInventory = {
     {
       id: "energy_kpis_swap_20260629T142611Z",
       label: "Energy KPI rollback backup",
-      path: "C:\\Users\\Analyst\\Documents\\CVMAnalytics\\backup\\energy_kpis_swap_20260629T142611Z",
+      path: "C:\\Users\\Analyst\\Documents\\analytics_data\\backup\\energy_kpis_swap_20260629T142611Z",
       logical_bytes: 1_073_741_824,
       file_count: 4,
       modified_at: "2026-06-15T18:28:00Z",
@@ -495,7 +495,7 @@ const MOCK_STORAGE_INVENTORY: StorageInventory = {
       dataset_id: "fuel_distribution_sector_intake",
       domain: "energy",
       snapshot_id: "fuel_distribution_20260701T131022Z",
-      path: "C:\\Users\\Analyst\\Documents\\CVMAnalytics\\analytics\\energy\\fuel_distribution_sector_intake\\raw\\fuel_distribution_20260701T131022Z",
+      path: "C:\\Users\\Analyst\\Documents\\analytics_data\\analytics\\energy\\fuel_distribution_sector_intake\\raw\\fuel_distribution_20260701T131022Z",
       logical_bytes: 62_920_814,
       file_count: 15,
       modified_at: "2026-07-01T13:10:22Z",
@@ -507,7 +507,7 @@ const MOCK_STORAGE_INVENTORY: StorageInventory = {
       dataset_id: "fuel_distribution_sector_intake",
       domain: "energy",
       snapshot_id: "fuel_distribution_20260701T020351Z",
-      path: "C:\\Users\\Analyst\\Documents\\CVMAnalytics\\analytics\\energy\\fuel_distribution_sector_intake\\raw\\fuel_distribution_20260701T020351Z",
+      path: "C:\\Users\\Analyst\\Documents\\analytics_data\\analytics\\energy\\fuel_distribution_sector_intake\\raw\\fuel_distribution_20260701T020351Z",
       logical_bytes: 62_920_814,
       file_count: 15,
       modified_at: "2026-07-01T02:03:51Z",
@@ -517,10 +517,10 @@ const MOCK_STORAGE_INVENTORY: StorageInventory = {
     },
   ],
   largest_items: [
-    { path: "C:\\Users\\Analyst\\Documents\\CVMAnalytics\\analytics\\energy\\ccee_plant_generation_hourly\\hot\\energy_hot.sqlite", name: "energy_hot.sqlite", logical_bytes: 2_147_483_648, category_id: "analytical_stores", category_label: "Analytical stores", segment_id: "energy_macro", segment_label: "Energy macro / SIN / CCEE / Distribution", storage_type: "sqlite", modified_at: "2026-06-15T18:25:00Z" },
-    { path: "C:\\Users\\Analyst\\Documents\\CVMAnalytics\\raw\\ccee\\hourly_2026.zip", name: "hourly_2026.zip", logical_bytes: 1_912_680_448, category_id: "raw_sources", category_label: "Raw sources", segment_id: "energy_macro", segment_label: "Energy macro / SIN / CCEE / Distribution", storage_type: "files", modified_at: "2026-06-15T17:31:00Z" },
-    { path: "C:\\Users\\Analyst\\Documents\\CVMAnalytics\\backup\\energy_kpis_swap_20260629T142611Z\\energy_kpis.db", name: "energy_kpis.db", logical_bytes: 1_073_741_824, category_id: "backups", category_label: "Backups and rollback", segment_id: "local_backups", segment_label: "Local backups", storage_type: "files", modified_at: "2026-06-15T18:28:00Z" },
-    { path: "C:\\Users\\Analyst\\Documents\\CVMAnalytics\\db\\cvm_financials.db", name: "cvm_financials.db", logical_bytes: 2_404_515_840, category_id: "databases", category_label: "Databases", segment_id: "cvm_financials", segment_label: "CVM financial statements", storage_type: "sqlite", modified_at: "2026-06-15T18:12:00Z" },
+    { path: "C:\\Users\\Analyst\\Documents\\analytics_data\\analytics\\energy\\ccee_plant_generation_hourly\\hot\\energy_hot.sqlite", name: "energy_hot.sqlite", logical_bytes: 2_147_483_648, category_id: "analytical_stores", category_label: "Analytical stores", segment_id: "energy_macro", segment_label: "Energy macro / SIN / CCEE / Distribution", storage_type: "sqlite", modified_at: "2026-06-15T18:25:00Z" },
+    { path: "C:\\Users\\Analyst\\Documents\\analytics_data\\raw\\ccee\\hourly_2026.zip", name: "hourly_2026.zip", logical_bytes: 1_912_680_448, category_id: "raw_sources", category_label: "Raw sources", segment_id: "energy_macro", segment_label: "Energy macro / SIN / CCEE / Distribution", storage_type: "files", modified_at: "2026-06-15T17:31:00Z" },
+    { path: "C:\\Users\\Analyst\\Documents\\analytics_data\\backup\\energy_kpis_swap_20260629T142611Z\\energy_kpis.db", name: "energy_kpis.db", logical_bytes: 1_073_741_824, category_id: "backups", category_label: "Backups and rollback", segment_id: "local_backups", segment_label: "Local backups", storage_type: "files", modified_at: "2026-06-15T18:28:00Z" },
+    { path: "C:\\Users\\Analyst\\Documents\\analytics_data\\db\\cvm_financials.db", name: "cvm_financials.db", logical_bytes: 2_404_515_840, category_id: "databases", category_label: "Databases", segment_id: "cvm_financials", segment_label: "CVM financial statements", storage_type: "sqlite", modified_at: "2026-06-15T18:12:00Z" },
   ],
   growth: {
     available: true,
@@ -585,7 +585,7 @@ export const MOCK_UPDATE_SCENARIO_KEY = "cvm_mock_update";
 const MOCK_RELEASE_AVAILABLE: UpdateCheckResult = {
   available: true,
   version: "0.30.1",
-  zip_url: "[mock] CVMAnalytics-windows-v0.30.1.zip",
+  zip_url: "[mock] Analytics-windows-v0.30.1.zip",
   status: "available",
   error: null,
   channel: "releases",
@@ -611,7 +611,7 @@ export const MOCK_UPDATE_CHECKS: Record<UpdateChannel | "offline" | "release_ava
   prereleases: {
     available: true,
     version: "0.30.0-rc.1",
-    zip_url: "[mock] CVMAnalytics-windows-v0.30.0-rc.1.zip",
+    zip_url: "[mock] Analytics-windows-v0.30.0-rc.1.zip",
     status: "available",
     error: null,
     channel: "prereleases",

@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
 # --- Keep every test run out of the installed app's real data (#657) -------------------
-# Default data paths derive from USERPROFILE / HOME (Documents\CVMAnalytics) and
+# Default data paths derive from USERPROFILE / HOME (Documents\analytics_data) and
 # LOCALAPPDATA (CVMAnalytics, updater state). This runs at conftest import, before test
 # modules are collected, so import-time constants such as desktop.updater._APPDATA_DIR
 # resolve to the temp profile too.
@@ -23,9 +23,9 @@ def _norm(path) -> str:
 
 
 def _real_user_data_roots() -> tuple[str, ...]:
-    roots = [Path(os.environ["USERPROFILE"]) / "Documents" / "CVMAnalytics"] if os.environ.get("USERPROFILE") else []
+    roots = [Path(os.environ["USERPROFILE"]) / "Documents" / "analytics_data"] if os.environ.get("USERPROFILE") else []
     try:
-        roots.append(Path.home() / "Documents" / "CVMAnalytics")
+        roots.append(Path.home() / "Documents" / "analytics_data")
     except RuntimeError:
         pass
     if os.environ.get("LOCALAPPDATA"):

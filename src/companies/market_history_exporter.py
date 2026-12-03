@@ -36,7 +36,7 @@ VIEW_LABELS = {
     "yield": "Dividend Yield",
     "volume": "Volume",
 }
-SOURCE_DISCLAIMER = "Yahoo Finance is an unofficial free source; values are cached locally by CVMAnalytics."
+SOURCE_DISCLAIMER = "Yahoo Finance is an unofficial free source; values are cached locally by Analytics."
 
 
 class MarketHistoryExportError(ValueError):

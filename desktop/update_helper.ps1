@@ -5,7 +5,7 @@
 #   powershell.exe -NonInteractive -ExecutionPolicy Bypass -File update_helper.ps1 <NewPath> <CurrentPath> <AppPid>
 #
 # Safety contract (Phase 0):
-#   - Strict allowlist: only CVMAnalytics.exe and _internal\ are touched.
+#   - Strict allowlist: only Analytics.exe and _internal\ are touched.
 #   - Never touches user-writable runtime data (data\, output\, logs\, cache\, tmp\, backup\, versions\).
 #   - Pre-copy snapshot of overwritten files into %LOCALAPPDATA%\CVMAnalytics\update_rollback\<utc-ts>\.
 param(
@@ -17,7 +17,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 # Allowlist: top-level entries of the bundle that the updater is permitted to swap.
-$Allowlist = @("CVMAnalytics.exe", "_internal")
+$Allowlist = @("Analytics.exe", "_internal")
 
 # Hard-deny list: paths under $Current that the helper must never read, copy over, or delete.
 # Defense-in-depth — Phase 0 already moves these out of the install dir, but enforce here too.
@@ -93,7 +93,7 @@ try {
         }
     }
 
-    $relaunchExe = Join-Path $Current "CVMAnalytics.exe"
+    $relaunchExe = Join-Path $Current "Analytics.exe"
     if (-not (Test-Path $relaunchExe)) {
         throw "relaunch target not found after swap: $relaunchExe"
     }

@@ -27,7 +27,7 @@ $zoneContent = @"
 [ZoneTransfer]
 ZoneId=3
 ReferrerUrl=https://github.com/joaosantossgp/analysis/releases/tag/v0.3.3
-HostUrl=https://github.com/joaosantossgp/analysis/releases/download/v0.3.3/CVMAnalytics-windows-v0.3.3.zip
+HostUrl=https://github.com/joaosantossgp/analysis/releases/download/v0.3.3/Analytics-windows-v0.3.3.zip
 "@
 Set-Content -Path "${workZip}:Zone.Identifier" -Value $zoneContent -Encoding utf8
 
@@ -45,7 +45,7 @@ Write-Host "[motw-explorer] stamped $stamped files"
 
 # Spot-check
 $dll = Join-Path $extracted "_internal\pythonnet\runtime\Python.Runtime.dll"
-$exe = Join-Path $extracted "CVMAnalytics.exe"
+$exe = Join-Path $extracted "Analytics.exe"
 foreach ($p in @($exe, $dll)) {
     $name = Split-Path $p -Leaf
     try {

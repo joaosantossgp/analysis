@@ -32,7 +32,7 @@ class BootstrapError(RuntimeError):
     def __init__(self, command: Sequence[str], returncode: int, output: str) -> None:
         rendered_command = subprocess.list2cmdline([str(part) for part in command])
         super().__init__(
-            "CVMAnalytics development bootstrap failed.\n"
+            "Analytics development bootstrap failed.\n"
             f"Command: {rendered_command}\n"
             f"Exit code: {returncode}\n"
             f"Output:\n{output.strip() or '(no output)'}\n\n"

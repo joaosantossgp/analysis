@@ -28,7 +28,7 @@ LARGE_WAL_RATIO = 0.5
 # News was removed (#721). A news.db left by an older version is reported as
 # removable; it is never opened, changed or deleted.
 RETIRED_NEWS_ID = "retired_news"
-RETIRED_NEWS_REASON = "News was removed from CVMAnalytics; this file is no longer read. Delete it by hand if you no longer need the downloaded articles."
+RETIRED_NEWS_REASON = "News was removed from Analytics; this file is no longer read. Delete it by hand if you no longer need the downloaded articles."
 
 
 @dataclass(frozen=True)

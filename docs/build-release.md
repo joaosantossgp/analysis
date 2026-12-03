@@ -5,8 +5,8 @@
 The shipped product is the Windows desktop bundle:
 
 ```text
-dist/CVMAnalytics/CVMAnalytics.exe
-dist/CVMAnalytics/_internal/
+dist/Analytics/Analytics.exe
+dist/Analytics/_internal/
 ```
 
 The bundle is produced by `desktop/build_desktop.ps1` and PyInstaller using
@@ -55,8 +55,8 @@ build and integrity contract.
   holds the candidate commit. Nothing is committed to `main`; the source-tree
   version stays a dev fallback.
 - **One candidate, verified at publication.** The build job packages
-  `CVMAnalytics-windows-v<version>.zip` (flat root checked) and builds
-  `CVMAnalytics-Setup-v<version>.exe` from the same `dist\CVMAnalytics`
+  `Analytics-windows-v<version>.zip` (flat root checked) and builds
+  `Analytics-Setup-v<version>.exe` from the same `dist\Analytics`
   bundle, smoke-tests the installer, writes a `.sha256` for each, keeps all
   four files as the run's `publication-candidate` artifact and records both
   hashes as job outputs. The publish job downloads that artifact from the same
@@ -65,14 +65,14 @@ build and integrity contract.
   packages from source, commits or pushes. Published files:
 
   ```text
-  CVMAnalytics-windows-v<version>.zip          updater package (installed apps look for this name)
-  CVMAnalytics-windows-v<version>.zip.sha256
-  CVMAnalytics-windows.zip                     same bytes, for README links
-  CVMAnalytics-windows.zip.sha256
-  CVMAnalytics-Setup-v<version>.exe            per-user installer
-  CVMAnalytics-Setup-v<version>.exe.sha256
-  CVMAnalytics-Setup.exe                       same bytes, for the landing page
-  CVMAnalytics-Setup.exe.sha256
+  Analytics-windows-v<version>.zip          updater package (installed apps look for this name)
+  Analytics-windows-v<version>.zip.sha256
+  Analytics-windows.zip                     same bytes, for README links
+  Analytics-windows.zip.sha256
+  Analytics-Setup-v<version>.exe            per-user installer
+  Analytics-Setup-v<version>.exe.sha256
+  Analytics-Setup.exe                       same bytes, for the landing page
+  Analytics-Setup.exe.sha256
   ```
 - **Tag with the release.** `gh release create v<version> --target <commit>`
   creates the tag on the exact candidate commit together with the release, as a
@@ -86,31 +86,31 @@ build and integrity contract.
   environment variables, never as interpolated shell code, and every action is
   pinned to a full commit SHA.
 
-Flat-root means the ZIP root contains `CVMAnalytics.exe` and `_internal/`
+Flat-root means the ZIP root contains `Analytics.exe` and `_internal/`
 directly. A wrapper folder breaks the updater contract.
 
 ### Installer
 
-`desktop/installer.iss` (Inno Setup 6) packs `dist\CVMAnalytics` into
-`CVMAnalytics-Setup-v<version>.exe`. The version is the publication version,
+`desktop/installer.iss` (Inno Setup 6) packs `dist\Analytics` into
+`Analytics-Setup-v<version>.exe`. The version is the publication version,
 passed in by the build job; the script does not hard-code it.
 
 - **Per-user, no admin.** `PrivilegesRequired=lowest`, installed to
-  `%LOCALAPPDATA%\Programs\CVMAnalytics` (fixed; the directory page is hidden).
+  `%LOCALAPPDATA%\Programs\Analytics` on a fresh install. Upgrades reuse the existing installation directory.
   It adds a Start menu shortcut and, only if the user ticks it, a desktop
   shortcut.
 - **Install over an existing install.** A fixed `AppId` makes a newer
   `Setup.exe` upgrade the same folder. It replaces `_internal` whole, as the
   updater does. If the app is running, Setup asks the user to close it first.
 - **Uninstall leaves data.** The uninstaller removes what Setup installed plus
-  `_internal` and `CVMAnalytics.exe` (which in-app updates may have replaced),
+  `_internal` and `Analytics.exe` (which in-app updates may have replaced),
   then the folder if it is empty. It never touches
-  `%USERPROFILE%\Documents\CVMAnalytics` or `%LOCALAPPDATA%\CVMAnalytics`
+  `%USERPROFILE%\Documents\analytics_data` or `%LOCALAPPDATA%\CVMAnalytics`
   (updater staging, rollback and log). A governance test in
   `scripts/governance/test_repository_operational_contracts.py` enforces this.
 - **Updates.** An installed app updates itself through the in-app updater,
-  which swaps `CVMAnalytics.exe` and `_internal` in the folder of the running
-  exe, here `%LOCALAPPDATA%\Programs\CVMAnalytics`, which the user can write.
+  which swaps `Analytics.exe` and `_internal` in the folder of the running
+  exe, here `%LOCALAPPDATA%\Programs\Analytics`, which the user can write.
   Users install once. Windows "Installed apps" keeps showing the version
   `Setup.exe` installed, not the one a later in-app update brought.
 - **CI.** The build job uses the Inno Setup 6 preinstalled on the
@@ -118,7 +118,7 @@ passed in by the build job; the script does not hard-code it.
   pinned) and fails if it is missing. Before upload it smoke-tests the
   installer: a silent install into a temporary folder, a second install over
   it, a silent uninstall, and a check that the folder is gone and a file under
-  `Documents\CVMAnalytics` is still there.
+  `Documents\analytics_data` is still there.
 - **No code signing.** Windows SmartScreen warns on the first run of the
   installer; see [troubleshooting](troubleshooting.md#windows-protected-your-pc-when-running-setup).
 
@@ -129,7 +129,7 @@ Local build, after `desktop/build_desktop.ps1`, with Inno Setup 6 installed:
 ```
 
 The installer lands in `dist\`. To try it without touching a real install:
-`CVMAnalytics-Setup-v<version>.exe /VERYSILENT /DIR=<temp folder>`, then
+`Analytics-Setup-v<version>.exe /VERYSILENT /DIR=<temp folder>`, then
 `<temp folder>\unins000.exe /VERYSILENT`.
 
 ### Remote publication protection
@@ -211,15 +211,15 @@ Verified implementation:
   checksum, extracts into `%LOCALAPPDATA%\CVMAnalytics\versions\<version>\`, and
   spawns the helper.
 - `desktop/update_helper.ps1` swaps only allowlisted bundle entries:
-  `CVMAnalytics.exe` and `_internal`, in the folder of the running
-  `CVMAnalytics.exe` (an extracted ZIP or the installer's
-  `%LOCALAPPDATA%\Programs\CVMAnalytics`).
+  `Analytics.exe` and `_internal`, in the folder of the running
+  `Analytics.exe` (an extracted ZIP or the installer's
+  `%LOCALAPPDATA%\Programs\Analytics`).
 - The helper first waits, for up to 60 s, until the app's process (its PID,
   passed by the updater) has exited. Windows denies deleting the exe of a
   running process. Up to v0.32.0 the helper slept a fixed 3 s instead, and the
   update aborted whenever the app took longer to close (#748). The helper that
   runs is the one bundled with the installed version, so installs from before
-  the fix can still lose that race. For them, `CVMAnalytics-Setup.exe` is the
+  the fix can still lose that race. For them, `Analytics-Setup.exe` is the
   reliable route.
 - The helper snapshots overwritten files to
   `%LOCALAPPDATA%\CVMAnalytics\update_rollback\<utc-ts>\`.
@@ -301,7 +301,7 @@ sync when extending this contract.
   (or `prereleases`, `offline`, `snoozed`) before reload; the mock install
   steps through download progress and always ends in a simulated failure.
 
-User data under `%USERPROFILE%\Documents\CVMAnalytics` must not be overwritten
+User data under `%USERPROFILE%\Documents\analytics_data` must not be overwritten
 by update/install flows.
 
 ## Release Validation
@@ -335,7 +335,7 @@ release policy explicitly requires no local rollback backups.
 
 The managed-ingestion contract guardrail verifies that large local-first
 analytical stores are registered, have valid contracts, have matching local
-manifests under `%USERPROFILE%\Documents\CVMAnalytics`, and do not leave
+manifests under `%USERPROFILE%\Documents\analytics_data`, and do not leave
 unclassified large detail tables in the main SQLite databases. It currently
 covers the CCEE hourly hot/cold store, MMGD project detail store, and ANP Fuel
 Distribution managed store. New heavy sector ingestion must add a managed
@@ -348,7 +348,7 @@ run a sandbox ingestion smoke test with a real CCEE hourly snapshot:
 
 ```powershell
 python scripts/data/smoke_ccee_hourly_managed_ingestion.py `
-  --source-file "<Documents>\CVMAnalytics\raw\energy\plant_parcels\ccee_plant_generation_hourly\<snapshot>\geracao_horaria_usina_YYYYMM.csv.gz" `
+  --source-file "<Documents>\analytics_data\raw\energy\plant_parcels\ccee_plant_generation_hourly\<snapshot>\geracao_horaria_usina_YYYYMM.csv.gz" `
   --reference-month YYYY-MM
 ```
 
@@ -374,8 +374,8 @@ import.
 Manual packaged validation, on the candidate files of the publication run (the
 `publication-candidate` artifact), before approving:
 
-- clean launch from the extracted `CVMAnalytics.exe`;
-- app uses `%USERPROFILE%\Documents\CVMAnalytics`, not install-local data;
+- clean launch from the extracted `Analytics.exe`;
+- app uses `%USERPROFILE%\Documents\analytics_data`, not install-local data;
 - Settings -> Diagnostics shows expected version/build/data paths;
 - empty database state is understandable and non-crashing;
 - offline read of already-downloaded data works;
@@ -385,7 +385,7 @@ Manual packaged validation, on the candidate files of the publication run (the
 - update helper keeps ZIP root contract and rollback snapshot behavior;
 - when the installer changed: `Setup.exe` installs with no admin prompt, the
   Start menu shortcut opens the app, the installed app updates in place, and
-  uninstalling leaves `Documents\CVMAnalytics`.
+  uninstalling leaves `Documents\analytics_data`.
 
 ## What Does Not Publish
 

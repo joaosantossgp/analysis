@@ -7,23 +7,27 @@ Terms (publication, pre-release, release, candidate, shipping class, risk area)
 are defined in [`GLOSSARY.md`](../GLOSSARY.md) under "Publishing". The bundle,
 updater and packaged-validation contract is [`build-release.md`](build-release.md).
 
+## First Analytics installation
+
+To upgrade from CVM Analytics, close the app and run the new Analytics installer once. The existing installer ID preserves the Windows installation. Later versions use the in-app updater.
+
 ## Publication files
 
 Every publication is a GitHub release (marked pre-release or not) with these
 files, built once from one commit of `main`:
 
 ```text
-CVMAnalytics-windows-v<version>.zip
-CVMAnalytics-windows-v<version>.zip.sha256
-CVMAnalytics-windows.zip
-CVMAnalytics-windows.zip.sha256
-CVMAnalytics-Setup-v<version>.exe
-CVMAnalytics-Setup-v<version>.exe.sha256
-CVMAnalytics-Setup.exe
-CVMAnalytics-Setup.exe.sha256
+Analytics-windows-v<version>.zip
+Analytics-windows-v<version>.zip.sha256
+Analytics-windows.zip
+Analytics-windows.zip.sha256
+Analytics-Setup-v<version>.exe
+Analytics-Setup-v<version>.exe.sha256
+Analytics-Setup.exe
+Analytics-Setup.exe.sha256
 ```
 
-The ZIP root is flat: `CVMAnalytics.exe` and `_internal/` at the archive root.
+The ZIP root is flat: `Analytics.exe` and `_internal/` at the archive root.
 The installed app's updater downloads the versioned ZIP pair. `Setup.exe` is
 the per-user installer for first installs, built from the same bundle
 ([installer](build-release.md#installer)). The unversioned pairs hold the same
@@ -135,15 +139,15 @@ run's id to be sure you test that one. The script
 - downloads the run's `publication-candidate` artifact and refuses to open it
   when the ZIP does not match its `.sha256` file or the version the run decided;
 - removes the previously extracted candidate, extracts this one to
-  `%TEMP%\CVMAnalytics-candidates\<version>` and launches `CVMAnalytics.exe`;
+  `%TEMP%\Analytics-candidates\<version>` and launches `Analytics.exe`;
 - prints the run, version, kind, candidate commit (from the run's
   `publication-decision`) and SHA-256 it opened.
 
 The candidate runs against the installed app's data
-(`%USERPROFILE%\Documents\CVMAnalytics`, or `CVMANALYTICS_DATA_DIR` when set),
+(`%USERPROFILE%\Documents\analytics_data`, or `CVMANALYTICS_DATA_DIR` when set),
 as the installed app would, so its startup schema and classification updates
 apply to that data as an update to that version would. It never touches the
-installed app's own files. The script refuses while any CVMAnalytics is running
+installed app's own files. The script refuses while any Analytics is running
 (close the installed app first: a second copy would hit the runtime lock and
 start in restricted mode) and in a terminal that sets `CVM_*` or `SQLITE_PATH`
 (for example after `dev-desktop.ps1`), which would point the candidate at other
@@ -225,7 +229,7 @@ gh workflow run promote-release.yml --repo joaosantossgp/analysis --ref main -f 
 1. `check` (read-only) refuses a version that is not a published pre-release, a
    legacy `-rc.N` tag, or a version lower than or equal to the latest release.
    It downloads the publication's files, checks the versioned ZIP against its
-   `.sha256` and that `CVMAnalytics-windows.zip` holds the same bytes. Its job
+   `.sha256` and that `Analytics-windows.zip` holds the same bytes. Its job
    summary is the approval request.
 2. `promote` waits in the `release-publication` environment. After approval it
    repeats every check, runs `gh release edit v<version> --prerelease=false

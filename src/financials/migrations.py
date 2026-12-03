@@ -22,7 +22,7 @@ from src.financials.marts import ensure_financial_mart_tables_for_connection
 
 
 class SchemaVersionError(RuntimeError):
-    """The database was written by a newer CVMAnalytics; this app must not change it."""
+    """The database was written by a newer Analytics; this app must not change it."""
 
 
 def _baseline(conn) -> None:
@@ -1045,7 +1045,7 @@ def schema_version(conn) -> int:
     if version > LATEST_VERSION:
         raise SchemaVersionError(
             f"cvm_financials.db schema version {version} is newer than this app supports "
-            f"({LATEST_VERSION}); install the newer CVMAnalytics. The database was not changed."
+            f"({LATEST_VERSION}); install the newer Analytics. The database was not changed."
         )
     return version
 

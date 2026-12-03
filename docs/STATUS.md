@@ -26,13 +26,15 @@ Keep detail in the owning contract or dated evidence. Last updated: 2026-12-03.
 
 - The temporary production freeze was reverted on 2026-10-29. Landing deployment
   and release workflows remain defined.
-- The external PostgreSQL path is retired (#682): CVMAnalytics runs on SQLite
+- The external PostgreSQL path is retired (#682): Analytics runs on SQLite
   only, and the ingestion, refresh, backfill and catalog-seed workflows that wrote
   to the external database were removed with the GitHub-dispatched ranked
   backfill route (`POST /companies/request-refresh/top-ranked`). Data updates run
   in the app on the local database.
 
 ## Active work and direction
+
+- Product rename (#744, #753): the first Analytics release requires the manual installer. It upgrades the existing installation in place. On launch, the app renames the former Documents data folder to `analytics_data`. If both folders exist it stops before opening the database.
 
 - [GitHub Issues](https://github.com/joaosantossgp/analysis/issues) owns live work status.
 - Home has no widgets (owner decision, 2026-12-03, #750): the old widget set was

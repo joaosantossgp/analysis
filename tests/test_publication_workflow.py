@@ -249,7 +249,7 @@ def test_release_command_targets_the_exact_commit_with_the_decided_kind() -> Non
 
 # --- Publish step, dry run (verifies and lists the files, creates nothing) -----
 
-_CANDIDATE = {"CVMAnalytics-windows-v0.30.1.zip": b"zip bytes", "CVMAnalytics-Setup-v0.30.1.exe": b"setup bytes"}
+_CANDIDATE = {"Analytics-windows-v0.30.1.zip": b"zip bytes", "Analytics-Setup-v0.30.1.exe": b"setup bytes"}
 
 
 def _sha(data: bytes) -> str:
@@ -291,19 +291,19 @@ def test_publish_verifies_and_attaches_the_installer_and_its_unversioned_alias(
 
     assert code == 0
     out = capsys.readouterr().out
-    assert f"Verified installer CVMAnalytics-Setup-v0.30.1.exe sha256 {_sha(b'setup bytes')}" in out
+    assert f"Verified installer Analytics-Setup-v0.30.1.exe sha256 {_sha(b'setup bytes')}" in out
     assert "Dry run: stopping before the tag and the release" in out
     assert attached == [
-        "CVMAnalytics-windows-v0.30.1.zip",  # updater package: name and bytes unchanged
-        "CVMAnalytics-windows-v0.30.1.zip.sha256",
-        "CVMAnalytics-windows.zip",
-        "CVMAnalytics-windows.zip.sha256",
-        "CVMAnalytics-Setup-v0.30.1.exe",
-        "CVMAnalytics-Setup-v0.30.1.exe.sha256",
-        "CVMAnalytics-Setup.exe",
-        "CVMAnalytics-Setup.exe.sha256",
+        "Analytics-windows-v0.30.1.zip",  # updater package: name and bytes unchanged
+        "Analytics-windows-v0.30.1.zip.sha256",
+        "Analytics-windows.zip",
+        "Analytics-windows.zip.sha256",
+        "Analytics-Setup-v0.30.1.exe",
+        "Analytics-Setup-v0.30.1.exe.sha256",
+        "Analytics-Setup.exe",
+        "Analytics-Setup.exe.sha256",
     ]
-    for versioned, alias in (("CVMAnalytics-windows-v0.30.1.zip", "CVMAnalytics-windows.zip"), ("CVMAnalytics-Setup-v0.30.1.exe", "CVMAnalytics-Setup.exe")):
+    for versioned, alias in (("Analytics-windows-v0.30.1.zip", "Analytics-windows.zip"), ("Analytics-Setup-v0.30.1.exe", "Analytics-Setup.exe")):
         assert (tmp_path / alias).read_bytes() == (tmp_path / versioned).read_bytes()
         assert (tmp_path / f"{alias}.sha256").read_text(encoding="utf-8") == f"{_sha(_CANDIDATE[versioned])}  {alias}"
 
@@ -315,4 +315,4 @@ def test_publish_refuses_an_installer_that_is_not_the_built_one(
 
     assert (code, attached) == (1, [])
     assert "the installer is not the file the build job produced" in capsys.readouterr().err
-    assert not (tmp_path / "CVMAnalytics-Setup.exe").exists()
+    assert not (tmp_path / "Analytics-Setup.exe").exists()

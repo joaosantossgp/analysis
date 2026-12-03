@@ -186,7 +186,7 @@ V0_31_0_DATABASE = Path(__file__).parent / "fixtures" / "legacy_v0_31_0_database
 
 
 def load_v0_31_0_database(path: Path) -> Path:
-    """A ``cvm_financials.db`` as CVMAnalytics v0.31.0 wrote it (schema version 2): CVM data in the old tables
+    """A ``cvm_financials.db`` as Analytics v0.31.0 wrote it (schema version 2): CVM data in the old tables
     only, plus analyst work (``V0_31_0_DATABASE``, made with that release's code)."""
     import sqlite3  # noqa: PLC0415
     from contextlib import closing  # noqa: PLC0415

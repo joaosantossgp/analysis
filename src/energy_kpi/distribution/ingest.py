@@ -21,7 +21,7 @@ from src.energy_kpi.distribution.catalog import ANEEL_RESOURCES
 
 logger = logging.getLogger(__name__)
 
-USER_AGENT = "CVMAnalytics/1.0 (electricity distribution connector)"
+USER_AGENT = "Analytics/1.0 (electricity distribution connector)"
 PARSER_VERSION = "distribution-ingest-v1"
 
 

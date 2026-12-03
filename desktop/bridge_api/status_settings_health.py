@@ -226,7 +226,7 @@ class StatusSettingsHealthMixin:
                 errors.append({
                     "segment_id": "runtime",
                     "severity": "critical",
-                    "message": "The local data directory is locked by another CVMAnalytics process.",
+                    "message": "The local data directory is locked by another Analytics process.",
                     "action_route": "/settings/diagnostics",
                 })
             if str(refresh_worker.get("status") or "").lower() == "error":

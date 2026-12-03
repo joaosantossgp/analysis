@@ -2,7 +2,7 @@
 
 Use this document before starting large product features.
 
-CVMAnalytics should not add analyst workflow layers before the data foundation
+Analytics should not add analyst workflow layers before the data foundation
 can support them. A page is useful only when the analyst can trust the data,
 understand the source, and know what action comes next.
 

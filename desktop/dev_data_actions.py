@@ -16,7 +16,7 @@ puts back what was already moved.
 
 Nothing here touches installed-app data: `refusal` accepts only the dev data
 folder of a git checkout (`<checkout>/data/dev-runtime`) that does not overlap
-`Documents\\CVMAnalytics`.
+`Documents\\analytics_data`.
 
 Vocabulary: `GLOSSARY.md`, "Development".
 """
@@ -59,6 +59,7 @@ def _installed_app_roots(environ: Mapping[str, str]) -> list[Path]:
     """Data roots of the installed app (see `_user_data_root` in `desktop/app.py`)."""
     roots = [Path(environ["CVMANALYTICS_DATA_DIR"])] if environ.get("CVMANALYTICS_DATA_DIR") else []
     if environ.get("USERPROFILE"):
+        roots.append(Path(environ["USERPROFILE"]) / "Documents" / "analytics_data")
         roots.append(Path(environ["USERPROFILE"]) / "Documents" / "CVMAnalytics")
     if environ.get("LOCALAPPDATA"):
         roots.append(Path(environ["LOCALAPPDATA"]) / "CVMAnalytics")  # pre-Documents root, updater staging
@@ -122,7 +123,7 @@ def refusal(dev: DevData, environ: Mapping[str, str]) -> str | None:
     if environ.get("CVMANALYTICS_USE_RELEASE_DATA", "").strip().lower() in {"1", "true", "yes"}:
         return (
             "Dev mode uses installed-app data (CVMANALYTICS_USE_RELEASE_DATA). "
-            "Data actions never touch Documents\\CVMAnalytics."
+            "Data actions never touch Documents\\analytics_data."
         )
     custom = environ.get("CVM_DATA_DIR")
     if custom and not _same_path(Path(custom), dev.data_root):
@@ -143,17 +144,6 @@ def refusal(dev: DevData, environ: Mapping[str, str]) -> str | None:
     return None
 
 
-def _lock_holder(root: Path, own_pid: int) -> int | None:
-    """PID of another live process holding the runtime lock of `root`, if any."""
-    from desktop import lockfile  # noqa: PLC0415 - standard library only
-
-    lock = lockfile._read_lock_file(root / lockfile._LOCK_FILENAME) or {}
-    pid = lock.get("pid") if isinstance(lock, dict) else None
-    if isinstance(pid, int) and pid != own_pid and lockfile._pid_alive(pid):
-        return pid
-    return None
-
-
 def check(dev: DevData, operation: Any, target: Any, *, own_pid: int) -> str | None:
     """Why this action cannot run now (bad request, data in use, nothing to act on), or None."""
     if operation not in OPERATIONS:
@@ -161,10 +151,12 @@ def check(dev: DevData, operation: Any, target: Any, *, own_pid: int) -> str | N
     if target not in TARGETS:
         return f"Unknown data target {target!r}; expected one of {', '.join(TARGETS)}."
     path, root = targets(dev)[target]
-    holder = _lock_holder(root, own_pid)
+    from desktop import lockfile
+
+    holder = lockfile.live_holder(root, own_pid)
     if holder is not None:
         return (
-            f"{root} is in use by another CVMAnalytics process (PID {holder}). "
+            f"{root} is in use by another Analytics process (PID {holder}). "
             "Close that app or dev mode window first."
         )
     if operation == "restore":

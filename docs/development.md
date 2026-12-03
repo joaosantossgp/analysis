@@ -63,7 +63,7 @@ Every pytest run is isolated from user data by the root `conftest.py`: inside th
 test process only, it removes inherited `DATABASE_URL`, `SQLITE_PATH`, `CVM_*` and
 `CVMANALYTICS_*` overrides and points `USERPROFILE`, `HOME` and `LOCALAPPDATA` at a
 per-session temp folder, so default data paths never resolve to the installed
-app's `Documents\CVMAnalytics` or `%LOCALAPPDATA%\CVMAnalytics`. The run fails if
+app's `Documents\analytics_data` or `%LOCALAPPDATA%\CVMAnalytics`. The run fails if
 a test opens, creates or removes a file under those real folders. A test that
 needs specific paths sets them itself (`monkeypatch.setenv`, or
 `build_settings(project_root=tmp_path)`). Do not clear these settings globally or change the
@@ -146,7 +146,7 @@ dev data** of the main checkout, also when launched from a git worktree:
 ```
 
 This data persists across launches and accepts updates. The packaged app defaults
-to `%USERPROFILE%\Documents\CVMAnalytics`. See [Data Paths](#data-paths) for
+to `%USERPROFILE%\Documents\analytics_data`. See [Data Paths](#data-paths) for
 overrides and output/log locations.
 
 A **data-sensitive worktree** (its issue touches database schema, migrations,
@@ -180,7 +180,7 @@ Use a shell without `CVM_DATA_DIR` or conflicting database/path overrides:
 ```
 
 The script sets `CVMANALYTICS_USE_RELEASE_DATA=1`. The launcher selects
-`CVMANALYTICS_DATA_DIR` when set, otherwise `%USERPROFILE%\Documents\CVMAnalytics`.
+`CVMANALYTICS_DATA_DIR` when set, otherwise `%USERPROFILE%\Documents\analytics_data`.
 Check Settings -> Diagnostics to confirm the effective paths.
 
 Guarded bridge writes, including updates and resets, are blocked in this mode
@@ -214,7 +214,7 @@ await window.pywebview.api.get_companies({page: 1, page_size: 5})
 
 ```powershell
 .\desktop\build_desktop.ps1
-.\dist\CVMAnalytics\CVMAnalytics.exe
+.\dist\Analytics\Analytics.exe
 ```
 
 The packaged app serves the static Vite build; the Python bridge answers reads

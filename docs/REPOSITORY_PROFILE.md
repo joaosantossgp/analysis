@@ -34,11 +34,11 @@ windows
 
 The [latest stable release](https://github.com/joaosantossgp/analysis/releases/latest)
 provides the stable asset alias
-[CVMAnalytics-windows.zip](https://github.com/joaosantossgp/analysis/releases/latest/download/CVMAnalytics-windows.zip)
+[Analytics-windows.zip](https://github.com/joaosantossgp/analysis/releases/latest/download/Analytics-windows.zip)
 and its checksum, alongside versioned ZIP/checksum assets. Repository access is
 required while the repository is private; these are not anonymous public downloads.
 
-The ZIP root contains `CVMAnalytics.exe` and `_internal/`. The authoritative layout,
+The ZIP root contains `Analytics.exe` and `_internal/`. The authoritative layout,
 versioning and updater contract is [build-release.md](build-release.md).
 
 ## Update commands

@@ -1,4 +1,4 @@
-"""Publication decision for CVMAnalytics (ADR 0011, goal #623, issue #628).
+"""Publication decision for Analytics (ADR 0011, goal #623, issue #628).
 
 Pure rules, no network and no git: the caller collects the facts and passes
 them in as JSON. The publication workflow (`.github/workflows/release-desktop.yml`
@@ -47,7 +47,7 @@ start) up to, not including, `fixed_in` (null: not fixed).
 `prune` input (#634):
 
     {"publications": [{"version": "v0.30.1", "kind": "pre-release",
-                       "assets": ["CVMAnalytics-windows.zip", "..."]}]}
+                       "assets": ["Analytics-windows.zip", "..."]}]}
 
 `prune` output: `keep` (10), `kept` (the newest pre-releases, newest first), and
 `prune` (`version` and `assets` of each older pre-release that still has

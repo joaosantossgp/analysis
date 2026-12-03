@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check CVMAnalytics local storage against release/storage budgets."""
+"""Check Analytics local storage against release/storage budgets."""
 from __future__ import annotations
 
 import argparse
@@ -141,7 +141,7 @@ def _load_inventory(path: Path | None, *, scan: bool) -> dict[str, Any]:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Fail when CVMAnalytics local storage exceeds configured budgets.")
+    parser = argparse.ArgumentParser(description="Fail when Analytics local storage exceeds configured budgets.")
     parser.add_argument("--inventory-json", type=Path, help="Existing storage_inventory_v1.json to check.")
     parser.add_argument("--scan", action="store_true", help="Run a fresh storage scan instead of reading the cached inventory.")
     parser.add_argument("--max-main-db-gib", type=float, default=12.0, help="Maximum size for any one main SQLite database.")

@@ -8,7 +8,7 @@
 #   .\scripts\release\dev-desktop-release-data.ps1
 #   .\scripts\release\dev-desktop-release-data.ps1 --debug    # opens DevTools
 #
-# Data directory: %USERPROFILE%\Documents\CVMAnalytics
+# Data directory: %USERPROFILE%\Documents\analytics_data
 # To use isolated dev data, set CVM_DATA_DIR explicitly before launching.
 
 param(
@@ -20,7 +20,7 @@ $repoRoot = Split-Path -Parent (Split-Path -Parent $scriptDir)
 
 Set-Location $repoRoot
 
-$releaseDataDir = Join-Path $env:USERPROFILE "Documents\CVMAnalytics"
+$releaseDataDir = Join-Path $env:USERPROFILE "Documents\analytics_data"
 $env:CVMANALYTICS_USE_RELEASE_DATA = "1"
 
 $extraArgs = @("--dev")

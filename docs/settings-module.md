@@ -153,7 +153,7 @@ Bridge methods:
 Snapshot location:
 
 - `${CVM_METADATA_DIR}/storage_inventory_v1.json`, normally
-  `%USERPROFILE%/Documents/CVMAnalytics/metadata/storage_inventory_v1.json`.
+  `%USERPROFILE%/Documents/analytics_data/metadata/storage_inventory_v1.json`.
 
 Measurement semantics:
 

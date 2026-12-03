@@ -2,7 +2,7 @@
 """
 src/platform/db.py: database engine factory.
 
-CVMAnalytics runs on SQLite only. ``DATABASE_URL`` may point at another SQLite
+Analytics runs on SQLite only. ``DATABASE_URL`` may point at another SQLite
 file (tests, dev tooling); any other backend is rejected (#682).
 
 No UI framework dependencies: importable from the CLI, desktop bridge and API.
@@ -25,7 +25,7 @@ def create_sqlite_engine(url: str) -> Engine:
     """The one factory for ``cvm_financials.db`` engines (ADR 0012 rule 7)."""
     if not url.startswith("sqlite"):
         # Never echo the URL: it may carry credentials.
-        raise ValueError("DATABASE_URL must be a sqlite:/// URL; CVMAnalytics supports only SQLite.")
+        raise ValueError("DATABASE_URL must be a sqlite:/// URL; Analytics supports only SQLite.")
     engine = create_engine(url, connect_args={"check_same_thread": False})
     event.listen(engine, "connect", _set_connection_pragmas)
     configure_sqlite_foreign_keys(engine)

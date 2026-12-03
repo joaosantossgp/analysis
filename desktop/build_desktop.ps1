@@ -1,5 +1,5 @@
 # build_desktop.ps1
-# Gera a pasta distribuível dist/CVMAnalytics/ com CVMAnalytics.exe.
+# Gera a pasta distribuível dist/Analytics/ com Analytics.exe.
 #
 # Uso:
 #   .\desktop\build_desktop.ps1
@@ -8,7 +8,7 @@
 #   .\desktop\build_desktop.ps1 -Verbose
 #
 # Saída:
-#   dist/CVMAnalytics/CVMAnalytics.exe   — clique para abrir o app
+#   dist/Analytics/Analytics.exe   — clique para abrir o app
 #
 # Requisitos:
 #   - Python com pyinstaller, pywebview instalados  (pip install -r requirements.txt)
@@ -26,7 +26,7 @@ $ViteDir = Join-Path $Root "apps\desktop-web"
 $DesktopDir = $PSScriptRoot
 
 Write-Host ""
-Write-Host "=== CVM Analytics Desktop Build ===" -ForegroundColor Cyan
+Write-Host "=== Analytics Desktop Build ===" -ForegroundColor Cyan
 Write-Host "  Root: $Root"
 Write-Host ""
 
@@ -134,19 +134,19 @@ try {
 
 # ---------------------------------------------------------------------------
 # Phase 0 contract: do NOT copy the dev DB into the bundle.
-# The packaged app provisions its DB under %USERPROFILE%\Documents\CVMAnalytics\db
+# The packaged app provisions its DB under %USERPROFILE%\Documents\analytics_data\db
 # at first launch (see desktop/app.py::_migrate_legacy_db_once). Shipping the
 # dev DB into dist/ would either be wasted bytes (user has their own runtime
 # DB under Documents) or unsafe (the old auto-updater overwrote user data with
 # the bundled DB).
 # ---------------------------------------------------------------------------
 
-$DistDir = Join-Path $Root "dist\CVMAnalytics"
+$DistDir = Join-Path $Root "dist\Analytics"
 
 # ---------------------------------------------------------------------------
 # Resultado
 # ---------------------------------------------------------------------------
-$ExePath  = Join-Path $Root "dist\CVMAnalytics\CVMAnalytics.exe"
+$ExePath  = Join-Path $Root "dist\Analytics\Analytics.exe"
 
 if (Test-Path $ExePath) {
     $SizeMB = [math]::Round((Get-ChildItem $DistDir -Recurse | Measure-Object -Property Length -Sum).Sum / 1MB, 0)
@@ -156,10 +156,10 @@ if (Test-Path $ExePath) {
     Write-Host "  Exe:    $ExePath"
     Write-Host "  Tamanho total: ~$SizeMB MB"
     Write-Host ""
-    Write-Host "Para abrir: clique duas vezes em CVMAnalytics.exe" -ForegroundColor Cyan
+    Write-Host "Para abrir: clique duas vezes em Analytics.exe" -ForegroundColor Cyan
     Write-Host "Ou via terminal: & '$ExePath'"
 } else {
     Write-Host ""
-    Write-Host "ERRO: CVMAnalytics.exe nao encontrado em $ExePath" -ForegroundColor Red
+    Write-Host "ERRO: Analytics.exe nao encontrado em $ExePath" -ForegroundColor Red
     exit 1
 }

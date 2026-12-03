@@ -299,10 +299,10 @@ def test_a_published_pre_release_newer_than_the_latest_release_may_be_promoted()
 def _package(folder: Path, *, alias: bytes = b"zip", declared: str | None = None, missing: str | None = None) -> str:
     sha = hashlib.sha256(b"zip").hexdigest()
     files = {
-        "CVMAnalytics-windows-v0.30.2.zip": b"zip",
-        "CVMAnalytics-windows-v0.30.2.zip.sha256": f"{declared or sha}  CVMAnalytics-windows-v0.30.2.zip".encode(),
-        "CVMAnalytics-windows.zip": alias,
-        "CVMAnalytics-windows.zip.sha256": f"{hashlib.sha256(alias).hexdigest()}  CVMAnalytics-windows.zip".encode(),
+        "Analytics-windows-v0.30.2.zip": b"zip",
+        "Analytics-windows-v0.30.2.zip.sha256": f"{declared or sha}  Analytics-windows-v0.30.2.zip".encode(),
+        "Analytics-windows.zip": alias,
+        "Analytics-windows.zip.sha256": f"{hashlib.sha256(alias).hexdigest()}  Analytics-windows.zip".encode(),
     }
     for name, data in files.items():
         if name != missing:
@@ -318,10 +318,10 @@ def test_the_published_package_is_re_verified(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("over", "refusal"),
     [
-        ({"declared": "0" * 64}, "CVMAnalytics-windows-v0.30.2.zip does not match its .sha256 file"),
-        ({"alias": b"other"}, "CVMAnalytics-windows.zip is not the same bytes as CVMAnalytics-windows-v0.30.2.zip"),
-        ({"missing": "CVMAnalytics-windows-v0.30.2.zip.sha256"}, "CVMAnalytics-windows-v0.30.2.zip or its .sha256 is missing"),
-        ({"missing": "CVMAnalytics-windows.zip"}, "CVMAnalytics-windows.zip or its .sha256 is missing"),
+        ({"declared": "0" * 64}, "Analytics-windows-v0.30.2.zip does not match its .sha256 file"),
+        ({"alias": b"other"}, "Analytics-windows.zip is not the same bytes as Analytics-windows-v0.30.2.zip"),
+        ({"missing": "Analytics-windows-v0.30.2.zip.sha256"}, "Analytics-windows-v0.30.2.zip or its .sha256 is missing"),
+        ({"missing": "Analytics-windows.zip"}, "Analytics-windows.zip or its .sha256 is missing"),
     ],
 )
 def test_a_package_that_does_not_verify_is_refused(tmp_path: Path, over: dict, refusal: str) -> None:
@@ -378,7 +378,7 @@ def test_promotion_fails_when_the_latest_release_does_not_read_back(monkeypatch:
 
 # --- Retention (#634) ------------------------------------------------------------
 
-FILES = ["CVMAnalytics-windows.zip", "CVMAnalytics-windows.zip.sha256"]
+FILES = ["Analytics-windows.zip", "Analytics-windows.zip.sha256"]
 
 
 def _prune(monkeypatch: pytest.MonkeyPatch, releases: list[dict], *, dry_run: bool, ref: str = "refs/heads/main") -> tuple[int, list]:
@@ -417,7 +417,7 @@ def test_a_retention_dry_run_lists_the_files_and_removes_nothing(monkeypatch: py
     assert (code, calls) == (0, [])
     out = capsys.readouterr().out
     assert out.startswith("## Dry run: Pre-release retention")
-    assert "- Would remove 2 files from v0.30.2: CVMAnalytics-windows.zip, CVMAnalytics-windows.zip.sha256" in out
+    assert "- Would remove 2 files from v0.30.2: Analytics-windows.zip, Analytics-windows.zip.sha256" in out
     assert "v0.29.2" not in out
 
 

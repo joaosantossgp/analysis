@@ -8,7 +8,7 @@ import type {
 } from "../bridge/types";
 
 const BROWSER_REASON =
-  "Running in browser preview: pywebview bridge is unavailable. Launch with python -m desktop.app --vite or CVMAnalytics.exe --vite for local diagnostics.";
+  "Running in browser preview: pywebview bridge is unavailable. Launch with python -m desktop.app --vite or Analytics.exe --vite for local diagnostics.";
 
 export type StatusPathKind = "data" | "database" | "output" | "logs" | "cache";
 

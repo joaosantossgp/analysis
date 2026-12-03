@@ -155,14 +155,14 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $zip = "CVMAnalytics-windows-v$env:RELEASE_VERSION.zip"
-          Compress-Archive -Path dist\CVMAnalytics\* -DestinationPath $zip
+          $zip = "Analytics-windows-v$env:RELEASE_VERSION.zip"
+          Compress-Archive -Path dist\Analytics\* -DestinationPath $zip
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
           try {
             $roots = @($archive.Entries | ForEach-Object { ($_.FullName -split '/')[0] } | Sort-Object -Unique)
-            if (-not ($roots -contains 'CVMAnalytics.exe' -and $roots -contains '_internal')) {
-              throw "The ZIP must have CVMAnalytics.exe and _internal at its flat root."
+            if (-not ($roots -contains 'Analytics.exe' -and $roots -contains '_internal')) {
+              throw "The ZIP must have Analytics.exe and _internal at its flat root."
             }
           } finally { $archive.Dispose() }
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -182,7 +182,7 @@ jobs:
           "Inno Setup ``$((Get-Item $iscc).VersionInfo.ProductVersion)``" >> $env:GITHUB_STEP_SUMMARY
           & $iscc "/DAppVersion=$env:RELEASE_VERSION" "/O$PWD" desktop\installer.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed (exit $LASTEXITCODE)." }
-          $setup = "CVMAnalytics-Setup-v$env:RELEASE_VERSION.exe"
+          $setup = "Analytics-Setup-v$env:RELEASE_VERSION.exe"
           $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $setup" | Out-File -FilePath "$setup.sha256" -Encoding utf8 -NoNewline
           "setup_sha256=$hash" >> $env:GITHUB_OUTPUT
@@ -190,25 +190,56 @@ jobs:
 
       - name: Smoke-test the installer (install twice, uninstall, user data untouched)
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = "Stop"
-          $setup = "CVMAnalytics-Setup-v$env:RELEASE_VERSION.exe"
+          $setup = "Analytics-Setup-v$env:RELEASE_VERSION.exe"
           $dir = Join-Path $env:RUNNER_TEMP "CVMAnalytics-install"
-          $sentinel = Join-Path $env:USERPROFILE "Documents\CVMAnalytics\installer-smoke.txt"
-          New-Item -ItemType File -Force -Path $sentinel | Out-Null
+          $sentinel = Join-Path $env:USERPROFILE "Documents\analytics_data\installer-smoke.txt"
+          $rename = (git show HEAD^:desktop/installer.iss) -contains 'AppName=CVM Analytics'
+          if ($rename) {
+            gh release download v0.32.3 --repo $env:GITHUB_REPOSITORY --pattern CVMAnalytics-Setup-v0.32.3.exe --dir $env:RUNNER_TEMP
+            $previous = Join-Path $env:RUNNER_TEMP 'CVMAnalytics-Setup-v0.32.3.exe'
+            if ((Get-FileHash $previous).Hash -ne '2518762b11bae4befd643889659c44aaea0c9a38d217970b90f41a31e1514ebb') { throw 'Unexpected legacy installer digest.' }
+            $old = Start-Process $previous -ArgumentList '/VERYSILENT', '/NORESTART', '/TASKS=desktopicon', "/DIR=`"$dir`"" -Wait -PassThru
+            if ($old.ExitCode -ne 0) { throw 'Legacy installation failed.' }
+            $legacyRoot = Join-Path $env:USERPROFILE 'Documents\CVMAnalytics'
+            New-Item -ItemType Directory "$legacyRoot\db" -Force | Out-Null
+            python -c "from pathlib import Path; import sqlite3, sys; c=sqlite3.connect(sys.argv[1]); c.executescript(Path('tests/fixtures/legacy_v0_31_0_database.sql').read_text(encoding='utf-8')); c.close()" "$legacyRoot\db\cvm_financials.db"
+            if ($LASTEXITCODE) { throw 'Failed to seed analyst data.' }
+            $before = (Get-FileHash "$legacyRoot\db\cvm_financials.db").Hash
+          }
+
           foreach ($pass in "install", "install over it") {
-            $p = Start-Process ".\$setup" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$dir`"" -Wait -PassThru
+            $options = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
+            if (-not $rename) { $options += "/DIR=`"$dir`"" }
+            $p = Start-Process ".\$setup" -ArgumentList $options -Wait -PassThru
             if ($p.ExitCode -ne 0) { throw "Silent $pass failed (exit $($p.ExitCode))." }
           }
-          foreach ($entry in "CVMAnalytics.exe", "_internal\desktop-web\index.html", "unins000.exe") {
+          foreach ($entry in "Analytics.exe", "_internal\desktop-web\index.html", "unins000.exe") {
             if (-not (Test-Path (Join-Path $dir $entry))) { throw "The install folder lacks $entry." }
           }
+          if ($rename) {
+            $app = Start-Process (Join-Path $dir 'Analytics.exe') -ArgumentList '--diagnose-runtime','--non-interactive' -PassThru
+            if (-not $app.WaitForExit(120000) -or $app.ExitCode -ne 0) { throw 'Packaged migration failed.' }
+            $database = Join-Path $env:USERPROFILE 'Documents\analytics_data\db\cvm_financials.db'
+            if ((Test-Path $legacyRoot) -or (Get-FileHash $database).Hash -ne $before) { throw 'Database migration did not preserve the fixture.' }
+            $entries = @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object DisplayName -Match '^(CVM )?Analytics( |$)')
+            if ($entries.Count -ne 1 -or $entries[0].DisplayName -notmatch '^Analytics( |$)') { throw 'Expected one Analytics installation.' }
+            $desktop = [Environment]::GetFolderPath('DesktopDirectory')
+            if (Test-Path "$desktop\CVM Analytics.lnk") { throw 'Old desktop shortcut survived.' }
+            $programs = [Environment]::GetFolderPath('Programs')
+            $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$programs\Analytics.lnk")
+            if ($link.TargetPath -ne "$dir\Analytics.exe" -or (Test-Path "$programs\CVM Analytics.lnk") -or (Test-Path "$dir\CVMAnalytics.exe")) { throw 'Incorrect shortcut or executable after upgrade.' }
+          }
+          New-Item -ItemType File -Force -Path $sentinel | Out-Null
           $p = Start-Process (Join-Path $dir "unins000.exe") -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Silent uninstall failed (exit $($p.ExitCode))." }
           # The uninstaller hands off to a copy of itself in %TEMP%, so wait for the folder to go.
           for ($i = 0; $i -lt 60 -and (Test-Path $dir); $i++) { Start-Sleep -Seconds 2 }
           if (Test-Path $dir) { throw "Uninstall left $dir behind." }
-          if (-not (Test-Path $sentinel)) { throw "Uninstall removed user data under Documents\CVMAnalytics." }
+          if (-not (Test-Path $sentinel)) { throw "Uninstall removed user data under Documents\analytics_data." }
           Remove-Item $sentinel
 
       - name: Keep the candidate with the run
@@ -217,10 +248,10 @@ jobs:
           name: publication-candidate
           if-no-files-found: error
           path: |
-            CVMAnalytics-windows-v${{ needs.decide.outputs.version }}.zip
-            CVMAnalytics-windows-v${{ needs.decide.outputs.version }}.zip.sha256
-            CVMAnalytics-Setup-v${{ needs.decide.outputs.version }}.exe
-            CVMAnalytics-Setup-v${{ needs.decide.outputs.version }}.exe.sha256
+            Analytics-windows-v${{ needs.decide.outputs.version }}.zip
+            Analytics-windows-v${{ needs.decide.outputs.version }}.zip.sha256
+            Analytics-Setup-v${{ needs.decide.outputs.version }}.exe
+            Analytics-Setup-v${{ needs.decide.outputs.version }}.exe.sha256
 
   # The three jobs below run the same steps; exactly one runs per candidate.
   publish-automatic:

@@ -1,5 +1,5 @@
 /**
- * Number formatting helpers — CVMAnalytics Terminal UI.
+ * Number formatting helpers — Analytics Terminal UI.
  *
  * All helpers are null-safe and return an em-dash ("—") on null / undefined /
  * non-finite input. Locale is en-US (comma thousand, dot decimal separator).

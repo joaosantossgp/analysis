@@ -24,7 +24,7 @@ $zoneContent = @"
 [ZoneTransfer]
 ZoneId=3
 ReferrerUrl=https://github.com/joaosantossgp/analysis/releases/tag/v0.3.1
-HostUrl=https://github.com/joaosantossgp/analysis/releases/download/v0.3.1/CVMAnalytics-windows-v0.3.1.zip
+HostUrl=https://github.com/joaosantossgp/analysis/releases/download/v0.3.1/Analytics-windows-v0.3.1.zip
 "@
 Set-Content -Path "${workZip}:Zone.Identifier" -Value $zoneContent -Encoding utf8
 
@@ -36,7 +36,7 @@ $extracted = Join-Path $sandbox "CVMAnalytics-extracted"
 Expand-Archive -Path $workZip -DestinationPath $extracted -Force
 Write-Host "[motw-test] extracted to: $extracted"
 
-$exe = Join-Path $extracted "CVMAnalytics.exe"
+$exe = Join-Path $extracted "Analytics.exe"
 $dll = Join-Path $extracted "_internal\pythonnet\runtime\Python.Runtime.dll"
 $deps = Join-Path $extracted "_internal\pythonnet\runtime\Python.Runtime.deps.json"
 

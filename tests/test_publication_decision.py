@@ -369,7 +369,7 @@ def test_promotion_pick_rejects_malformed_publications(publications) -> None:
 
 # --- Retention (#634) ------------------------------------------------------------
 
-FILES = ["CVMAnalytics-windows.zip", "CVMAnalytics-windows.zip.sha256"]
+FILES = ["Analytics-windows.zip", "Analytics-windows.zip.sha256"]
 
 
 def _pre(n: int, *, assets: list[str] | None = None) -> dict:

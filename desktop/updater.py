@@ -203,7 +203,7 @@ class UpdateChecker:
         tag = selected["tag"]
         zip_url = selected["zip_url"]
         sha256_url = selected["sha256_url"]
-        zip_name = f"CVMAnalytics-windows-v{selected['version']}.zip"
+        zip_name = f"Analytics-windows-v{selected['version']}.zip"
 
         status = "up_to_date"
         error = None
@@ -288,7 +288,7 @@ class UpdateChecker:
         zip_url = update_info["zip_url"]
         sha256_url = update_info.get("sha256_url")
 
-        zip_name = f"CVMAnalytics-windows-v{version}.zip"
+        zip_name = f"Analytics-windows-v{version}.zip"
         tmp_dir = Path(tempfile.gettempdir())
         zip_path = tmp_dir / zip_name
         sha256_path = tmp_dir / f"{zip_name}.sha256"
@@ -327,7 +327,7 @@ class UpdateChecker:
             zip_path.unlink(missing_ok=True)
             sha256_path.unlink(missing_ok=True)
 
-        staged_exe = dest / "CVMAnalytics.exe"
+        staged_exe = dest / "Analytics.exe"
         staged_internal = dest / "_internal"
         _log(
             f"staged ready: dir={dest} exe_exists={staged_exe.exists()} "
@@ -343,7 +343,7 @@ class UpdateChecker:
         """
         current_dir = self._current_exe_dir()
         helper = self._get_helper_path()
-        target_exe = current_dir / "CVMAnalytics.exe"
+        target_exe = current_dir / "Analytics.exe"
 
         _log(
             f"spawn_helper: helper={helper} helper_exists={helper.exists()} "
@@ -414,7 +414,7 @@ class UpdateChecker:
         assets: list[dict], tag: str
     ) -> tuple[str | None, str | None]:
         ver = tag.lstrip("v")
-        zip_name = f"CVMAnalytics-windows-v{ver}.zip"
+        zip_name = f"Analytics-windows-v{ver}.zip"
         sha256_name = f"{zip_name}.sha256"
         zip_url = sha256_url = None
         for asset in assets:
@@ -465,4 +465,4 @@ class UpdateChecker:
     def _current_exe_dir() -> Path:
         if getattr(sys, "frozen", False):
             return Path(sys.executable).parent
-        return Path(__file__).parent.parent / "dist" / "CVMAnalytics"
+        return Path(__file__).parent.parent / "dist" / "Analytics"

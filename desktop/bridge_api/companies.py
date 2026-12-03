@@ -381,7 +381,7 @@ class CompanyBridgeMixin:
 
     def export_company_excel(self, params=None) -> dict:
         """Phase 3E — write the company workbook into the persistent
-        ``output/`` folder under the runtime data root (Documents/CVMAnalytics
+        ``output/`` folder under the runtime data root (Documents/analytics_data
         in packaged mode). Distinct from ``save_company_excel``, which
         writes to ``~/Downloads`` for the old browser download flow.
 

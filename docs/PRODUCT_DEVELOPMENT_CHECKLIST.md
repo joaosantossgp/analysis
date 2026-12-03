@@ -1,6 +1,6 @@
 # Product Development Checklist
 
-Use this checklist to plan the next large product steps for CVMAnalytics. It is
+Use this checklist to plan the next large product steps for Analytics. It is
 not a promise that every item is implemented. It is a practical guide for
 choosing, scoping, and validating work against the analyst workflow in
 `docs/PRODUCT_DIRECTION.md`.

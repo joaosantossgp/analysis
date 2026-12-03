@@ -31,7 +31,7 @@ def _default_energy_db_path() -> Path:
     env_data_dir = os.environ.get("CVM_DATA_DIR")
     if env_data_dir:
         return Path(env_data_dir).expanduser().resolve() / "db" / "energy_kpis.db"
-    documents_db = Path.home() / "Documents" / "CVMAnalytics" / "db" / "energy_kpis.db"
+    documents_db = Path.home() / "Documents" / "analytics_data" / "db" / "energy_kpis.db"
     if documents_db.exists():
         return documents_db.resolve()
     return Path(build_settings(project_root=ROOT).paths.energy_kpi_db_path).expanduser().resolve()

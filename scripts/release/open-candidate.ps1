@@ -9,9 +9,9 @@
 #
 # "latest" is the newest Release Desktop run that built a candidate, including
 # one waiting for approval and dry runs. The candidate is extracted to
-# %TEMP%\CVMAnalytics-candidates\<version>, and the previous one there is
+# %TEMP%\Analytics-candidates\<version>, and the previous one there is
 # removed on every run. The candidate runs against the installed app's data
-# (%USERPROFILE%\Documents\CVMAnalytics) and never touches the installed app's
+# (%USERPROFILE%\Documents\analytics_data) and never touches the installed app's
 # own files.
 
 param(
@@ -20,7 +20,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $repo = "joaosantossgp/analysis"
-$root = Join-Path ([System.IO.Path]::GetTempPath()) "CVMAnalytics-candidates"
+$root = Join-Path ([System.IO.Path]::GetTempPath()) "Analytics-candidates"
 
 function Invoke-GhApi {
     param([string]$Path)
@@ -64,9 +64,9 @@ if ($package.expired) {
 
 # A running copy would hold the runtime lock (the candidate would start in
 # restricted mode) and would keep an old candidate folder from being removed.
-$running = @(Get-Process -Name CVMAnalytics -ErrorAction SilentlyContinue)
+$running = @(Get-Process -Name Analytics,CVMAnalytics -ErrorAction SilentlyContinue)
 if ($running.Count -gt 0) {
-    throw "CVMAnalytics is running (PID $($running.Id -join ', ')). Close it first: the app holds a runtime lock on its data folder."
+    throw "Analytics is running (PID $($running.Id -join ', ')). Close it first: the app holds a runtime lock on its data folder."
 }
 # Inherited data-path overrides (dev-desktop.ps1 leaves CVM_DATA_DIR set in its
 # terminal) would point the candidate at other data than the installed app uses.
@@ -85,10 +85,10 @@ foreach ($name in "publication-candidate", "publication-decision") {
 
 # Verify the package against its checksum before anything is extracted.
 $zip = @(Get-ChildItem -LiteralPath (Join-Path $download "publication-candidate") -File |
-    Where-Object { $_.Name -match '^CVMAnalytics-windows-v(\d+\.\d+\.\d+)\.zip$' })
-if ($zip.Count -ne 1) { throw "The candidate of run $runId must hold exactly one CVMAnalytics-windows-v<version>.zip." }
+    Where-Object { $_.Name -match '^Analytics-windows-v(\d+\.\d+\.\d+)\.zip$' })
+if ($zip.Count -ne 1) { throw "The candidate of run $runId must hold exactly one Analytics-windows-v<version>.zip." }
 $zip = $zip[0]
-$version = $zip.Name -replace '^CVMAnalytics-windows-v(.+)\.zip$', '$1'
+$version = $zip.Name -replace '^Analytics-windows-v(.+)\.zip$', '$1'
 $checksumFile = "$($zip.FullName).sha256"
 if (-not (Test-Path -LiteralPath $checksumFile)) { throw "The candidate has no $($zip.Name).sha256. Refusing to open it." }
 $expected = ((Get-Content -LiteralPath $checksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
@@ -105,10 +105,10 @@ if ($decision.version -ne $version) { throw "The package is $version but run $ru
 $appDir = Join-Path $root $version
 Expand-Archive -LiteralPath $zip.FullName -DestinationPath $appDir
 Remove-Item -LiteralPath $download -Recurse -Force
-$exe = Join-Path $appDir "CVMAnalytics.exe"
-if (-not (Test-Path -LiteralPath $exe)) { throw "The candidate has no CVMAnalytics.exe at its root." }
+$exe = Join-Path $appDir "Analytics.exe"
+if (-not (Test-Path -LiteralPath $exe)) { throw "The candidate has no Analytics.exe at its root." }
 
-$dataDir = if ($env:CVMANALYTICS_DATA_DIR) { $env:CVMANALYTICS_DATA_DIR } else { Join-Path $env:USERPROFILE "Documents\CVMAnalytics" }
+$dataDir = if ($env:CVMANALYTICS_DATA_DIR) { $env:CVMANALYTICS_DATA_DIR } else { Join-Path $env:USERPROFILE "Documents\analytics_data" }
 $kind = "$($decision.kind)" + $(if ($facts.dry_run) { ", dry run: never published" } else { "" })
 Write-Host "[candidate] Run:      $($run.html_url) ($($run.status), $($run.event) on $($run.head_branch))"
 Write-Host "[candidate] Version:  $version ($kind)"
@@ -118,4 +118,4 @@ Write-Host "[candidate] Folder:   $appDir"
 Write-Warning "The candidate runs against your installed app's data in $dataDir, as the installed app would. Keep the installed app closed while you test; the installed app's own files are not touched."
 
 $process = Start-Process -FilePath $exe -WorkingDirectory $appDir -PassThru
-Write-Host "[candidate] Opened CVMAnalytics $version (PID $($process.Id))."
+Write-Host "[candidate] Opened Analytics $version (PID $($process.Id))."

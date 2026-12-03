@@ -14,7 +14,7 @@ $repoRoot = (git rev-parse --show-toplevel).Trim()
 $taskRoot = [IO.Path]::GetFullPath($EvidenceDir)
 $candidateDir = [IO.Path]::GetFullPath($CandidateDir)
 $sourceRoot = [IO.Path]::GetFullPath($SourceDataRoot)
-$candidateExe = Join-Path $candidateDir 'CVMAnalytics.exe'
+$candidateExe = Join-Path $candidateDir 'Analytics.exe'
 $zipPath = Join-Path $taskRoot 'CVMAnalytics-current-head.zip'
 $fixtureRoot = Join-Path $taskRoot 'fixture'
 $refreshFailureRoot = Join-Path $taskRoot 'fixture-refresh-failure'
@@ -435,7 +435,7 @@ function Read-PackagedDiagnosticEvidence {
   foreach ($required in @("version: $ExpectedVersion", $resolvedFixture, [IO.Path]::GetFullPath($LocalAppData))) {
     if ($diagnosticText -notmatch [regex]::Escape($required)) { throw "Diagnostic evidence is missing: $required" }
   }
-  $canonicalDocuments = Join-Path $env:USERPROFILE 'Documents\CVMAnalytics'
+  $canonicalDocuments = Join-Path $env:USERPROFILE 'Documents\analytics_data'
   if ($diagnosticText -match [regex]::Escape($canonicalDocuments)) { throw 'Diagnostic leaked the canonical Documents root' }
   return [ordered]@{ status = 'pass'; evidence_files = $evidenceFiles }
 }
@@ -447,8 +447,8 @@ function New-CandidateZip {
   $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $zipPath).Path)
   try {
     $roots = @($archive.Entries | ForEach-Object { ($_.FullName -replace '\\','/').Split('/')[0] } | Where-Object { $_ } | Sort-Object -Unique)
-    if (Compare-Object @('CVMAnalytics.exe','_internal') $roots) { throw "Unexpected ZIP roots: $($roots -join ', ')" }
-    if (-not ($archive.Entries.FullName -contains 'CVMAnalytics.exe')) { throw 'CVMAnalytics.exe is not at the ZIP root' }
+    if (Compare-Object @('Analytics.exe','_internal') $roots) { throw "Unexpected ZIP roots: $($roots -join ', ')" }
+    if (-not ($archive.Entries.FullName -contains 'Analytics.exe')) { throw 'Analytics.exe is not at the ZIP root' }
     return [ordered]@{ path = $zipPath; entries = $archive.Entries.Count; bytes = (Get-Item $zipPath).Length; sha256 = (Get-FileHash $zipPath -Algorithm SHA256).Hash }
   } finally { $archive.Dispose() }
 }
@@ -778,7 +778,7 @@ function Compile-UpdaterStub {
   $expectedClassName = if ($Marker -eq 'old') { 'OldProgram' } else { 'StagedProgram' }
   if ($ClassName -cne $expectedClassName) { throw "Updater stub class does not match its controlled marker: $ClassName/$Marker" }
   $resolvedOutput = [IO.Path]::GetFullPath($OutputPath)
-  if ((Split-Path -Leaf $resolvedOutput) -cne 'CVMAnalytics.exe') { throw "Updater stub output must be named CVMAnalytics.exe: $resolvedOutput" }
+  if ((Split-Path -Leaf $resolvedOutput) -cne 'Analytics.exe') { throw "Updater stub output must be named Analytics.exe: $resolvedOutput" }
   $compileRoot = Join-Path $taskRoot "updater\compile\$Marker"
   $sourcePath = Join-Path $compileRoot 'stub.cs'
   $stdout = Join-Path $compileRoot 'compile.stdout.log'
@@ -862,11 +862,11 @@ function Invoke-ScratchUpdaterTest {
   $started = [DateTime]::UtcNow
   $protected = @('data','output','logs','cache','tmp','backup','versions','update_rollback')
   $rollbackRoot = Join-Path $updaterLocalAppData 'CVMAnalytics\update_rollback'
-  Assert-MutationTargets -Paths @($staged, $current, $updaterLocalAppData, (Join-Path $staged 'CVMAnalytics.exe'), (Join-Path $current 'CVMAnalytics.exe'), (Join-Path $staged '_internal'), (Join-Path $current '_internal'), (Join-Path $updaterLocalAppData 'CVMAnalytics'), $rollbackRoot)
+  Assert-MutationTargets -Paths @($staged, $current, $updaterLocalAppData, (Join-Path $staged 'Analytics.exe'), (Join-Path $current 'Analytics.exe'), (Join-Path $staged '_internal'), (Join-Path $current '_internal'), (Join-Path $updaterLocalAppData 'CVMAnalytics'), $rollbackRoot)
   foreach ($name in $protected) { Assert-MutationTargets -Paths @((Join-Path $current $name), (Join-Path $current "$name\sentinel.txt")) }
   foreach ($root in @($staged, $current)) { New-Item -ItemType Directory -Force -Path (Join-Path $root '_internal') | Out-Null }
-  $oldCompile = Compile-UpdaterStub -ClassName 'OldProgram' -Marker 'old' -OutputPath (Join-Path $current 'CVMAnalytics.exe')
-  $stagedCompile = Compile-UpdaterStub -ClassName 'StagedProgram' -Marker 'staged' -OutputPath (Join-Path $staged 'CVMAnalytics.exe')
+  $oldCompile = Compile-UpdaterStub -ClassName 'OldProgram' -Marker 'old' -OutputPath (Join-Path $current 'Analytics.exe')
+  $stagedCompile = Compile-UpdaterStub -ClassName 'StagedProgram' -Marker 'staged' -OutputPath (Join-Path $staged 'Analytics.exe')
   Set-Content -LiteralPath (Join-Path $current '_internal\version.txt') -Value 'old'
   Set-Content -LiteralPath (Join-Path $staged '_internal\version.txt') -Value 'staged'
   $oldExecutableSha256 = $oldCompile.sha256
@@ -878,7 +878,7 @@ function Invoke-ScratchUpdaterTest {
   $stdout = Join-Path $taskRoot 'updater\controller.stdout.log'
   $stderr = Join-Path $taskRoot 'updater\controller.stderr.log'
   Assert-MutationTargets -Paths @($stdout,$stderr)
-  $stagedExecutableSha256 = (Get-FileHash -LiteralPath (Join-Path $staged 'CVMAnalytics.exe') -Algorithm SHA256).Hash
+  $stagedExecutableSha256 = (Get-FileHash -LiteralPath (Join-Path $staged 'Analytics.exe') -Algorithm SHA256).Hash
   if (-not $stagedExecutableSha256.Equals($stagedCompile.sha256, [StringComparison]::OrdinalIgnoreCase)) { throw 'Staged executable changed after compilation and before updater invocation' }
   $startOptions = Add-HiddenWindowStyle @{
     FilePath = 'powershell.exe'
@@ -892,12 +892,12 @@ function Invoke-ScratchUpdaterTest {
   $p = Start-Process @startOptions
   try {
     if ($p.ExitCode -ne 0) { throw "Updater helper failed: $($p.ExitCode)" }
-    $swapEvidence = Test-UpdaterExecutableSwap -ExpectedStagedSha256 $stagedExecutableSha256 -CurrentExecutable (Join-Path $current 'CVMAnalytics.exe') -RelaunchMarker (Join-Path $current 'relaunch.marker')
+    $swapEvidence = Test-UpdaterExecutableSwap -ExpectedStagedSha256 $stagedExecutableSha256 -CurrentExecutable (Join-Path $current 'Analytics.exe') -RelaunchMarker (Join-Path $current 'relaunch.marker')
     if ((Get-Content -LiteralPath (Join-Path $current '_internal\version.txt') -Raw).Trim() -ne 'staged') { throw 'Updater did not copy staged _internal files' }
     Assert-Descendant -Parent $taskRoot -Child $rollbackRoot
-    $rollback = Get-ChildItem -LiteralPath $rollbackRoot -Directory -ErrorAction SilentlyContinue | Where-Object { (Test-Path -LiteralPath (Join-Path $_.FullName 'CVMAnalytics.exe')) -and (Test-Path -LiteralPath (Join-Path $_.FullName '_internal\version.txt')) } | Select-Object -First 1
+    $rollback = Get-ChildItem -LiteralPath $rollbackRoot -Directory -ErrorAction SilentlyContinue | Where-Object { (Test-Path -LiteralPath (Join-Path $_.FullName 'Analytics.exe')) -and (Test-Path -LiteralPath (Join-Path $_.FullName '_internal\version.txt')) } | Select-Object -First 1
     if (-not $rollback) { throw 'Updater rollback is missing the old executable or rollback _internal tree' }
-    $rollbackExecutableSha256 = (Get-FileHash (Join-Path $rollback.FullName 'CVMAnalytics.exe') -Algorithm SHA256).Hash
+    $rollbackExecutableSha256 = (Get-FileHash (Join-Path $rollback.FullName 'Analytics.exe') -Algorithm SHA256).Hash
     $rollbackInternalSha256 = (Get-FileHash (Join-Path $rollback.FullName '_internal\version.txt') -Algorithm SHA256).Hash
     if ($oldExecutableSha256 -ne $rollbackExecutableSha256) { throw 'Updater rollback executable does not match the old executable' }
     if ($oldInternalSha256 -ne $rollbackInternalSha256) { throw 'Updater rollback _internal does not match the old _internal tree' }
@@ -1183,7 +1183,7 @@ Assert-MutationTargets -Paths @($sourceBefore,$sourceAfter,$fixtureBefore,$fixtu
 $primaryFailure = $null
 try {
   Invoke-RecordedStep -Name 'attempt_preparation' -Results $stepResults -Action { Prepare-RunAttempt; @{ exit_code = 0 } } | Out-Null
-  Invoke-RecordedStep -Name 'process_contention' -Results $stepResults -Action { if (Get-Process -Name CVMAnalytics -ErrorAction SilentlyContinue) { throw 'A CVMAnalytics process is active; validation will not hash or contend with canonical data.' }; @{ exit_code = 0 } } | Out-Null
+  Invoke-RecordedStep -Name 'process_contention' -Results $stepResults -Action { if (Get-Process -Name Analytics,CVMAnalytics -ErrorAction SilentlyContinue) { throw 'A CVMAnalytics process is active; validation will not hash or contend with canonical data.' }; @{ exit_code = 0 } } | Out-Null
   $expectedIdentity = Invoke-RecordedStep -Name 'candidate_identity' -Results $stepResults -Action { Get-ExpectedCandidateIdentity }
   $runtimeLock = Invoke-RecordedStep -Name 'runtime_lock' -Results $stepResults -Action { Inspect-CanonicalRuntimeLock }
   Invoke-RecordedStep -Name 'source_before_manifest' -Results $stepResults -Action { Write-FileManifest -Root $sourceRoot -RelativePaths $sourcePaths -OutputPath $sourceBefore | Out-Null; @{ exit_code = 0 } } | Out-Null

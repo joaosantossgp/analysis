@@ -20,11 +20,11 @@ Do not modify code under `apps/api/` for desktop work — that is a separate Fas
 
 ## Data directory — release app
 
-Without path overrides, the packaged release app (`CVMAnalytics.exe`) stores
+Without path overrides, the packaged release app (`Analytics.exe`) stores
 runtime data under:
 
 ```
-%USERPROFILE%\Documents\CVMAnalytics\
+%USERPROFILE%\Documents\analytics_data\
 ├── db\
 │   └── cvm_financials.db      ← SQLite database
 ├── output\                    ← Excel exports
@@ -183,7 +183,7 @@ The Status strip shows **BRIDGE · MOCK** in violet and Settings -> Diagnostics 
 
 | Variable | Default (desktop dev) | Purpose |
 |----------|---------------|---------|
-| `CVM_DATA_DIR` | `<main checkout>\data\dev-runtime`; `<worktree>\data\dev-runtime` in a data-sensitive worktree | Root data directory in dev; packaged release uses `%USERPROFILE%\Documents\CVMAnalytics` |
+| `CVM_DATA_DIR` | `<main checkout>\data\dev-runtime`; `<worktree>\data\dev-runtime` in a data-sensitive worktree | Root data directory in dev; packaged release uses `%USERPROFILE%\Documents\analytics_data` |
 | `CVM_INPUT_DIR` | `{data}/input`; the shared folder when the worktree marker is `isolated` | Downloaded CVM ZIPs (`raw`); `processed` only holds CSVs from older versions until the next data update removes them |
 | `CVMANALYTICS_USE_RELEASE_DATA` | Unset | Set to `1` for explicit release-data dev; `CVM_DATA_DIR` still takes precedence |
 | `CVMANALYTICS_ALLOW_RELEASE_DATA_WRITES` | — | Set to `1` to allow destructive bridge calls in dev+release-data mode (normally blocked) |
@@ -669,7 +669,7 @@ back afterwards (`GLOSSARY.md`, "Fresh-start test"):
   `status_reason_code: "dev_data_actions_unavailable"`; the supervisor checks
   again): installed-app data (`CVMANALYTICS_USE_RELEASE_DATA`), a custom
   `CVM_DATA_DIR`, a data root that is, contains or lies inside
-  `%USERPROFILE%\Documents\CVMAnalytics`, `CVMANALYTICS_DATA_DIR` or
+  `%USERPROFILE%\Documents\analytics_data`, `CVMANALYTICS_DATA_DIR` or
   `%LOCALAPPDATA%\CVMAnalytics`, any folder other than
   `<git checkout>\data\dev-runtime`, and the packaged app (`dev_mode_only`).
 - **In use.** An action is refused while another live process holds the
@@ -697,7 +697,7 @@ conflict. A data-sensitive worktree locks its own data root.
 alive, the lock is taken over automatically and the event is logged.
 
 **Concurrent conflict**: if a lock file exists and the recorded PID is alive
-(another CVMAnalytics process is running against the same directory), the
+(another Analytics process is running against the same directory), the
 launcher records the conflict:
 
 - `CVMANALYTICS_CONCURRENT_LOCK_DETECTED=1` is set in the process environment.
@@ -889,8 +889,8 @@ shrinking the physical `.db` file. Create a compact validated copy with:
 
 ```powershell
 python scripts/data/compact_energy_db.py `
-  --database "$env:USERPROFILE\Documents\CVMAnalytics\db\energy_kpis.db" `
-  --output "$env:USERPROFILE\Documents\CVMAnalytics\db\energy_kpis.compact.db"
+  --database "$env:USERPROFILE\Documents\analytics_data\db\energy_kpis.db" `
+  --output "$env:USERPROFILE\Documents\analytics_data\db\energy_kpis.compact.db"
 ```
 
 The command uses SQLite `VACUUM INTO`, validates the compact copy with practical
@@ -900,10 +900,10 @@ mart/metadata tables and uses fast high-water checks for
 planned maintenance windows because it can scan the full hourly table. Add
 `--full-integrity-check` only when a long SQLite `PRAGMA integrity_check` window
 is acceptable. If `--database` is omitted, the script prefers
-`%USERPROFILE%\Documents\CVMAnalytics\db\energy_kpis.db` when it exists, then
+`%USERPROFILE%\Documents\analytics_data\db\energy_kpis.db` when it exists, then
 falls back to the configured development data path.
 
-Do not swap the compact copy into the live data root while CVMAnalytics is
+Do not swap the compact copy into the live data root while Analytics is
 running. A future replacement flow must create a timestamped backup, verify the
 copy, stop app processes, replace the database atomically, keep rollback
 instructions, and run the packaged runtime smoke test.

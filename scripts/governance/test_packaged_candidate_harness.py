@@ -190,7 +190,7 @@ def test_failure_finalization_and_mutation_targets_are_fail_closed() -> None:
         "function Assert-MutationTargets",
         "function Write-EvidenceSummary",
         "function Invoke-RecordedStep",
-        "Get-Process -Name CVMAnalytics",
+        "Get-Process -Name Analytics,CVMAnalytics",
         "source-after-manifest.json",
         "primary_failure",
         "finally {",
@@ -447,9 +447,9 @@ def test_harness_provenance_contains_invocation_environment_and_source_hashes(tm
         }}
         $provenance = Get-HarnessProvenance `
           -Mode 'Run' `
-          -CandidateDir 'C:/repo/dist/CVMAnalytics' `
+          -CandidateDir 'C:/repo/dist/Analytics' `
           -EvidenceDir 'C:/repo/scratch/task-7' `
-          -SourceDataRoot 'C:/Users/operator/Documents/CVMAnalytics' `
+          -SourceDataRoot 'C:/Users/operator/Documents/analytics_data' `
           -CdCvm 9512 `
           -CdpPort 9223 `
           -ChildEnvironment $childEnvironment `
@@ -606,7 +606,7 @@ status: OK
           throw 'Frozen False direct evidence was accepted or an outside stale log satisfied the gate'
         }}
 
-        $canonicalDocuments = Join-Path $env:USERPROFILE 'Documents/CVMAnalytics'
+        $canonicalDocuments = Join-Path $env:USERPROFILE 'Documents/analytics_data'
         [IO.File]::WriteAllText($directLog, $validText + "`ncanonical leak: $canonicalDocuments")
         $leakThrew = $false
         try {{
@@ -1032,8 +1032,8 @@ def test_updater_stub_compiler_runs_in_windows_powershell_child(tmp_path: Path) 
         f"""
         $taskRoot = '{task_root}'
         New-Item -ItemType Directory -Force -Path $taskRoot | Out-Null
-        $oldPath = Join-Path $taskRoot 'old/CVMAnalytics.exe'
-        $stagedPath = Join-Path $taskRoot 'staged/CVMAnalytics.exe'
+        $oldPath = Join-Path $taskRoot 'old/Analytics.exe'
+        $stagedPath = Join-Path $taskRoot 'staged/Analytics.exe'
         $oldCompile = Compile-UpdaterStub -ClassName 'OldProgram' -Marker 'old' -OutputPath $oldPath
         $stagedCompile = Compile-UpdaterStub -ClassName 'StagedProgram' -Marker 'staged' -OutputPath $stagedPath
         foreach ($compile in @($oldCompile,$stagedCompile)) {{

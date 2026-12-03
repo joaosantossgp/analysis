@@ -198,7 +198,7 @@ def fetch_ccee_pld_snapshot(paths: AppPaths, year: int, timeout: int = 120) -> S
     package = requests.get(
         CCEE_PACKAGE_API,
         timeout=30,
-        headers={"User-Agent": "CVMAnalytics/energy-kpi"},
+        headers={"User-Agent": "Analytics/energy-kpi"},
     )
     package.raise_for_status()
     package_json = package.json()
@@ -235,7 +235,7 @@ def fetch_csv_snapshot(
         url,
         timeout=timeout,
         stream=True,
-        headers={"User-Agent": "CVMAnalytics/energy-kpi"},
+        headers={"User-Agent": "Analytics/energy-kpi"},
     )
     response.raise_for_status()
     with open(dest, "wb") as f:

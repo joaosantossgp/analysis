@@ -13,7 +13,7 @@ const DATA_MODE_LABEL: Record<DevDataMode, string> = {
   shared: "Shared dev data",
   isolated: "Isolated dev data (own databases, shared downloads)",
   "full-copy": "Isolated dev data (full copy)",
-  "installed-app": "Installed-app data (Documents\\CVMAnalytics)",
+  "installed-app": "Installed-app data (Documents\\analytics_data)",
   custom: "Custom data directory (CVM_DATA_DIR)",
 };
 

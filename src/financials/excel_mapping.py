@@ -239,7 +239,7 @@ def system_default_preset_summary(
     return {
         "preset_id": SYSTEM_DEFAULT_PRESET_ID,
         "name": "Default",
-        "description": "System default model mapping shipped with CVMAnalytics.",
+        "description": "System default model mapping shipped with Analytics.",
         "origin": "system",
         "default_mapping_version": DEFAULT_MAPPING_VERSION,
         "sector_tags": [],

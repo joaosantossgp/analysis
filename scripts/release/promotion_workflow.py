@@ -46,7 +46,7 @@ import publication_workflow as pw  # noqa: E402
 
 LABEL = "promotion-proposal"
 TITLE_PREFIX = "Promotion proposed: "
-ALIAS = "CVMAnalytics-windows.zip"
+ALIAS = "Analytics-windows.zip"
 ADR = "docs/decisions/0011-build-once-publications-and-update-channels.md"
 # `publication_workflow.render_notes` lists each PR as `- #640 Title`.
 _NOTES_PR = re.compile(r"^- #(\d+) (.+?)\s*$", re.MULTILINE)
@@ -170,7 +170,7 @@ def promotion_blockers(version: str, releases: list[dict], ref: str) -> list[str
 
 def package_blockers(tag: str, folder: Path) -> tuple[str | None, list[str]]:
     """SHA-256 of the versioned ZIP, and every reason the downloaded files are not one verified package."""
-    package = f"CVMAnalytics-windows-{tag}.zip"
+    package = f"Analytics-windows-{tag}.zip"
     hashes: dict[str, str] = {}
     blockers = []
     for name in (package, ALIAS):
@@ -203,7 +203,7 @@ def render_check(tag: str | None, releases: list[dict], sha256: str | None, bloc
         "",
         f"- Pre-release since {release['published_at'][:10]} ({age} days)",
         f"- Latest release now: {latest_release(releases) or 'none'}",
-        f"- `CVMAnalytics-windows-{tag}.zip` sha256 `{sha256}` matches its `.sha256`; "
+        f"- `Analytics-windows-{tag}.zip` sha256 `{sha256}` matches its `.sha256`; "
         f"`{ALIAS}` is the same bytes",
         f"- Publication page and the PRs it contains: {release.get('html_url') or tag}",
     ]) + "\n"
@@ -442,7 +442,7 @@ def verify(version: str, folder: Path) -> tuple[str | None, list[str]]:
     blockers = promotion_blockers(version, releases, os.environ.get("GITHUB_REF", ""))
     sha256 = None
     if not blockers:
-        patterns = [f"CVMAnalytics-windows-{tag}.zip", ALIAS]
+        patterns = [f"Analytics-windows-{tag}.zip", ALIAS]
         patterns += [f"{name}.sha256" for name in patterns]
         pw._run("gh", "release", "download", tag, "--repo", repo, "--dir", str(folder),
                 *(argument for pattern in patterns for argument in ("--pattern", pattern)))  # fmt: skip

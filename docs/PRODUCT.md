@@ -10,11 +10,11 @@ Financial market analysts in Equity, Credit, IB, and related areas, plus analyti
 
 ## Product Purpose
 
-CVM Analytics turns public CVM financial statements into a local, queryable, and auditable experience. The product exists to reduce friction between raw regulatory data and a trustworthy financial reading: find companies, inspect indicators, check statements, update the local database, and keep enough traceability to support analytical decisions.
+Analytics turns public CVM financial statements into a local, queryable, and auditable experience. The product exists to reduce friction between raw regulatory data and a trustworthy financial reading: find companies, inspect indicators, check statements, update the local database, and keep enough traceability to support analytical decisions.
 
 ## Core Product Principle: Minimalism
 
-Minimalism is a core principle of CVMAnalytics.
+Minimalism is a core principle of Analytics.
 
 In this product, minimalism does not mean fewer features or hiding important information. It means showing the right information with strong hierarchy, low friction, consistent patterns, and no unnecessary visual or textual noise.
 
