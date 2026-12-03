@@ -67,23 +67,12 @@ export function SubNav() {
 
   const tabs = subNavFor(pathname, params, activeUniverseId);
 
-  if (tabs.length === 0) {
-    return (
-      <div
-        aria-hidden="true"
-        className="h-full"
-        style={{
-          background: "var(--color-surface-1)",
-          borderBottom: "1px solid var(--color-border-subtle)",
-        }}
-      />
-    );
-  }
+  if (tabs.length === 0) return null;
 
   return (
     <nav
       aria-label="Module navigation"
-      className="flex h-full items-stretch px-4"
+      className="flex h-8 items-stretch px-4"
       style={{
         background: "var(--color-surface-1)",
         borderBottom: "1px solid var(--color-border-subtle)",

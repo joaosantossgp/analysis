@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/Button";
 
 import { BoardFigure } from "./BoardFigure";
-import { HomeStatus } from "./HomeHeader";
+import { HomeStatus } from "./HomeStatus";
 
 type Props = {
   completeness: string;

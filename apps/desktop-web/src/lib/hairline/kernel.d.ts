@@ -7,6 +7,8 @@ declare const HL: {
   inject(root: Document): void;
   /** Creates one svg element under `parent`. */
   mk(tag: string, attrs: Record<string, string>, parent: Element): SVGElement;
+  /** Overrides what the kernel read from the system: true holds every figure still. */
+  setReducedMotion(on: boolean): void;
 };
 export default HL;
 

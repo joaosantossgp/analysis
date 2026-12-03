@@ -44,7 +44,7 @@ describe("LocalDataEmptyState", () => {
 });
 
 describe("EmptyDatabaseHero", () => {
-  const hero = createElement(EmptyDatabaseHero);
+  const hero = createElement(EmptyDatabaseHero, { completeness: "—", gaps: "—" });
 
   it("leads an empty Home with one primary download", () => {
     const html = withState(S.empty, hero);

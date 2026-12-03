@@ -3,12 +3,18 @@ import { Button } from "@/components/ui/Button";
 import { useLocalDatabaseState, useOnline } from "@/lib/api/localDatabase";
 import { describeLocalDatabaseState, LOCAL_DATABASE_TONE_COLOR } from "@/lib/localDatabase/describe";
 import { openDataPanel } from "@/lib/localDatabase/panel";
+import { showsHomeHero } from "@/lib/localDatabase/runStatus";
 
-/** Slim Home notice when the local database has data but needs attention. */
+/**
+ * Slim Home notice when the local database has data and something to say: it is stale, the last
+ * update had failures, or an update is running (the first download has the full block instead).
+ */
 export function LocalDatabaseNotice() {
   const { data } = useLocalDatabaseState();
   const online = useOnline();
-  if (!data || (data.state !== "stale" && data.state !== "partial")) return null;
+  if (!data) return null;
+  const running = (data.state === "files" || data.state === "updating") && !showsHomeHero(data);
+  if (data.state !== "stale" && data.state !== "partial" && !running) return null;
 
   const d = describeLocalDatabaseState(data, { online });
   return (

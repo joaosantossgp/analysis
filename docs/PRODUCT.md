@@ -57,13 +57,18 @@ as removable.
 Home has no widgets until they are rebuilt (#750). On a database with
 statements it fills the screen with one group beside the Board figure: Open
 Companies as the single action, then Completeness and Gaps. While the local
-database has no statements, Home leads with one action, "Download CVM data",
-below a header that carries the title, Completeness and Gaps ("—" on an empty
-database). Layouts and widget configurations saved by earlier versions stay in
-local storage (`cvm:home:workspace:items:v4`, `cvm:home:workspace:config:v4`);
-nothing reads or changes them. The shell's top-bar pill carries the local
-database state, and a slim Home notice appears when it is Stale or Completed
-with failures ([database-updates.md](database-updates.md)).
+database has no statements, Home uses the same composition for the database:
+one data action (Download CVM data, View progress, Try again or Upgrade
+database), Completeness and Gaps ("—"), and a figure of its own for each state
+(empty, first download, failed download, upgrade needed). Layouts and widget
+configurations saved by earlier versions stay in local storage
+(`cvm:home:workspace:items:v4`, `cvm:home:workspace:config:v4`); nothing reads
+or changes them. The shell's top-bar pill carries the local database state, and
+a slim Home notice appears when it is Stale, Completed with failures, or
+updating a database that already has statements
+([database-updates.md](database-updates.md)). The figures animate by themselves
+and follow the system's reduced-motion setting; Settings · Figure animations
+can set them to always animate on this computer.
 
 Sectors keeps GICS analytical comparison and the distinct Macro / Country matrix.
 CVM is an alternate classification control; sector names replace the redundant

@@ -1229,7 +1229,7 @@ def main() -> None:
         dev_route, dev_geometry = dev_supervisor.load_window_state(Path(dev_state_file))
 
     main_window = webview.create_window(
-        "CVM Analytics",
+        "Analytics",
         url=url + dev_route,
         js_api=bridge,
         background_color=_BG,

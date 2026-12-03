@@ -11,7 +11,7 @@ type Props = {
 };
 
 /**
- * Full-bleed terminal shell. CSS grid: top bar (36) / sub-nav (32) /
+ * Full-bleed terminal shell. CSS grid: top bar (36) / sub-nav (32, collapses when the route has no tabs) /
  * main outlet (1fr) / status strip (24). Replaces the previous centered
  * `max-w-5xl` container in App.tsx.
  */
@@ -21,7 +21,7 @@ export function TerminalShell({ children, onOpenPalette }: Props) {
       className="grid h-full w-full"
       style={{
         gridTemplateColumns: "minmax(0, 1fr)",
-        gridTemplateRows: "36px 32px 1fr 24px",
+        gridTemplateRows: "36px auto 1fr 24px",
         gridTemplateAreas: '"top" "subnav" "main" "status"',
         background: "var(--color-surface-1)",
         color: "var(--color-text-primary)",

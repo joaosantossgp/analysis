@@ -20,13 +20,3 @@ export function HomeStatus({ completeness, gaps }: Props) {
     </span>
   );
 }
-
-/** Home's header while the download hero leads: the title and the base status. */
-export function HomeHeader({ completeness, gaps }: Props) {
-  return (
-    <header className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-      <h2 className="text-lg font-semibold" style={{ color: "var(--color-text-primary)" }}>Home</h2>
-      <HomeStatus completeness={completeness} gaps={gaps} />
-    </header>
-  );
-}

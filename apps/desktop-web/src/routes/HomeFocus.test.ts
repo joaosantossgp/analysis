@@ -77,13 +77,13 @@ describe("Home on a database with statements", () => {
 });
 
 describe("Home with an empty local database", () => {
-  it("leads with the download under the header, without the landing or layout actions", async () => {
+  it("leads with the download and the shelf figure, without a header row, the landing or layout actions", async () => {
     const { MOCK_LOCAL_DATABASE_STATES } = await import("../lib/bridge/mockLocalDatabase");
     const html = renderWith(MOCK_LOCAL_DATABASE_STATES.empty);
     expect(html).toContain("No CVM data on this computer yet");
+    expect(html).toContain('data-hairline="shelf"');
     expect(html).not.toContain("Nothing on Home yet");
-    expect(html.indexOf(">Home</h2>")).toBeGreaterThan(-1);
-    expect(html.indexOf(">Home</h2>")).toBeLessThan(html.indexOf("No CVM data on this computer yet"));
+    expect(html).not.toContain(">Home</h2>");
     for (const command of WIDGET_COMMANDS) expect(html).not.toContain(command);
   });
 

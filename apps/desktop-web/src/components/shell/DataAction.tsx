@@ -10,7 +10,7 @@ type Props = {
   online: boolean;
   /** "panel" may cancel a run; "inline" (Home, empty states) only points to progress. */
   context: "panel" | "inline";
-  size?: "xs" | "sm";
+  size?: "xs" | "sm" | "md";
   onViewProgress?: () => void;
 };
 
@@ -47,7 +47,7 @@ export function DataAction({ state, online, context, size = "sm", onViewProgress
           Cancel update
         </Button>
       ) : (
-        <Button variant="ghost" size={size} onClick={onViewProgress}>
+        <Button variant="secondary" size={size} onClick={onViewProgress}>
           View progress
         </Button>
       );

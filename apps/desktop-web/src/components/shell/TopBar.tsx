@@ -80,8 +80,6 @@ export function TopBar({ onOpenPalette }: Props) {
         className="flex items-center px-4 font-mono text-sm font-medium tracking-wider"
         style={{ borderRight: "1px solid var(--color-border-subtle)" }}
       >
-        <span style={{ color: "var(--color-id-ticker)" }}>CVM</span>
-        <span className="px-1" style={{ color: "var(--color-text-tertiary)" }}>·</span>
         <span style={{ color: "var(--color-text-primary)" }}>ANALYTICS</span>
       </div>
 

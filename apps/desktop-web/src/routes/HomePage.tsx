@@ -6,7 +6,6 @@ import { useWorkspaceStatus } from "@/lib/api/updateBase";
 import { useLocalDatabaseState } from "@/lib/api/localDatabase";
 import { EmptyDatabaseHero } from "@/components/home/EmptyDatabaseHero";
 import { HomeEmptyState } from "@/components/home/HomeEmptyState";
-import { HomeHeader } from "@/components/home/HomeHeader";
 import { showsHomeHero } from "@/lib/localDatabase/runStatus";
 import { LocalDatabaseNotice } from "@/components/home/LocalDatabaseNotice";
 
@@ -39,12 +38,14 @@ export function HomePage() {
         <StateBanner variant="browser-only" message={browserReason} />
       ) : null}
 
-      {databaseEmpty ? <HomeHeader completeness={completeness} gaps={gaps} /> : null}
-
       <LocalDatabaseNotice />
 
-      {/* The download hero leads on a database without statements; otherwise the landing fills the screen. */}
-      {databaseEmpty ? <EmptyDatabaseHero /> : <HomeEmptyState completeness={completeness} gaps={gaps} />}
+      {/* Both fill the screen with the same composition: the database block until there are statements, then the landing. */}
+      {databaseEmpty ? (
+        <EmptyDatabaseHero completeness={completeness} gaps={gaps} />
+      ) : (
+        <HomeEmptyState completeness={completeness} gaps={gaps} />
+      )}
     </section>
   );
 }
