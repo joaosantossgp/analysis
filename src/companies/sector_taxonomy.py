@@ -3,9 +3,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from src.financials.financial_tables import new_tables_enabled
-
-# companies classification columns -> company_classification view columns (migration 3, #724).
+# The companies classification columns readers name -> company_classification view columns (migration 3, #724).
 _CLASSIFICATION_VIEW_COLUMNS = {
     "gics_sector": "sector_name",
     "gics_sector_slug": "sector_slug",
@@ -18,11 +16,8 @@ _CLASSIFICATION_VIEW_COLUMNS = {
 
 
 def company_classification_sql(column: str, table_alias: str | None = "c") -> str:
-    """A ``companies`` classification column; with the dev flag on, read from the
-    ``company_classification`` view instead of the copy on ``companies`` (#724)."""
-    prefix = f"{table_alias}." if table_alias else ""
-    if not new_tables_enabled():
-        return f"{prefix}{column}"
+    """A ``companies`` classification column, read from the ``company_classification`` view (user edit
+    over the curated row, #724) instead of the copy on ``companies``."""
     key = f"{table_alias}.cd_cvm" if table_alias else "companies.cd_cvm"
     return f"(SELECT cc.{_CLASSIFICATION_VIEW_COLUMNS[column]} FROM company_classification cc WHERE cc.cd_cvm = {key})"
 
@@ -52,15 +47,9 @@ COALESCE(
 """
 
 
-def gics_sector_bucket_sql(
-    company_columns: frozenset[str],
-    *,
-    table_alias: str | None = "c",
-) -> str:
-    if "gics_sector" in company_columns or new_tables_enabled():
-        sector = company_classification_sql("gics_sector", table_alias)
-        return f"COALESCE(NULLIF(TRIM({sector}), ''), 'Sem classificacao GICS')"
-    return "'Sem classificacao GICS'"
+def gics_sector_bucket_sql(table_alias: str | None = "c") -> str:
+    sector = company_classification_sql("gics_sector", table_alias)
+    return f"COALESCE(NULLIF(TRIM({sector}), ''), 'Sem classificacao GICS')"
 
 
 def _normalize_label(raw_value: str | None) -> str | None:

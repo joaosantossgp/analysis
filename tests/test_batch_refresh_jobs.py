@@ -1,11 +1,14 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from types import SimpleNamespace
 
 from src.platform.contracts import RefreshProgressUpdate
+from src.platform.db import create_sqlite_engine
+from src.platform.settings import build_settings
 from src.refresh.batch_jobs import BatchRefreshJobManager
+from src.refresh.data_update_store import BatchRunStore
+from tests.financial_rows import seed_database
 
 
 class _StubReadService:
@@ -14,7 +17,7 @@ class _StubReadService:
 
 
 def test_batch_manager_in_memory_does_not_write_files(tmp_path: Path) -> None:
-    mgr = BatchRefreshJobManager(read_service=_StubReadService(), jobs_path=None, autostart=False)
+    mgr = BatchRefreshJobManager(read_service=_StubReadService(), autostart=False)
     res = mgr._enqueue_batch_refresh({"mode": "invalid"})
     assert res["status"] == "error"
     assert res["status_reason_code"] == "invalid_mode"
@@ -22,37 +25,24 @@ def test_batch_manager_in_memory_does_not_write_files(tmp_path: Path) -> None:
 
 
 def test_batch_manager_persists_prunes_and_marks_unfinished_interrupted(tmp_path: Path) -> None:
-    jobs_file = tmp_path / "refresh_jobs.json"
-    jobs_file.write_text(
-        json.dumps(
-            {
-                "jobs": [
-                    {
-                        "job_id": "in-flight",
-                        "state": "running",
-                        "mode": "missing",
-                        "created_at": "2026-01-01T00:00:00Z",
-                        "log_lines": ["started"],
-                    }
-                ]
-            }
-        ),
-        encoding="utf-8",
-    )
+    settings = build_settings(project_root=tmp_path)
+    seed_database(settings.paths.db_path)
+    engine = create_sqlite_engine(f"sqlite:///{settings.paths.db_path}")
+    BatchRunStore(engine).insert({"state": "running", "mode": "missing", "created_at": "2026-01-01T00:00:00Z",
+                                  "log_lines": ["started"]})
+    engine.dispose()
 
-    mgr = BatchRefreshJobManager(read_service=_StubReadService(), jobs_path=jobs_file, autostart=False)
+    mgr = BatchRefreshJobManager(settings=settings, read_service=_StubReadService(), persist_runs=True,
+                                 autostart=False)
     snap = mgr.snapshot_jobs()
     assert len(snap) == 1
     assert snap[0]["state"] == "interrupted"
     assert "closed before" in str(snap[0]["error"]).lower()
+    assert not (tmp_path / "data" / "refresh_jobs.json").exists()
 
 
 def test_batch_manager_stage_sets_companies_started_at_once(tmp_path: Path) -> None:
-    mgr = BatchRefreshJobManager(
-        read_service=_StubReadService(),
-        jobs_path=tmp_path / "jobs.json",
-        autostart=False,
-    )
+    mgr = BatchRefreshJobManager(read_service=_StubReadService(), autostart=False)
     mgr._jobs["j1"] = {
         "job_id": "j1",
         "state": "running",

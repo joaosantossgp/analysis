@@ -45,7 +45,7 @@ def get_all_companies(settings) -> list[tuple[int, str]]:
     engine = build_engine(settings)
     with engine.connect() as conn:
         rows = conn.execute(
-            text("SELECT DISTINCT CD_CVM, COMPANY_NAME FROM financial_reports ORDER BY CD_CVM")
+            text('SELECT DISTINCT "CD_CVM", "COMPANY_NAME" FROM compat_financial_reports ORDER BY "CD_CVM"')
         ).fetchall()
     return [(int(row[0]), row[1]) for row in rows]
 
@@ -55,7 +55,7 @@ def run_update(anos: list[int], dry_run: bool = False) -> None:
     startup_report = collect_startup_report(
         settings,
         require_database=True,
-        required_tables=("financial_reports",),
+        required_tables=("financial_values",),
         require_canonical_accounts=True,
     )
     if startup_report.issues:

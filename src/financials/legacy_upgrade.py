@@ -7,25 +7,26 @@ downloads again, checks the row count of every copied table, then swaps the file
 old file is kept, whole, as the rollback backup; deleting it is offered once a full data
 update has succeeded, and only the analyst does it.
 
-Behind the dev flag until the cutover (#728): callers check ``new_tables_enabled()``.
+Start-up never drops the old tables of a legacy file (``migrate_schema`` stops before the
+cutover migration, #728), so its data stays until the analyst runs this upgrade.
 """
 from __future__ import annotations
 
 import json
 import os
 import sqlite3
+import time
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
 from urllib.parse import quote
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 
 from src.companies.b3_classification import _ensure_tables as ensure_b3_classification_tables
 from src.financials.excel_mapping import copy_excel_mappings
-from src.financials.financial_tables import new_tables_enabled
-from src.financials.migrations import migrate_schema
+from src.financials.migrations import is_legacy_database, migrate_schema
 from src.platform.db import create_sqlite_engine
 from src.refresh.data_update_store import copy_ignored_from_legacy
 from src.refresh.local_database_state import job_scope
@@ -43,10 +44,6 @@ _ANALYST_WORK = (
     "company_classification_user", "company_views", "coverage_universes", "universe_companies",
     "coverage_checklists", "coverage_decision_history", "coverage_capacity_scenarios",
 )
-_EXCEL_MAPPING = (
-    "excel_mapping_presets", "excel_mapping_entries", "excel_mapping_sources",
-    "excel_mapping_company_defaults", "excel_mapping_aliases", "excel_mapping_overrides",
-)
 # Worker runtime keys move to Operations (ADR 0012): they describe the old database's worker.
 _SETTINGS_SQL = "FROM {db}.app_settings WHERE key NOT LIKE 'refresh_worker_%'"
 
@@ -55,15 +52,14 @@ class LegacyUpgradeError(RuntimeError):
     """The upgrade or the backup deletion did not happen; the message says why."""
 
 
-def is_legacy_database(conn) -> bool:
-    """Financial data is only in the old tables, so it must be downloaded again into the new ones."""
-    tables = {row[0] for row in conn.exec_driver_sql("SELECT name FROM sqlite_master WHERE type = 'table'")}
-    if "financial_reports" not in tables:
-        return False
-    old = conn.exec_driver_sql("SELECT EXISTS (SELECT 1 FROM financial_reports)").scalar()
-    new = "financial_values" in tables and conn.exec_driver_sql(
-        "SELECT EXISTS (SELECT 1 FROM financial_values)").scalar()
-    return bool(old) and not new
+class _FileInUse(RuntimeError):
+    """Another connection holds the old file; nothing moved, so the swap can be tried again."""
+
+
+# The shell reads the database every second, also during the upgrade, so a read can reopen the file right after
+# ``release``: the swap is tried again until the file is free (found in the packaged app, #728).
+SWAP_ATTEMPTS = 20
+SWAP_WAIT_SECONDS = 0.25
 
 
 def convert_legacy_database(db_path: Path, *, now: datetime | None = None,
@@ -83,8 +79,15 @@ def convert_legacy_database(db_path: Path, *, now: datetime | None = None,
         if backup.exists():
             raise FileExistsError(f"{backup.name} already exists")
         result = _build(db_path, work, converted_at=now.isoformat(), backup_name=backup.name)
-        release()
-        _swap(db_path, work, backup)
+        for attempt in range(SWAP_ATTEMPTS):
+            release()
+            try:
+                _swap(db_path, work, backup)
+                break
+            except _FileInUse:
+                if attempt == SWAP_ATTEMPTS - 1:
+                    raise
+                time.sleep(SWAP_WAIT_SECONDS)
     except Exception as exc:
         for leftover in (work, *(work.with_name(work.name + suffix) for suffix in ("-wal", "-shm", "-journal"))):
             leftover.unlink(missing_ok=True)
@@ -97,42 +100,41 @@ def convert_legacy_database(db_path: Path, *, now: datetime | None = None,
 def _build(legacy: Path, work: Path, *, converted_at: str, backup_name: str) -> dict[str, Any]:
     """The new database at ``work``: migrations, the copy, the checks, one self-contained file."""
     engine = create_sqlite_engine(f"sqlite:///file:{_uri_path(work)}?uri=true")
-    legacy_reader = create_engine(f"sqlite:///file:{_uri_path(legacy)}?mode=ro&uri=true")
     try:
         migrate_schema(engine)
-        with engine.connect() as conn, legacy_reader.connect() as source:
+        with engine.connect() as conn:
             conn.exec_driver_sql("ATTACH DATABASE ? AS legacy", (f"file:{_uri_path(legacy)}?mode=ro",))
             conn.commit()
             with conn.begin():
                 conn.exec_driver_sql("BEGIN IMMEDIATE")
                 ensure_b3_classification_tables(conn)  # created on the first B3 refresh, not by a migration
-                copied = _copy(conn, source, converted_at=converted_at)
+                copied = _copy(conn, converted_at=converted_at)
                 left = {table: rows for table in _tables(conn, "legacy")
                         if table not in copied and table != "schema_migrations"
                         and (rows := _count(conn, f"legacy.{table}"))}
+                # The backup is deletable once these companies have data again (legacy_backup_status).
+                with_statements = [row[0] for row in conn.exec_driver_sql(
+                    'SELECT DISTINCT "CD_CVM" FROM legacy.financial_reports ORDER BY 1')]
                 conn.execute(text("INSERT INTO app_settings (key, value, updated_at) VALUES (:key, :value, :at)"), {
                     "key": BACKUP_SETTING, "at": converted_at, "value": json.dumps({
                         "file": backup_name, "converted_at": converted_at, "copied": copied,
-                        "left_in_backup": left, "deleted_at": None})})
+                        "left_in_backup": left, "companies_with_statements": with_statements,
+                        "deleted_at": None})})
     finally:
-        legacy_reader.dispose()
         engine.dispose()
     _single_file(work)
     return {"converted_at": converted_at, "copied": copied, "left_in_backup": left}
 
 
-def _copy(conn, source, *, converted_at: str) -> dict[str, int]:
+def _copy(conn, *, converted_at: str) -> dict[str, int]:
     """Copy into ``main`` from the attached ``legacy``; row counts per table, each checked against the old one."""
     conn.exec_driver_sql("PRAGMA defer_foreign_keys = ON")  # parents and children land in one transaction
     present = set(_tables(conn, "legacy"))
-    overrides = conn.exec_driver_sql("PRAGMA main.table_info(excel_mapping_overrides)")
-    cutover_mapping = "cd_cvm" in {row[1] for row in overrides}
-    same_columns = (*_REFERENCE_AND_MARKET, *_ANALYST_WORK, *(() if cutover_mapping else _EXCEL_MAPPING))
-    tables = [table for table in same_columns if table in present]
+    tables = [table for table in (*_REFERENCE_AND_MARKET, *_ANALYST_WORK) if table in present]
     for table in tables:
         _copy_table(conn, table)
-    if cutover_mapping:  # the ADR 0012 mapping tables (#728): overrides keyed by cd_cvm, period split
-        tables += list(copy_excel_mappings(source, conn))
+    # The Excel mapping tables take the ADR 0012 shape: overrides keyed by cd_cvm, period split (#728).
+    tables += list(copy_excel_mappings(conn, "legacy.{}"))
     copied = {table: _count(conn, f"main.{table}") for table in tables}
     expected = {table: _count(conn, f"legacy.{table}") if table in present else 0 for table in tables}
 
@@ -140,11 +142,7 @@ def _copy(conn, source, *, converted_at: str) -> dict[str, int]:
                          f"{_SETTINGS_SQL.format(db='legacy')}")
     copied["app_settings"] = _count(conn, "main.app_settings")
     expected["app_settings"] = conn.exec_driver_sql(f"SELECT COUNT(*) {_SETTINGS_SQL.format(db='legacy')}").scalar()
-    if "company_refresh_status" in present:
-        copy_ignored_from_legacy(conn, converted_at=converted_at)
-        expected["ignored_companies"] = _count(conn, "legacy.company_refresh_status", "ignored = 1")
-    else:
-        expected["ignored_companies"] = 0
+    expected["ignored_companies"] = copy_ignored_from_legacy(conn, converted_at=converted_at)
     copied["ignored_companies"] = _count(conn, "main.company_data_status", "ignored = 1")
 
     mismatches = [f"{table}: {expected[table]} rows in the old database, {rows} in the new one"
@@ -171,7 +169,11 @@ def _copy_table(conn, table: str) -> None:
 def _swap(legacy: Path, work: Path, backup: Path) -> None:
     """The old file becomes the backup and the new one takes its place; undone if the second rename fails."""
     _single_file(legacy)  # fails while another connection holds the file, before anything moved
-    os.replace(legacy, backup)
+    try:
+        os.replace(legacy, backup)
+    except PermissionError as exc:  # Windows: a read opened the file after the check; nothing moved
+        raise _FileInUse(f"{legacy.name} is still in use (another CVMAnalytics window or tool); "
+                         "close it and retry") from exc
     try:
         os.replace(work, legacy)
     except Exception as exc:
@@ -187,17 +189,17 @@ def _single_file(path: Path) -> None:
     """Fold the WAL into the file (rows unchanged), so a rename moves the whole database."""
     in_use = f"{path.name} is still in use (another CVMAnalytics window or tool); close it and retry"
     try:
-        with closing(sqlite3.connect(str(path), timeout=5)) as conn:
+        with closing(sqlite3.connect(str(path), timeout=1)) as conn:
             mode = conn.execute("PRAGMA journal_mode = DELETE").fetchone()[0]
     except sqlite3.OperationalError as exc:  # "database is locked": another connection holds it
-        raise RuntimeError(in_use) from exc
+        raise _FileInUse(in_use) from exc
     if mode != "delete" or any(Path(f"{path}{suffix}").exists() for suffix in ("-wal", "-shm")):
-        raise RuntimeError(in_use)
+        raise _FileInUse(in_use)
 
 
 def upgrade_state(engine, db_path: Path, jobs: Iterable[dict[str, Any]]) -> dict[str, Any]:
-    """The ``upgrade`` field of the local database state; nothing to upgrade without the dev flag."""
-    if not new_tables_enabled() or not Path(db_path).exists():
+    """The ``upgrade`` field of the local database state."""
+    if not Path(db_path).exists():
         return {"required": False, "backup": None}
     with engine.connect() as conn:
         return {"required": is_legacy_database(conn), "backup": legacy_backup_status(conn, db_path, jobs)}
@@ -206,8 +208,10 @@ def upgrade_state(engine, db_path: Path, jobs: Iterable[dict[str, Any]]) -> dict
 def legacy_backup_status(conn, db_path: Path, jobs: Iterable[dict[str, Any]]) -> dict[str, Any] | None:
     """The kept backup of an upgrade, or None when there is none (never upgraded, or deleted).
 
-    ``jobs`` are the batch runs the local database state reads; the backup is deletable once a full
-    data update finished with success after the conversion.
+    ``jobs`` are the batch runs the local database state reads. The backup is deletable once a data update
+    finished after the conversion and every company with statements in the old file has data again: a
+    ``partial`` run counts then, since a company without supported statements fails every run and has
+    nothing in the backup either (found in the packaged validation, #728).
     """
     marker = _marker(conn)
     if marker is None or marker.get("deleted_at"):
@@ -215,18 +219,24 @@ def legacy_backup_status(conn, db_path: Path, jobs: Iterable[dict[str, Any]]) ->
     path = Path(db_path).with_name(marker["file"])
     exists = path.is_file()
     converted = _parse(marker["converted_at"])
-    succeeded = any(
-        job_scope(job) == "data_update" and job.get("state") == "success"
-        and (finished := _parse(job.get("finished_at"))) is not None and finished > converted
+    companies = marker.get("companies_with_statements")
+    finished_states = {"success"} if companies is None else {"success", "partial"}  # an older marker: success only
+    finished = any(
+        job_scope(job) == "data_update" and job.get("state") in finished_states
+        and (at := _parse(job.get("finished_at"))) is not None and at > converted
         for job in jobs
     )
+    missing = conn.execute(text(
+        "SELECT COUNT(*) FROM json_each(:ids) AS old "
+        "WHERE NOT EXISTS (SELECT 1 FROM financial_values AS v WHERE v.cd_cvm = old.value)"),
+        {"ids": json.dumps(companies or [])}).scalar() if finished else None
     return {"path": str(path), "exists": exists, "bytes": path.stat().st_size if exists else None,
-            "converted_at": marker["converted_at"], "deletable": exists and succeeded}
+            "converted_at": marker["converted_at"], "deletable": exists and finished and not missing}
 
 
 def delete_legacy_backup(engine, db_path: Path, jobs: Iterable[dict[str, Any]], *,
                          now: datetime | None = None) -> dict[str, str]:
-    """Delete the kept backup (the analyst's action); refused until a full data update succeeds."""
+    """Delete the kept backup (the analyst's action); refused until a data update brings its companies back."""
     with engine.connect() as conn:
         status = legacy_backup_status(conn, db_path, jobs)
     if status is None:
@@ -234,7 +244,8 @@ def delete_legacy_backup(engine, db_path: Path, jobs: Iterable[dict[str, Any]], 
     if not status["exists"]:
         raise LegacyUpgradeError(f"The backup file is missing: {status['path']}")
     if not status["deletable"]:
-        raise LegacyUpgradeError("The old database is kept until a full data update succeeds.")
+        raise LegacyUpgradeError("The old database is kept until a data update brings back every company "
+                                 "it holds.")
     Path(status["path"]).unlink()
     deleted_at = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(microsecond=0).isoformat()
     with engine.begin() as conn:

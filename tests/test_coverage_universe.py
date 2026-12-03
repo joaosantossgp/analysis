@@ -6,6 +6,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import create_engine, text
 
+from tests.financial_rows import classification_view_over_companies
+
 from src.platform.settings import build_settings
 from src.companies.coverage import CoverageUniverseService, ensure_coverage_tables_for_connection
 
@@ -65,7 +67,8 @@ def test_engine(tmp_path):
                 """
             )
         )
-        
+        classification_view_over_companies(conn)  # GICS labels given on companies (readers use the view, #728)
+
         # Create mock company_universe table for market cap joining
         conn.execute(
             text(

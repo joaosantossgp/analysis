@@ -55,8 +55,6 @@ from src.platform.contracts import (
 from src.refresh.jobs import (
     REFRESH_STAGE_ORDER,
     REFRESH_STAGE_WEIGHTS,
-    RefreshJobRepository,
-    ensure_refresh_runtime_tables_for_connection,
 )
 from src.refresh.service import HeadlessRefreshService
 from src.financials.statement_summary import build_general_summary_blocks

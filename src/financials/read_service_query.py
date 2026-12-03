@@ -66,11 +66,8 @@ from src.platform.contracts import (
 from src.refresh.jobs import (
     REFRESH_STAGE_ORDER,
     REFRESH_STAGE_WEIGHTS,
-    RefreshJobRepository,
-    ensure_refresh_runtime_tables_for_connection,
     open_job_repository,
 )
-from src.refresh.data_update_store import refresh_status_table
 from src.refresh.service import HeadlessRefreshService
 from src.financials.statement_summary import build_general_summary_blocks
 from src.platform.db import build_engine
@@ -334,7 +331,7 @@ class ReadServiceQueryMixin:
 
     def _get_company_financial_refresh_record(self, cd_cvm: int) -> dict[str, Any]:
         inspector = inspect(self.engine)
-        status_table = refresh_status_table()
+        status_table = "compat_company_refresh_status"
         if not inspector.has_table(status_table):
             return {}
 
@@ -952,7 +949,7 @@ class ReadServiceQueryMixin:
                 import pandas as _pd  # noqa: PLC0415
                 failed_df = _pd.read_sql(
                     _sa_text(
-                        f"SELECT cd_cvm FROM {refresh_status_table()} "
+                        "SELECT cd_cvm FROM compat_company_refresh_status "
                         "WHERE last_status IN ('error', 'failed', 'dispatch_failed')"
                     ),
                     self.query_layer.engine,

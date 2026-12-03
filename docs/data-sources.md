@@ -65,8 +65,10 @@ Verified implementation:
   database rows stay as they were.
 - `src/refresh/service.py` plans company/year work, runs the scraper, syncs
   refresh status, and persists refresh logs.
-- `src/financials/database.py` stores long-form rows in `financial_reports`,
-  QA events in `qa_logs`, and company metadata in `companies`.
+- `src/financials/database.py` stores each company import in the
+  [ADR 0012](decisions/0012-financial-database-redesign.md) tables
+  (`src/financials/financial_tables.py`: values, source observations, QA events)
+  and company metadata in `companies`.
 - `src/financials/read_service.py` is the read-side source of truth for desktop
   and API consumers.
 
@@ -109,55 +111,63 @@ scale keeps the raw observation but makes the analytical value unavailable.
 DRE `3.99` per-share accounts use reported durations and BRL/share for REAL
 filings; annual EPS is neither subtracted nor reconciled by quarterly summation.
 
-The additive persistence contract is:
+The persistence contract ([ADR 0012](decisions/0012-financial-database-redesign.md),
+the only financial schema since #728):
 
-- `financial_source_observations`: company-scoped observations, original value
-  text, filing version, source file, account identity, duration, currency/scale,
-  normalized unit and import timestamp. These are retained across refreshes;
-  the entire annual CVM corpus is not duplicated in the company database.
-- `financial_value_lineage`: analytical cell status, unit, formula and source
-  observation IDs, replaced only for explicitly imported statement-years.
-- `qa_logs.REPORT_YEAR` and `DETAILS_JSON`: account/period, source observation
-  IDs (`source_ids`), missing inputs, expected/actual/difference where
-  applicable, units and action. QA reads resolve the IDs from
-  `financial_source_observations` into `source_inputs`; an ID with no stored
-  observation is returned as `evidence_status: missing`. Events written before
-  #583 embed full `source_inputs` and are read as they are until the company is
-  refreshed. Existing scalar QA columns remain compatible with older readers.
-- [ADR 0012](decisions/0012-financial-database-redesign.md) tables
-  (`source_files`, `accounts`, `source_observations`, `financial_values`,
-  `financial_value_inputs`, `qa_events`, `qa_event_periods`, `qa_event_inputs`,
-  `data_update_runs`): written and read behind a dev flag (#723, #724). Schema
-  migration 2 creates them in every database; the import fills them in the same
-  transaction only when `CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES=1` is set in a
-  source run, never in the packaged app
-  ([Python dev flags](dev-runtime-and-data-paths.md#python-dev-flags)). With the
-  flag, the import also stores the published CNPJ in `companies.cnpj` when it is
-  empty (observations do not keep it), and reads use these tables: migration 3
-  adds the view `compat_financial_reports` (`financial_values` in the shape of
-  `financial_reports`) and `company_classification` (GICS from
+- `source_files`: one row per CVM CSV member imported, with its ZIP name, source
+  URL, ZIP SHA-256 and size, and the download time when this process downloaded
+  the ZIP (otherwise the import time, flagged `downloaded_at_is_import_time`).
+- `source_observations`: one published CSV row for one company (append only, by
+  content hash): account (`accounts`), consolidated/individual basis, filing
+  version, reference and period dates, the value text exactly as published, the
+  parsed value, currency, scale and group. The company's CNPJ and type are not
+  stored per observation: they come from `companies` (the import stores the
+  published CNPJ in `companies.cnpj` when it is empty and refuses one that
+  differs). The entire annual CVM corpus is not duplicated in the database.
+- `financial_values`: one analytical cell per company, basis, statement, fiscal
+  year, period and line, with its value, unit, `status` (`reported`,
+  `calculated`, `unavailable`), formula and source observation; the inputs of
+  calculated and unavailable cells are `financial_value_inputs`. Unavailable
+  cells hold no value (never zero). Replaced only for explicitly imported
+  statement-years.
+- `qa_events` (one event per problem), `qa_event_periods` (the periods it applies
+  to, with the missing input) and `qa_event_inputs` (its source observations, in
+  order): account, period, units, expected/actual/difference where applicable.
+  QA reads rebuild the event payloads and resolve the observations into
+  `source_inputs`; an input with no stored observation is returned as
+  `evidence_status: missing`.
+- Reads keep their contracts through views (migration 3): `compat_financial_reports`
+  presents `financial_values` in the statement columns readers name (`1Q25`/`2024`
+  labels, `QA_CONFLICT` for unavailable cells), and `company_classification`
+  gives each company's GICS path (the analyst's edit over the curated row, from
   `gics_sub_industries`, which the curated classification sync loads from
-  `data/reference/gics_structure.csv`). Only companies imported with the flag on
-  have rows in them. `scripts/diagnostics/compare_financial_tables.py` checks
-  the tables against the ones above; `compare_financial_reads.py` checks every
-  public read and company workbook with the flag off and on. With the same
-  flag, data update state (operations class) lives in `data_update_runs`,
+  `data/reference/gics_structure.csv`).
+- Data update state (operations class) lives in `data_update_runs`,
   `data_update_jobs`, `data_update_run_log` and `company_data_status`
-  (migration 4, #726), and an import that rolls back leaves one `error` run.
+  (migration 4, #726), read through the views `compat_refresh_jobs` and
+  `compat_company_refresh_status`; an import that rolls back leaves one `error`
+  run.
 
-All three are written with the financial rows in one transaction. Failed writes
-roll back; repeated imports preserve source identity and other years' QA.
+Values, observations and QA of an import are written in one transaction. Failed
+writes roll back; repeated imports preserve source identity and other years' QA.
 Source import timestamps describe local ingestion, not a claimed download time.
-Previously imported databases have unknown or partial evidence until an explicit
-refresh. Normal reads do not repair data or download filings.
+Normal reads do not repair data or download filings.
+
+A database whose financial data is only in the tables of earlier versions
+(`financial_reports`, `qa_logs`, `financial_source_observations`,
+`financial_value_lineage`) is a legacy database: its data is never read or
+converted. Start-up keeps it whole (the cutover migration is held back) and the app
+states that the data must be downloaded again; the analyst's upgrade copies the
+analyst work into a new database and keeps the old file as a backup
+([ADR 0012 upgrade path](decisions/0012-financial-database-redesign.md#upgrade-path)).
 
 The financial marts (class Mart in ADR 0012: calculated, always rebuildable) are
-rebuilt from the statement rows as the last step of every data update, and
-record their source table. Each company import marks them stale in the
+rebuilt from `financial_values` (through `compat_financial_reports`) as the last
+step of every data update, and record their source table. Each company import marks them stale in the
 transaction that writes its rows; a failed rebuild is recorded as `failed` with its error in
 `financial_mart_builds` and in the update log. Reads use a mart only when its
-last build succeeded from the source they read (#724); otherwise they read the
-raw tables, as before. A successful
+last build succeeded from the source they read (#724; a build recorded before #728
+from `financial_reports` is not used); otherwise they read the raw tables. A successful
 refresh and complete statement-package coverage do not certify financial QA.
 
 The statement screen exposes QA even when all analytical cells are excluded.

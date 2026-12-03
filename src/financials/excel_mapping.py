@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import inspect, text
+from sqlalchemy import text
 
 from src.financials.financial_tables import label_year, period_code
 
@@ -184,157 +184,33 @@ class MappingValidationIssue:
         }
 
 
-def ensure_excel_mapping_tables_for_connection(conn: Any) -> None:
-    conn.execute(
-        text(
-            """
-            CREATE TABLE IF NOT EXISTS excel_mapping_presets (
-                preset_id TEXT PRIMARY KEY,
-                name TEXT NOT NULL,
-                description TEXT,
-                origin TEXT NOT NULL,
-                default_mapping_version TEXT NOT NULL,
-                sector_tags TEXT NOT NULL DEFAULT '[]',
-                notes TEXT,
-                validation_status TEXT,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            )
-            """
-        )
-    )
-    conn.execute(
-        text(
-            """
-            CREATE TABLE IF NOT EXISTS excel_mapping_entries (
-                preset_id TEXT NOT NULL,
-                target_id TEXT NOT NULL,
-                target_label TEXT NOT NULL,
-                group_name TEXT NOT NULL,
-                statement_type TEXT NOT NULL,
-                display_order INTEGER NOT NULL,
-                indent_level INTEGER NOT NULL DEFAULT 0,
-                required INTEGER NOT NULL DEFAULT 0,
-                operation TEXT NOT NULL,
-                is_subtotal INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY (preset_id, target_id)
-            )
-            """
-        )
-    )
-    conn.execute(
-        text(
-            """
-            CREATE TABLE IF NOT EXISTS excel_mapping_sources (
-                preset_id TEXT NOT NULL,
-                target_id TEXT NOT NULL,
-                position INTEGER NOT NULL,
-                statement_type TEXT NOT NULL,
-                line_id_base TEXT NOT NULL,
-                cd_conta TEXT,
-                label_snapshot TEXT,
-                sign INTEGER NOT NULL DEFAULT 1,
-                PRIMARY KEY (preset_id, target_id, position)
-            )
-            """
-        )
-    )
-    conn.execute(
-        text(
-            """
-            CREATE TABLE IF NOT EXISTS excel_mapping_company_defaults (
-                cd_cvm INTEGER PRIMARY KEY,
-                preset_id TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            )
-            """
-        )
-    )
-    conn.execute(
-        text(
-            """
-            CREATE INDEX IF NOT EXISTS idx_excel_mapping_presets_name
-            ON excel_mapping_presets(name)
-            """
-        )
-    )
-    conn.execute(
-        text(
-            """
-            CREATE INDEX IF NOT EXISTS idx_excel_mapping_sources_line
-            ON excel_mapping_sources(statement_type, line_id_base)
-            """
-        )
-    )
-    conn.execute(
-        text(
-            """
-            CREATE TABLE IF NOT EXISTS excel_mapping_overrides (
-                company_id INTEGER NOT NULL,
-                target_id TEXT NOT NULL,
-                period_label TEXT NOT NULL,
-                source_code TEXT NOT NULL,
-                source_desc TEXT,
-                sign INTEGER NOT NULL DEFAULT 1,
-                updated_at TEXT NOT NULL,
-                PRIMARY KEY (company_id, target_id, period_label)
-            )
-            """
-        )
-    )
-    conn.execute(
-        text(
-            """
-            CREATE TABLE IF NOT EXISTS excel_mapping_aliases (
-                target_id TEXT NOT NULL,
-                normalized_phrase TEXT NOT NULL,
-                match_type TEXT NOT NULL,
-                scope TEXT NOT NULL DEFAULT 'global',
-                PRIMARY KEY (target_id, normalized_phrase)
-            )
-            """
-        )
-    )
-    conn.execute(
-        text(
-            """
-            CREATE INDEX IF NOT EXISTS idx_excel_mapping_overrides_company
-            ON excel_mapping_overrides(company_id)
-            """
-        )
-    )
-    conn.execute(
-        text(
-            """
-            CREATE INDEX IF NOT EXISTS idx_excel_mapping_aliases_target
-            ON excel_mapping_aliases(target_id)
-            """
-        )
-    )
-
-
 # Tables whose columns ADR 0012 keeps; overrides change (cd_cvm, period split).
 _SAME_COLUMNS = ("excel_mapping_presets", "excel_mapping_entries", "excel_mapping_sources",
                  "excel_mapping_company_defaults", "excel_mapping_aliases")
+EXCEL_MAPPING_TABLES = (*_SAME_COLUMNS, "excel_mapping_overrides")
 
 
-def copy_excel_mappings(legacy: Any, target: Any) -> dict[str, int]:
-    """Copy every Excel mapping row of a current database into the ADR 0012 tables; rows copied per table.
+def copy_excel_mappings(conn: Any, source: str) -> dict[str, int]:
+    """Copy every row of the old Excel mapping tables into the ADR 0012 tables of ``main``; rows per table.
 
-    The upgrade (#727) calls it. The target tables (STRICT, declared keys, overrides keyed by ``cd_cvm``
-    with the period label split, a null year and period for GLOBAL) are the SQL in
-    ``tests/test_excel_mapping_upgrade.py``, which the cutover migration (#728) creates.
+    ``source`` names the old tables on ``conn``: ``"legacy.{}"`` (the upgrade's attached legacy database,
+    #727) or ``"old_{}"`` (the tables the cutover migration renamed, #728). Old overrides are keyed by
+    ``company_id`` and a period label; the new ones by ``cd_cvm``, ``fiscal_year`` and ``period`` (both null
+    for GLOBAL: every period).
 
-    ``legacy`` and ``target`` are connections; ``target`` is in a transaction its caller rolls back on error.
-    Raises ValueError, before anything commits, for a row the new tables cannot hold: an override period
-    label that is neither ``GLOBAL`` nor a period label, or a row the declared keys reject (a company not
-    in ``target``'s ``companies``, a source without its entry, a default naming a missing preset).
+    ``conn`` is in a transaction its caller rolls back on error. Raises ValueError, before anything commits,
+    for a row the new tables cannot hold: an override period label that is neither ``GLOBAL`` nor a period
+    label, or a row the declared keys reject (a company not in ``companies``, a source without its entry, a
+    default naming a missing preset).
     """
-    present = set(inspect(legacy).get_table_names())
-    target.exec_driver_sql("PRAGMA defer_foreign_keys = ON")  # check every key once, below
+    conn.exec_driver_sql("PRAGMA defer_foreign_keys = ON")  # check every key once, below
     counts = {}
-    for table in (*_SAME_COLUMNS, "excel_mapping_overrides"):
-        rows = [dict(row) for row in legacy.execute(text(f"SELECT * FROM {table}")).mappings()] if table in present else []
+    for table in EXCEL_MAPPING_TABLES:
+        old = source.format(table)
+        schema, _, name = old.rpartition(".")
+        present = conn.exec_driver_sql(f"SELECT 1 FROM {schema or 'main'}.sqlite_master "
+                                       "WHERE type = 'table' AND name = ?", (name,)).first()
+        rows = [dict(row) for row in conn.execute(text(f"SELECT * FROM {old}")).mappings()] if present else []
         if table == "excel_mapping_overrides":
             for row in rows:
                 label = row.pop("period_label")
@@ -346,10 +222,10 @@ def copy_excel_mappings(legacy: Any, target: Any) -> dict[str, int]:
                     row["fiscal_year"], row["period"] = label_year(label), period_code(label)
         if rows:
             columns = list(rows[0])
-            target.execute(text(f"INSERT INTO {table} ({', '.join(columns)}) "
-                                f"VALUES ({', '.join(':' + column for column in columns)})"), rows)
+            conn.execute(text(f"INSERT INTO main.{table} ({', '.join(columns)}) "
+                              f"VALUES ({', '.join(':' + column for column in columns)})"), rows)
         counts[table] = len(rows)
-    violations = [row for table in counts for row in target.exec_driver_sql(f"PRAGMA foreign_key_check({table})")]
+    violations = [row for table in counts for row in conn.exec_driver_sql(f"PRAGMA main.foreign_key_check({table})")]
     if violations:
         raise ValueError("rows the declared keys reject (table, rowid, parent): "
                          + ", ".join(f"{table} {rowid} -> {parent}" for table, rowid, parent, _ in violations[:20]))
@@ -385,7 +261,6 @@ class ExcelMappingRepository:
 
     def list_presets(self, *, company_default_preset_id: str | None = None) -> list[dict[str, Any]]:
         with self.engine.begin() as conn:
-            ensure_excel_mapping_tables_for_connection(conn)
             rows = conn.execute(
                 text(
                     """
@@ -425,7 +300,6 @@ class ExcelMappingRepository:
         if preset_id == SYSTEM_DEFAULT_PRESET_ID:
             return None
         with self.engine.begin() as conn:
-            ensure_excel_mapping_tables_for_connection(conn)
             preset = conn.execute(
                 text(
                     """
@@ -531,7 +405,6 @@ class ExcelMappingRepository:
             entries=tuple(sorted(mapping.entries, key=lambda entry: entry.display_order)),
         )
         with self.engine.begin() as conn:
-            ensure_excel_mapping_tables_for_connection(conn)
             conn.execute(
                 text("DELETE FROM excel_mapping_sources WHERE preset_id = :preset_id"),
                 {"preset_id": preset_id},
@@ -636,7 +509,6 @@ class ExcelMappingRepository:
 
     def get_company_default_preset_id(self, cd_cvm: int) -> str | None:
         with self.engine.begin() as conn:
-            ensure_excel_mapping_tables_for_connection(conn)
             row = conn.execute(
                 text(
                     """
@@ -652,7 +524,6 @@ class ExcelMappingRepository:
     def set_company_default_preset(self, cd_cvm: int, preset_id: str) -> None:
         now = utc_now_iso()
         with self.engine.begin() as conn:
-            ensure_excel_mapping_tables_for_connection(conn)
             conn.execute(
                 text(
                     """

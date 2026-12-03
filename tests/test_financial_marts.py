@@ -13,6 +13,7 @@ from src.financials.marts import (
     rebuild_financial_marts,
 )
 from src.financials.query_layer import CVMQueryLayer
+from tests.financial_rows import insert_financial_rows
 
 
 def _seed_financial_db(tmp_path: Path):
@@ -88,31 +89,22 @@ def _seed_financial_db(tmp_path: Path):
                 "value": 999.0,
             }
         )
-        conn.execute(
-            text("""
-                INSERT INTO financial_reports (
-                    "COMPANY_NAME", "CD_CVM", "COMPANY_TYPE", "STATEMENT_TYPE",
-                    "REPORT_YEAR", "PERIOD_LABEL", "LINE_ID_BASE", "CD_CONTA",
-                    "DS_CONTA", "STANDARD_NAME", "QA_CONFLICT", "VL_CONTA"
-                )
-                VALUES (
-                    :company, :cd_cvm, 'comercial', :stmt, :year, :period,
-                    :line_id, :cd_conta, :ds_conta, :standard_name,
-                    :qa_conflict, :value
-                )
-            """),
-            rows,
-        )
+        insert_financial_rows(conn, [
+            dict(COMPANY_NAME=row["company"], CD_CVM=row["cd_cvm"], STATEMENT_TYPE=row["stmt"],
+                 REPORT_YEAR=row["year"], PERIOD_LABEL=row["period"], LINE_ID_BASE=row["line_id"],
+                 CD_CONTA=row["cd_conta"], DS_CONTA=row["ds_conta"], STANDARD_NAME=row["standard_name"],
+                 QA_CONFLICT=row["qa_conflict"], VL_CONTA=row["value"])
+            for row in rows])
     return engine
 
 
 def test_financial_marts_rebuild_is_idempotent_and_preserves_source_rows(tmp_path):
     engine = _seed_financial_db(tmp_path)
     with engine.begin() as conn:
-        source_count_before = conn.execute(text("SELECT COUNT(*) FROM financial_reports")).scalar()
+        source_count_before = conn.execute(text("SELECT COUNT(*) FROM compat_financial_reports")).scalar()
         first = rebuild_financial_marts(conn)
         second = rebuild_financial_marts(conn)
-        source_count_after = conn.execute(text("SELECT COUNT(*) FROM financial_reports")).scalar()
+        source_count_after = conn.execute(text("SELECT COUNT(*) FROM compat_financial_reports")).scalar()
 
         assert source_count_before == source_count_after == 15
         # 2025, 1Q26 and 2Q26, whose only cell is unavailable: raw reads list it too (#724).

@@ -67,7 +67,7 @@ def test_build_statement_preserves_standalone_quarters_and_lineage() -> None:
     assert events == []
 
 
-def test_cvm_database_connect_pragmas_and_bulk_insert_roundtrip(tmp_path: Path) -> None:
+def test_cvm_database_connect_pragmas(tmp_path: Path) -> None:
     db_path = tmp_path / "perf_test.db"
     db = CVMDatabase(str(db_path))
     try:
@@ -78,52 +78,5 @@ def test_cvm_database_connect_pragmas_and_bulk_insert_roundtrip(tmp_path: Path) 
             assert int(busy) >= 5000
             assert int(sync) == 1  # NORMAL; OFF risks corruption on power loss (#716)
             assert int(temp_store) == 2
-
-        df = pd.DataFrame(
-            [
-                {
-                    "COMPANY_NAME": "TEST CO",
-                    "CD_CVM": 9512,
-                    "COMPANY_TYPE": "comercial",
-                    "STATEMENT_TYPE": "DRE",
-                    "REPORT_YEAR": 2024,
-                    "PERIOD_LABEL": "2024",
-                    "LINE_ID_BASE": "3.01",
-                    "CD_CONTA": "3.01",
-                    "DS_CONTA": "Receita",
-                    "STANDARD_NAME": "Receita Liquida",
-                    "QA_CONFLICT": False,
-                    "VL_CONTA": 1234.5,
-                },
-                {
-                    "COMPANY_NAME": "TEST CO",
-                    "CD_CVM": 9512,
-                    "COMPANY_TYPE": "comercial",
-                    "STATEMENT_TYPE": "DRE",
-                    "REPORT_YEAR": 2024,
-                    "PERIOD_LABEL": "1Q24",
-                    "LINE_ID_BASE": "3.01",
-                    "CD_CONTA": "3.01",
-                    "DS_CONTA": "Receita",
-                    "STANDARD_NAME": None,
-                    "QA_CONFLICT": True,
-                    "VL_CONTA": float("nan"),
-                },
-            ]
-        )
-        with db._engine.begin() as conn:
-            db._to_sql_with_retry("financial_reports", df, conn)
-
-        with db._engine.connect() as conn:
-            rows = conn.execute(
-                text(
-                    'SELECT "PERIOD_LABEL", "VL_CONTA", "QA_CONFLICT", "STANDARD_NAME" '
-                    'FROM financial_reports ORDER BY "PERIOD_LABEL"'
-                )
-            ).fetchall()
-        assert rows == [
-            ("1Q24", None, 1, None),
-            ("2024", 1234.5, 0, "Receita Liquida"),
-        ]
     finally:
         db._engine.dispose()

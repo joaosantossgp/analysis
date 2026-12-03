@@ -19,7 +19,7 @@ preferences and maintenance only and is never a required step to see data.
 | Companies directory | Row status (Downloading, Queued, Failed) and the run phase during a data update |
 | Company pages | "Update company" (one company); "Download now" when the company waits in a running data update; "Update market prices (external)" |
 | `/settings/cvm_financials` | CVM statements row: History range (its Settings) and the Data completeness table |
-| `/settings/storage` | Storage row: Rebuild database; Old database backup (upgrade, dev flag) |
+| `/settings/storage` | Storage row: Rebuild database; Old database backup (after an upgrade) |
 | `/settings` | Data sources: B3 sectors, market caps (Yahoo Finance, unofficial), ANEEL distribution, ONS system data, energy macro, CCEE plant files (manual import) |
 
 Every label and behavior of the action comes from one component,
@@ -39,13 +39,13 @@ writes):
 | Field | Meaning |
 |---|---|
 | `state` | `empty`, `files`, `updating`, `current`, `stale`, `partial`, `failed` (`unknown` when local files cannot be read) |
-| `has_statements` | Whether `financial_reports` has any row (cheap existence check) |
+| `has_statements` | Whether `financial_values` has any row (cheap existence check, through `compat_financial_reports`) |
 | `last_full_update_at` | Finish time of the last successful or partial data update covering all active companies |
 | `stale_reason` | `{label, due}` of the latest CVM deadline passed since then; label null when no full data update was ever recorded |
 | `run` | Active run: scope, phase (`starting`, `files`, `companies`, `finalizing`), file and company counts, pace-based ETA (time since the company phase began ÷ companies processed × companies left), company ids, current company |
 | `last_run` | Last finished data update or retry, with failures and error |
 | `failures` | Companies whose last refresh failed, with company name and error |
-| `upgrade` | `{required, backup}`: a legacy database waiting for its [upgrade](#upgrade), and the old file an upgrade kept (`path`, `exists`, `bytes`, `converted_at`, `deletable`); `{required: false, backup: null}` without the dev flag |
+| `upgrade` | `{required, backup}`: a legacy database waiting for its [upgrade](#upgrade), and the old file an upgrade kept (`path`, `exists`, `bytes`, `converted_at`, `deletable`); `{required: false, backup: null}` when neither applies |
 
 **Stale** follows the CVM filing calendar: ITR deadlines on May 15, Aug 14 and
 Nov 14, DFP on Mar 31. Company updates and retries never move
@@ -83,9 +83,11 @@ launch or when the database is Stale.
 ### Concurrency and job store
 
 A data update and a company update may run in the same process; one writer per
-yearly CVM ZIP prevents conflicting downloads. `refresh_jobs.json` keeps the 50
-most recent finished jobs and writes progress at most every 2 seconds; readers
-never rewrite it.
+yearly CVM ZIP prevents conflicting downloads. The desktop job manager saves each
+run to `data_update_runs` and `data_update_run_log` (#726), writing progress at
+most every 2 seconds, and loads the active runs plus the latest finished ones (50
+in all); readers never rewrite them. A company update is a `company` run with one
+`data_update_jobs` row (the worker queue).
 
 ## Company updates
 
@@ -102,16 +104,31 @@ lock (see [dev-runtime-and-data-paths.md](dev-runtime-and-data-paths.md)).
 
 ## Upgrade
 
-Behind the dev flag `CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES` until the cutover
-(#728); design in [ADR 0012](decisions/0012-financial-database-redesign.md)
-(#727 note). A legacy database has its financial data only in the old tables.
-The app states it (pill "UPGRADE NEEDED", Home, Settings -> Storage) and starts
-nothing; no data update runs on it. `upgrade_legacy_database` converts the
-analyst's work into a new database file, verifies the row count of every copied
-table, and swaps the files; the old file stays beside it as
+Design in [ADR 0012](decisions/0012-financial-database-redesign.md) (#727 and
+#728 notes). A legacy database has its financial data only in the tables of
+earlier versions (`financial_reports` and the others the cutover drops); every
+database of v0.31.x and earlier that holds statements is one. Start-up keeps it
+whole: it applies the additive migrations (up to version 4) and holds back the
+cutover migration, which would drop those tables. While it is open:
+
+- the app states it (pill "UPGRADE NEEDED", Home, Settings -> Storage) and the
+  shared data action becomes "Upgrade database" (local only, so offline too);
+- financial screens read the new tables, so they show the empty-database state,
+  never the old data; the company registry, coverage universes, classification
+  and market data stay readable;
+- no data update runs on it (`HeadlessRefreshService` refuses; a company update
+  ends in that error);
+- analyst work saved meanwhile (presets, coverage, classification edits, ignore
+  flags) goes to the legacy file and is converted by the upgrade; an Excel mapping
+  override cannot be saved or read until the upgrade (its table keeps the old
+  shape there), and the per-company mapping workspace reports that error.
+
+`upgrade_legacy_database` converts the analyst's work into a new database file
+(every migration, so the new schema only), verifies the row count of every
+copied table, and swaps the files; the old file stays beside it as
 `cvm_financials.legacy-<time>.db`. A failure leaves the old file as it was. The
-analyst then downloads the CVM data. Once a full data update succeeds,
-Settings -> Storage offers the backup for deletion
+analyst then downloads the CVM data. Once a data update has finished and every
+company with statements in the old file has data again, Settings -> Storage offers the backup for deletion
 (`delete_legacy_database_backup`, confirmed by the analyst).
 
 ## Data completeness

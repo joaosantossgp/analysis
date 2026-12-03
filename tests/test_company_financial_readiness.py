@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import sqlite3
-
 from desktop.bridge import CVMBridge
 from src.financials.read_service import CVMReadService
 from src.platform.settings import build_settings
+from tests.financial_rows import seed_database
 
 
 class _ExplodingCatalog:
@@ -17,87 +16,27 @@ def _seed_financial_readiness_service(tmp_path):
     db_path = settings.paths.db_path
     db_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with sqlite3.connect(str(db_path)) as conn:
-        conn.execute(
-            """
-            CREATE TABLE companies (
-                cd_cvm INTEGER PRIMARY KEY,
-                company_name TEXT NOT NULL,
-                nome_comercial TEXT,
-                cnpj TEXT,
-                setor_cvm TEXT,
-                company_type TEXT,
-                ticker_b3 TEXT,
-                is_active INTEGER,
-                updated_at TEXT
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE financial_reports (
-                CD_CVM INTEGER,
-                STATEMENT_TYPE TEXT,
-                REPORT_YEAR INTEGER,
-                PERIOD_LABEL TEXT,
-                QA_CONFLICT INTEGER
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE company_refresh_status (
-                cd_cvm INTEGER PRIMARY KEY,
-                last_attempt_at TEXT,
-                last_success_at TEXT,
-                last_status TEXT,
-                last_error TEXT
-            )
-            """
-        )
-        conn.executemany(
-            """
-            INSERT INTO companies (
-                cd_cvm, company_name, company_type, is_active, updated_at
-            ) VALUES (?, ?, 'comercial', 1, ?)
-            """,
-            [
-                (9512, "READY S.A.", "2026-06-10T09:00:00Z"),
-                (4170, "PARTIAL S.A.", "2026-06-10T09:00:00Z"),
-                (11223, "MISSING S.A.", "2026-06-10T09:00:00Z"),
-                (9999, "STALE S.A.", "2026-06-10T09:00:00Z"),
-            ],
-        )
-        conn.executemany(
-            """
-            INSERT INTO financial_reports (
-                CD_CVM, STATEMENT_TYPE, REPORT_YEAR, PERIOD_LABEL, QA_CONFLICT
-            ) VALUES (?, ?, ?, ?, ?)
-            """,
-            [
-                *(
-                    (9512, statement, 2025, "2025", 0)
-                    for statement in ("BPA", "BPP", "DRE", "DFC")
-                ),
-                (4170, "DRE", 2025, "2025", 0),
-                *(
-                    (9999, statement, 2025, "2025", 0)
-                    for statement in ("BPA", "BPP", "DRE", "DFC")
-                ),
-            ],
-        )
-        conn.executemany(
-            """
-            INSERT INTO company_refresh_status (
-                cd_cvm, last_attempt_at, last_success_at, last_status, last_error
-            ) VALUES (?, ?, ?, ?, ?)
-            """,
-            [
-                (9512, "2026-06-12T10:00:00Z", "2026-06-12T10:05:00Z", "success", None),
-                (11223, "2026-06-12T10:00:00Z", None, "error", "CVM download failed"),
-                (9999, "2026-06-12T10:00:00Z", "2026-06-12T10:05:00Z", "no_data", None),
-            ],
-        )
+    seed_database(
+        db_path,
+        companies=[dict(cd_cvm=cd, company_name=name, is_active=1, updated_at="2026-06-10T09:00:00Z")
+                   for cd, name in ((9512, "READY S.A."), (4170, "PARTIAL S.A."), (11223, "MISSING S.A."),
+                                    (9999, "STALE S.A."))],
+        financial_rows=[
+            *(dict(CD_CVM=9512, STATEMENT_TYPE=statement, PERIOD_LABEL="2025", VL_CONTA=1.0)
+              for statement in ("BPA", "BPP", "DRE", "DFC")),
+            dict(CD_CVM=4170, STATEMENT_TYPE="DRE", PERIOD_LABEL="2025", VL_CONTA=1.0),
+            *(dict(CD_CVM=9999, STATEMENT_TYPE=statement, PERIOD_LABEL="2025", VL_CONTA=1.0)
+              for statement in ("BPA", "BPP", "DRE", "DFC")),
+        ],
+        status_rows=[
+            dict(cd_cvm=9512, last_attempt_at="2026-06-12T10:00:00Z", last_success_at="2026-06-12T10:05:00Z",
+                 last_status="success"),
+            dict(cd_cvm=11223, last_attempt_at="2026-06-12T10:00:00Z", last_status="error",
+                 last_error="CVM download failed"),
+            dict(cd_cvm=9999, last_attempt_at="2026-06-12T10:00:00Z", last_success_at="2026-06-12T10:05:00Z",
+                 last_status="no_data"),
+        ],
+    )
 
     service = CVMReadService(settings=settings)
     service._company_catalog = _ExplodingCatalog()

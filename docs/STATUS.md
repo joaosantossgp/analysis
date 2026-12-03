@@ -1,7 +1,7 @@
 # Project Status
 
 Current snapshot, updated when active work or a major decision changes.
-Keep detail in the owning contract or dated evidence. Last updated: 2026-12-02.
+Keep detail in the owning contract or dated evidence. Last updated: 2026-12-03.
 
 ## Version and releases
 
@@ -56,8 +56,18 @@ Keep detail in the owning contract or dated evidence. Last updated: 2026-12-02.
   flag (migration 4); the ADR records the trace of the old stores. #727 adds the
   upgrade flow behind the same flag: a legacy database is stated and waits for
   the analyst, analyst work is converted with verified row counts, and the old
-  file is kept as a backup until a full data update succeeds (Settings ->
-  Storage). The cutover is not yet implemented.
+  file is kept as a backup until a data update brings back every company it
+  holds (Settings -> Storage). #728 cuts over: the dev flag and the old tables, job store and
+  `refresh_jobs.json` are gone (migration 5), the Excel mapping tables take
+  their ADR 0012 shape, and the upgrade flow is always on. A database of v0.31.x
+  or earlier that holds statements is kept whole at start-up (version 4, cutover
+  held back) and waits for the analyst's upgrade. Packaged validation
+  (2026-12-03, ADR 0012 #728 note): a copy of the owner's database upgraded, and
+  the first full data update ran 657 companies in 14.5 minutes (`partial`, one
+  company without supported statements; it no longer keeps the backup).
+  Still open: an installed v0.31.x updated in place by the in-app updater. A
+  legacy file opened by this version reads as schema version 4,
+  so v0.31.0 refuses it until `PRAGMA user_version = 2` (ADR 0012 #728 note).
 - The [maintenance audit](research/2026-11-16-documentation-architecture-governance-audit.md)
   records the first round (#509-#511). Later CI/refactoring recommendations remain proposals.
 - Canonical company classification delivered (#516, #517-#525): one curated GICS
@@ -79,7 +89,7 @@ Keep detail in the owning contract or dated evidence. Last updated: 2026-12-02.
   - #578: the run ETA uses the whole company phase (20 min shown vs 19 min measured).
   - #579: Home keeps the hero until the first full data update ends.
   - #580: a start that cannot reach CVM is a Failed data update on every surface.
-  A full first run to completion has not been done in the packaged app.
+  A full first run completed in a packaged build on 2026-12-03 (14.5 minutes, ADR 0012 #728 note).
 - First data update cost (goal #574, #582-#587): QA log scope index, QA events stored as
   source observation ids, DMPL/DVA no longer read, batched evidence inserts, and five unused
   `financial_reports` indexes dropped. A full fresh first run (655 active companies,

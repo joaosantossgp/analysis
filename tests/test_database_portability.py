@@ -41,52 +41,16 @@ def _new_db_with_engine(engine):
     return db
 
 
-class _FakeFrame:
-    def __init__(self, columns: list[str]):
-        self.columns = columns
-        self.calls: list[dict] = []
+def test_scoped_qa_replacement_uses_an_index(tmp_path):
+    """#582: each import deletes QA by company, basis and statement-year; without an index every delete scans."""
+    from sqlalchemy import text
 
-    def to_sql(self, *args, **kwargs):
-        self.calls.append(kwargs)
-        return None
-
-
-def test_startup_keeps_only_the_financial_reports_indexes_reads_use(tmp_path):
-    from sqlalchemy import create_engine, text
-
-    from src.financials import migrations
-
-    path = tmp_path / "legacy.db"
-    legacy = create_engine(f"sqlite:///{path}")
-    with legacy.begin() as conn:  # indexes created by versions before #586, which had no schema version
-        migrations._baseline(conn)
-        conn.execute(text('CREATE INDEX idx_fr_cd_cvm ON financial_reports("CD_CVM")'))
-        conn.execute(text('CREATE INDEX idx_fr_cd_conta_period_label ON financial_reports("CD_CONTA", "PERIOD_LABEL")'))
-    legacy.dispose()
-
-    db = CVMDatabase(str(path))
+    db = CVMDatabase(str(tmp_path / "cvm.db"))
     with db._engine.connect() as conn:
-        names = {row[1] for row in conn.execute(text("PRAGMA index_list('financial_reports')"))}
+        plan = conn.execute(text("EXPLAIN QUERY PLAN DELETE FROM qa_events WHERE cd_cvm = 1 "
+                                 "AND basis = 'consolidated' AND statement = 'DRE'")).fetchall()
     db._engine.dispose()
-    assert names == {"sqlite_autoindex_financial_reports_1", "idx_fr_cd_cvm_stmt_year",
-                     "idx_fr_cvm_year", "idx_fr_year_period"}
-
-
-def test_scoped_qa_replacement_uses_an_index_on_a_legacy_database(tmp_path):
-    from sqlalchemy import create_engine, text
-
-    path = tmp_path / "legacy.db"
-    legacy = create_engine(f"sqlite:///{path}")
-    with legacy.begin() as conn:
-        conn.execute(text('CREATE TABLE qa_logs (id INTEGER PRIMARY KEY, "CD_CVM" INTEGER, "STATEMENT_TYPE" TEXT)'))
-    legacy.dispose()
-
-    db = CVMDatabase(str(path))
-    with db._engine.connect() as conn:
-        plan = conn.execute(text('EXPLAIN QUERY PLAN DELETE FROM qa_logs WHERE "CD_CVM" = 1 '
-                                 'AND "STATEMENT_TYPE" = \'DRE\' AND "REPORT_YEAR" = 2024')).fetchall()
-    db._engine.dispose()
-    assert "USING INDEX idx_qa_logs_scope" in " ".join(row[3] for row in plan)
+    assert "SEARCH qa_events USING COVERING INDEX idx_qa_events_scope" in " ".join(row[3] for row in plan)
 
 
 def test_upsert_company_metadata_uses_dialect_safe_sql():
@@ -129,17 +93,3 @@ def test_upsert_company_metadata_raises_on_failure():
         )
 
 
-def test_to_sql_with_retry_scales_chunksize_for_sqlite_variable_limit():
-    db = _new_db_with_engine(_FakeEngine("sqlite"))
-    frame = _FakeFrame(
-        [
-            "COMPANY_NAME", "CD_CVM", "COMPANY_TYPE", "STATEMENT_TYPE",
-            "REPORT_YEAR", "PERIOD_LABEL", "LINE_ID_BASE", "CD_CONTA",
-            "DS_CONTA", "STANDARD_NAME", "QA_CONFLICT", "VL_CONTA",
-        ]
-    )
-
-    db._to_sql_with_retry("financial_reports", frame, _RecorderConn())
-
-    assert len(frame.calls) == 1
-    assert frame.calls[0]["chunksize"] == 75

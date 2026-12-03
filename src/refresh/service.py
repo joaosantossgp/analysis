@@ -16,10 +16,9 @@ from src.platform.contracts import (
 from src.platform.db import build_engine, create_sqlite_engine
 from src.platform.observability import append_jsonl, log_event
 from src.refresh.data_update_store import write_company_results
-from src.refresh.jobs import ensure_refresh_runtime_tables_for_connection
 from src.financials.scraper import CVMScraper
-from src.financials.financial_tables import new_tables_enabled, reports_table
-from src.financials.legacy_upgrade import LegacyUpgradeError, is_legacy_database
+from src.financials.legacy_upgrade import LegacyUpgradeError
+from src.financials.migrations import is_legacy_database
 from src.financials.marts import refresh_financial_marts
 from src.financials.source_cache import AnnualSourceCache
 from src.platform.settings import AppSettings, get_settings
@@ -72,10 +71,10 @@ class HeadlessRefreshService:
             return {}
 
         engine = self._engine_for(db_path_override)
-        if not self._table_exists(engine, reports_table()):
+        if not self._table_exists(engine, "compat_financial_reports"):
             return {}
 
-        financial_report_columns = self._table_columns(engine, reports_table())
+        financial_report_columns = self._table_columns(engine, "compat_financial_reports")
         has_period_label = "PERIOD_LABEL" in financial_report_columns
         # Annual (DFP) data lags by ~1 year, so only years up to the last
         # closed reporting year can ever be considered "complete". The current
@@ -87,7 +86,7 @@ class HeadlessRefreshService:
         )
 
         if has_period_label:
-            query = text(f"""
+            query = text("""
                 SELECT
                     "CD_CVM" AS cd_cvm,
                     "REPORT_YEAR" AS report_year,
@@ -98,7 +97,7 @@ class HeadlessRefreshService:
                             THEN "STATEMENT_TYPE"
                         END
                     ) AS annual_stmt_count
-                FROM {reports_table()}
+                FROM compat_financial_reports
                 WHERE "CD_CVM" IN :company_codes
                   AND "REPORT_YEAR" BETWEEN :start_year AND :end_year
                   AND "REPORT_YEAR" <= :closed_reporting_year
@@ -116,12 +115,12 @@ class HeadlessRefreshService:
                 bindparam("statement_types", expanding=True),
             )
         else:
-            query = text(f"""
+            query = text("""
                 SELECT
                     "CD_CVM" AS cd_cvm,
                     "REPORT_YEAR" AS report_year,
                     COUNT(DISTINCT "STATEMENT_TYPE") AS stmt_count
-                FROM {reports_table()}
+                FROM compat_financial_reports
                 WHERE "CD_CVM" IN :company_codes
                   AND "REPORT_YEAR" BETWEEN :start_year AND :end_year
                   AND "REPORT_YEAR" <= :closed_reporting_year
@@ -249,17 +248,14 @@ class HeadlessRefreshService:
         }
         return planned_companies, company_year_overrides, stats
 
-    def _ensure_refresh_status_table(self, conn) -> None:
-        ensure_refresh_runtime_tables_for_connection(conn)
-
     @staticmethod
     def _count_rows_for_company_years(
         conn, cd_cvm: int, start_year: int, end_year: int
     ) -> int:
         row = conn.execute(
-            text(f"""
+            text("""
                 SELECT COUNT(*) AS total
-                FROM {reports_table()}
+                FROM compat_financial_reports
                 WHERE "CD_CVM" = :cd_cvm
                   AND "REPORT_YEAR" BETWEEN :start_year AND :end_year
                 """),
@@ -297,7 +293,7 @@ class HeadlessRefreshService:
         db_path_override: Path | None = None,
         run_id: int | None = None,
     ) -> int:
-        """Records each company's result; with the dev flag on in ``company_data_status`` (#726)."""
+        """Records each company's result in ``company_data_status`` (#726)."""
         if not companies:
             return 0
 
@@ -307,8 +303,6 @@ class HeadlessRefreshService:
         updated = 0
 
         with engine.begin() as conn:
-            self._ensure_refresh_status_table(conn)
-
             refresh_status_params = []
             company_update_params = []
 
@@ -357,57 +351,8 @@ class HeadlessRefreshService:
 
                 updated += 1
 
-            if refresh_status_params and new_tables_enabled():
+            if refresh_status_params:
                 write_company_results(conn, refresh_status_params, run_id=run_id)
-            elif refresh_status_params:
-                conn.execute(
-                    text("""
-                        INSERT INTO company_refresh_status (
-                            cd_cvm, company_name, source_scope,
-                            last_attempt_at, last_success_at, last_status, last_error,
-                            last_start_year, last_end_year, last_rows_inserted,
-                            read_model_updated_at, updated_at,
-                            job_id, stage, queue_position, progress_current, progress_total,
-                            progress_message, started_at, heartbeat_at, finished_at
-                        ) VALUES (
-                            :cd_cvm, :company_name, :source_scope,
-                            :last_attempt_at, :last_success_at, :last_status, :last_error,
-                            :last_start_year, :last_end_year, :last_rows_inserted,
-                            :read_model_updated_at, :updated_at,
-                            NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
-                        )
-                        ON CONFLICT(cd_cvm) DO UPDATE SET
-                            company_name = excluded.company_name,
-                            source_scope = excluded.source_scope,
-                            last_attempt_at = excluded.last_attempt_at,
-                            last_success_at = COALESCE(excluded.last_success_at, company_refresh_status.last_success_at),
-                            last_status = excluded.last_status,
-                            last_error = excluded.last_error,
-                            last_start_year = excluded.last_start_year,
-                            last_end_year = excluded.last_end_year,
-                            last_rows_inserted = CASE
-                                WHEN excluded.last_status = 'success'
-                                THEN excluded.last_rows_inserted
-                                ELSE company_refresh_status.last_rows_inserted
-                            END,
-                            read_model_updated_at = CASE
-                                WHEN excluded.last_status = 'success'
-                                THEN COALESCE(excluded.read_model_updated_at, company_refresh_status.read_model_updated_at)
-                                ELSE company_refresh_status.read_model_updated_at
-                            END,
-                            updated_at = excluded.updated_at,
-                            job_id = NULL,
-                            stage = NULL,
-                            queue_position = NULL,
-                            progress_current = NULL,
-                            progress_total = NULL,
-                            progress_message = NULL,
-                            started_at = NULL,
-                            heartbeat_at = NULL,
-                            finished_at = excluded.updated_at
-                        """),
-                    refresh_status_params,
-                )
 
             if company_update_params:
                 conn.execute(
@@ -473,8 +418,7 @@ class HeadlessRefreshService:
         source_cache: AnnualSourceCache | None = None,
         run_id: int | None = None,
     ) -> RefreshResult:
-        if new_tables_enabled():
-            self._refuse_legacy_database()
+        self._refuse_legacy_database()
         # Market-cap snapshots are read-only during refresh flows. They remain
         # available to offline consumers but are never fetched or replaced here.
         market_cap_result = None

@@ -130,23 +130,23 @@ implementation.
 
 **4. Persistence**
 
-- `src/financials/database.py` writes long-form rows to `financial_reports` and
-  QA events to `qa_logs`. Source observations are retained by content identity
-  in `financial_source_observations`; `financial_value_lineage` links each
-  analytical cell to its unit, status, formula and source observation IDs.
-- Statement rows, lineage and QA are replaced transactionally only for the
-  imported statement-years. Other years and immutable source observations
-  survive retries and partial-history imports. QA retains complete input,
-  account, year, period, unit, missing-input and reconciliation context.
-- ADR 0012 tables (`financial_values`, `source_observations`, `qa_events` and
-  their reference tables) are written and read behind a dev flag (#723, #724):
-  see the additive persistence contract in `docs/data-sources.md`.
+- `src/financials/database.py` writes each company import to the ADR 0012
+  tables (`src/financials/financial_tables.py`): one analytical cell per row in
+  `financial_values` (value, unit, status `reported`/`calculated`/`unavailable`,
+  formula, source observation; inputs in `financial_value_inputs`), the published
+  CSV rows in `source_observations` (append only, by content hash, with their
+  `source_files` and `accounts`), and one QA event per problem in `qa_events`
+  with its periods and inputs. See the persistence contract in
+  `docs/data-sources.md`.
+- Values and QA are replaced transactionally only for the imported
+  statement-years. Other years and immutable source observations survive
+  retries and partial-history imports. QA retains complete input, account,
+  year, period, unit, missing-input and reconciliation context.
 - company metadata is updated in `companies`
-- refresh status is persisted in `company_refresh_status`, worker jobs in
-  `refresh_jobs` and desktop batch runs in `<data root>/refresh_jobs.json`;
-  with the dev flag, in `company_data_status`, `data_update_jobs` and
-  `data_update_runs` instead, and a failed company import is recorded as an
-  `error` run (#726)
+- data update state is persisted in `data_update_runs` (every run, including the
+  desktop batch runs), `data_update_jobs` (the per-company worker queue) and
+  `company_data_status` (per-company result and ignore flags); a failed company
+  import is recorded as an `error` run (#726)
 - the schema is versioned by `src/financials/migrations.py`
   ([Schema Versioning](architecture.md#schema-versioning))
 - the last step of every data update (`HeadlessRefreshService.execute`) rebuilds
@@ -160,11 +160,10 @@ implementation.
 **5. Query**
 
 - `src/financials/read_service.py` is the source of truth for the read layer
-- with the dev flag `CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES=1` (source runs
-  only), reads use the ADR 0012 tables with the same contracts: `financial_reports`
-  reads go through `reports_table()` to the view `compat_financial_reports`, QA
+- statement reads go through the view `compat_financial_reports`
+  (`financial_values` in the columns and `1Q25`/`2024` labels readers name), QA
   and provenance are rebuilt from the typed tables, and GICS comes from the
-  `company_classification` view (#724)
+  `company_classification` view (#724, the only read path since #728)
 - `apps/api` (FastAPI) is a thin HTTP adapter over `read_service`
 - The desktop app uses the Vite SPA in `apps/desktop-web` and calls the Python
   bridge directly through `desktop/bridge.py`, avoiding an HTTP hop at local
@@ -178,9 +177,8 @@ implementation.
 - **Closed year:** counts as covered only when the complete package exists for
   the annual `YYYY` period; `1Q/2Q/3Q` without an annual period do not count as
   annual coverage
-- **Signal:** imported `financial_reports` rows (with the dev flag,
-  `financial_values`) + local cache. Source files on disk (ZIPs, or CSVs left by
-  older versions) never count as coverage (#722)
+- **Signal:** imported `financial_values` rows + local cache. Source files on disk
+  (ZIPs, or CSVs left by older versions) never count as coverage (#722)
 
 ### Freshness by financial period
 
@@ -192,18 +190,19 @@ implementation.
   format `1Q26`, `2Q26`, etc.
 - Quarterly years newer than the latest complete DFP enter the Excel scope only
   when that year has at least one complete quarter.
-- Quarterly values persisted in `financial_reports` have already gone through
+- Quarterly values persisted in `financial_values` have already gone through
   scraper normalization; DFC/DRE YTD values are converted to standalone before
   reads, UI, Model Mapping, and Excel consume them.
-- Unavailable cells are stored as null with `QA_CONFLICT=true`, so they cannot
+- Unavailable cells are stored as null with status `unavailable` (read as
+  `QA_CONFLICT=true`), so they cannot
   satisfy complete-period coverage or enter default analytical queries. A
   reported numeric zero remains readable. Missing D&A propagates to EBITDA
   ratios; partial D&A component sums are unavailable.
 - Statement matrix responses expose `qa_events` and `quality_evidence`
-  (`available`, `partial`, `legacy_unknown`). Available evidence does not mean
-  QA passed. Existing databases remain readable without a hidden reimport or
-  read-time schema repair; an explicit company/year refresh captures the new
-  source evidence. Legacy QA with an unknown year remains visible.
+  (`available`, `partial`, `legacy_unknown` when no requested year has a lineage
+  record). Available evidence does not mean QA passed. A database whose
+  financial data is only in the tables of earlier versions is not read: the app
+  states the upgrade and the data is downloaded again (ADR 0012).
 - Statement-year discovery uses local financial rows, source observations and
   dated QA, including ITR-only or entirely excluded periods. It is separate
   from annual KPI years and complete-period readiness. Desktop
@@ -244,10 +243,10 @@ Setup and run commands live in `docs/development.md`.
 
 | Symptom | Diagnosis |
 |---------|-----------|
-| No data in the app | Check that `financial_reports` has rows and that the selected company/years were processed |
+| No data in the app | Check that `financial_values` has rows and that the selected company/years were processed; a legacy database shows "Upgrade needed" until the analyst upgrades it |
 | Company missing | Check that the `CD_CVM` was processed successfully |
-| SQL error in the updater | Inspect `output/logs/refresh_runs.jsonl` (also written with the dev flag) and confirm SQLite is not locked |
-| List repeats the same companies | Check that `last_success_at` is being updated in `company_refresh_status` (`company_data_status` with the dev flag) |
+| SQL error in the updater | Inspect `output/logs/refresh_runs.jsonl` and `data_update_runs`, and confirm SQLite is not locked |
+| List repeats the same companies | Check that `last_success_at` is being updated in `company_data_status` |
 | ETA does not appear | Expected while there are few throughput samples |
 | Coverage numbers are stale | Force a ranking refresh and check the local cache |
 | Market widgets are empty | Check yfinance availability and the ticker mapping |

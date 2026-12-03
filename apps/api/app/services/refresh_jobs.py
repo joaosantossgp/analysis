@@ -32,7 +32,6 @@ class ApiRefreshJobManager(BatchRefreshJobManager):
             settings=settings,
             read_service=read_service,
             refresh_service=refresh_service or HeadlessRefreshService(settings=settings),
-            jobs_path=None,
             autostart=autostart,
         )
 

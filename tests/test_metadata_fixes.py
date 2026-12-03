@@ -241,7 +241,7 @@ class TestDatabaseLifecycleAndMigrations:
             ).fetchall()
             table_names = [t[0] for t in tables]
             assert "companies" in table_names
-            assert "financial_reports" in table_names
+            assert "financial_values" in table_names and "financial_reports" not in table_names
             
             # Check GICS and missing columns
             cols = conn.execute(text("PRAGMA table_info(companies)")).fetchall()

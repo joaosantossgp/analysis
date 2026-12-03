@@ -1,13 +1,21 @@
 import pytest
 from sqlalchemy import create_engine
 from src.financials.resolver import ModelResolver
-from src.financials.excel_mapping import ensure_excel_mapping_tables_for_connection, ModelMappingEntry
+from src.financials.database import init_db_tables
+from src.financials.excel_mapping import ModelMappingEntry
+
+
+def _engine():
+    """An in-memory database with every migration: the mapping tables in their ADR 0012 shape (#728)."""
+    engine = create_engine("sqlite:///:memory:")
+    init_db_tables(engine)
+    with engine.begin() as conn:  # the company the overrides name (declared key)
+        conn.exec_driver_sql("INSERT INTO companies (cd_cvm, company_name, updated_at) VALUES (1234, 'CO', 'x')")
+    return engine
 
 
 def test_resolver_tables_initialization():
-    engine = create_engine("sqlite:///:memory:")
-    with engine.begin() as conn:
-        ensure_excel_mapping_tables_for_connection(conn)
+    engine = _engine()
     
     resolver = ModelResolver(engine)
     assert resolver.get_overrides(1234) == {}
@@ -15,9 +23,7 @@ def test_resolver_tables_initialization():
 
 
 def test_resolver_override_persistence():
-    engine = create_engine("sqlite:///:memory:")
-    with engine.begin() as conn:
-        ensure_excel_mapping_tables_for_connection(conn)
+    engine = _engine()
     
     resolver = ModelResolver(engine)
     resolver.save_override(
@@ -39,10 +45,25 @@ def test_resolver_override_persistence():
     assert resolver.get_overrides(1234) == {}
 
 
+def test_resolver_overrides_split_the_period_and_refuse_other_labels():
+    """Overrides are keyed by fiscal year and period since #728; GLOBAL is a null year and period."""
+    engine = _engine()
+    resolver = ModelResolver(engine)
+    for label in ("GLOBAL", "2024", "3Q24"):
+        resolver.save_override(1234, "DRE:3.01", label, f"code-{label}")
+    resolver.save_override(1234, "DRE:3.01", "3Q24", "replaced")  # same key: replaced, not added
+
+    with engine.connect() as conn:
+        rows = conn.exec_driver_sql("SELECT fiscal_year, period, source_code FROM excel_mapping_overrides "
+                                    "ORDER BY fiscal_year, period").all()
+    assert rows == [(None, None, "code-GLOBAL"), (2024, "FY", "code-2024"), (2024, "Q3", "replaced")]
+    assert set(resolver.get_overrides(1234)["DRE:3.01"]) == {"GLOBAL", "2024", "3Q24"}
+    with pytest.raises(ValueError, match="FY2024"):
+        resolver.save_override(1234, "DRE:3.01", "FY2024", "x")
+
+
 def test_resolver_alias_and_exclusions():
-    engine = create_engine("sqlite:///:memory:")
-    with engine.begin() as conn:
-        ensure_excel_mapping_tables_for_connection(conn)
+    engine = _engine()
     
     resolver = ModelResolver(engine)
     resolver.add_alias("COMP:DA", "depreciacao e amortizacao", "positive")
@@ -55,9 +76,7 @@ def test_resolver_alias_and_exclusions():
 
 
 def test_resolver_scoring_rules():
-    engine = create_engine("sqlite:///:memory:")
-    with engine.begin() as conn:
-        ensure_excel_mapping_tables_for_connection(conn)
+    engine = _engine()
     
     resolver = ModelResolver(engine)
     resolver.add_alias("DRE:3.01", "receita bruta de vendas", "positive")
@@ -85,9 +104,7 @@ def test_resolver_scoring_rules():
 
 
 def test_resolver_period_resolution():
-    engine = create_engine("sqlite:///:memory:")
-    with engine.begin() as conn:
-        ensure_excel_mapping_tables_for_connection(conn)
+    engine = _engine()
     
     resolver = ModelResolver(engine)
     
@@ -130,9 +147,7 @@ def test_resolver_period_resolution():
 
 
 def test_resolver_restrict_to_sources():
-    engine = create_engine("sqlite:///:memory:")
-    with engine.begin() as conn:
-        ensure_excel_mapping_tables_for_connection(conn)
+    engine = _engine()
     
     resolver = ModelResolver(engine)
     
@@ -177,9 +192,7 @@ def test_resolver_restrict_to_sources():
 
 
 def test_resolver_sum_operations():
-    engine = create_engine("sqlite:///:memory:")
-    with engine.begin() as conn:
-        ensure_excel_mapping_tables_for_connection(conn)
+    engine = _engine()
     
     resolver = ModelResolver(engine)
     
@@ -233,9 +246,7 @@ def test_resolver_sum_operations():
 
 def test_validate_excel_model_mapping_flags_issues():
     import pandas as pd
-    engine = create_engine("sqlite:///:memory:")
-    with engine.begin() as conn:
-        ensure_excel_mapping_tables_for_connection(conn)
+    engine = _engine()
     
     resolver = ModelResolver(engine)
     resolver.add_alias("DRE:3.01", "revenue", "positive")

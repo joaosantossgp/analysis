@@ -3,7 +3,8 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from sqlalchemy import create_engine, text
+from src.financials.database import init_db_tables
+from src.platform.db import create_sqlite_engine
 
 from src.refresh.job_projection import (
     db_worker_row_to_public,
@@ -13,6 +14,7 @@ from src.refresh.job_projection import (
     persistable_batch_job,
     public_batch_job,
 )
+from tests.financial_rows import insert_worker_job
 
 
 def test_db_worker_row_to_public_normalizes_states_and_timestamps() -> None:
@@ -60,32 +62,32 @@ def test_list_and_lookup_db_worker_jobs_via_engine_and_sqlite(tmp_path: Path) ->
     db_path = tmp_path / "refresh.db"
     assert list_db_worker_jobs_sqlite(db_path) == []
 
-    engine = create_engine(f"sqlite:///{db_path}")
-    # Ensure tables and insert 1 active + 2 terminal jobs
+    engine = create_sqlite_engine(f"sqlite:///{db_path}")
+    assert list_db_worker_jobs(engine) == []  # no schema yet: nothing to list, no error
+    init_db_tables(engine)
     assert list_db_worker_jobs(engine) == []
-    with engine.begin() as conn:
-        conn.execute(
-            text(
-                "INSERT INTO refresh_jobs (id, cd_cvm, start_year, end_year, state, requested_at, started_at, finished_at, progress_message) "
-                "VALUES "
-                "('active-1', 9512, 2022, 2026, 'running', '2026-01-03T00:00:00Z', '2026-01-03T00:00:01Z', NULL, 'fetching'),"
-                "('done-new', 4170, 2022, 2026, 'success', '2026-01-02T00:00:00Z', '2026-01-02T00:00:01Z', '2026-01-02T00:00:10Z', 'ok'),"
-                "('done-old', 1023, 2022, 2026, 'failed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z', '2026-01-01T00:00:10Z', 'boom')"
-            )
-        )
+    with engine.begin() as conn:  # 1 active + 2 terminal jobs
+        active = insert_worker_job(conn, 9512, state="running", requested_at="2026-01-03T00:00:00Z",
+                                   started_at="2026-01-03T00:00:01Z", progress_message="fetching")
+        new = insert_worker_job(conn, 4170, state="success", requested_at="2026-01-02T00:00:00Z",
+                                started_at="2026-01-02T00:00:01Z", finished_at="2026-01-02T00:00:10Z",
+                                progress_message="ok")
+        old = insert_worker_job(conn, 1023, state="error", requested_at="2026-01-01T00:00:00Z",
+                                started_at="2026-01-01T00:00:01Z", finished_at="2026-01-01T00:00:10Z",
+                                progress_message="boom")
 
     listed = list_db_worker_jobs(engine, limit=1)
-    assert [row["job_id"] for row in listed] == ["active-1", "done-new"]
+    assert [row["job_id"] for row in listed] == [active, new]
 
-    single = lookup_db_worker_job(engine, "done-old")
+    single = lookup_db_worker_job(engine, old)
     assert single is not None
-    assert single["job_id"] == "done-old"
+    assert single["job_id"] == old
     assert single["state"] == "error"
     assert lookup_db_worker_job(engine, "missing") is None
 
     lite_list = list_db_worker_jobs_sqlite(db_path, limit=1)
-    assert [row["job_id"] for row in lite_list] == ["active-1", "done-new"]
-    lite_single = list_db_worker_jobs_sqlite(db_path, job_id="done-old")
+    assert [row["job_id"] for row in lite_list] == [active, new]
+    lite_single = list_db_worker_jobs_sqlite(db_path, job_id=old)
     assert len(lite_single) == 1
     assert lite_single[0]["state"] == "error"
     engine.dispose()

@@ -280,7 +280,7 @@ export async function upgradeLegacyDatabase(): Promise<UpgradeLegacyDatabaseResp
   return response;
 }
 
-/** Deletes the old database an upgrade kept; the bridge refuses it before a full data update succeeds. */
+/** Deletes the old database an upgrade kept; the bridge refuses it before a data update brings its companies back. */
 export async function deleteLegacyDatabaseBackup(): Promise<DeleteLegacyDatabaseBackupResponse> {
   if (getBridgeMode() === "browser") {
     throw new Error(BROWSER_REASON);

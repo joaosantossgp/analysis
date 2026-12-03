@@ -187,7 +187,7 @@ function DataUpdateSection() {
           <Button title="Deletes every company_universe row in this window's database" {...button("reset-universe")}>
             Reset universe
           </Button>
-          <Button title="Deletes every refresh_jobs and company_refresh_status row in this window's database" {...button("reset-jobs")}>
+          <Button title="Deletes every data_update_jobs and company_data_status row in this window's database" {...button("reset-jobs")}>
             Reset jobs
           </Button>
           <span className="ml-1 flex items-center gap-1">

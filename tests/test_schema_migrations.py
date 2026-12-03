@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import re
+import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
@@ -14,6 +16,7 @@ from src.financials.migrations import LATEST_VERSION, SchemaVersionError
 from src.platform.db import create_sqlite_engine
 from src.platform.settings import build_settings
 from src.platform.startup import collect_startup_report
+from tests.financial_rows import load_v0_31_0_database
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -54,7 +57,14 @@ def test_a_fresh_database_gets_every_migration(engine):
     assert _version(engine) == LATEST_VERSION
     assert _applied(engine)[0] == (1, "baseline")
     assert [version for version, _ in _applied(engine)] == list(range(1, LATEST_VERSION + 1))
-    assert _has_table(engine, "financial_reports") and _has_table(engine, "coverage_universes")
+    assert _has_table(engine, "financial_values") and _has_table(engine, "coverage_universes")
+    assert not _has_table(engine, "financial_reports")  # created by the baseline, dropped by the cutover (#728)
+    with engine.connect() as conn:
+        views = {row[0] for row in conn.exec_driver_sql("SELECT name FROM sqlite_master WHERE type = 'view'")}
+        overrides = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(excel_mapping_overrides)")}
+    assert views == {"compat_financial_reports", "company_classification", "compat_refresh_jobs",
+                     "compat_company_refresh_status"}
+    assert {"cd_cvm", "fiscal_year", "period"} <= overrides
 
 
 def test_an_existing_database_is_adopted_without_data_change(tmp_path):
@@ -82,8 +92,72 @@ def test_an_existing_database_is_adopted_without_data_change(tmp_path):
         after = _dump(engine)
         assert {table: after[table] for table in before} == before
         assert not any(after[table] for table in after.keys() - before.keys())  # later migrations add empty tables
-        assert _version(engine) == LATEST_VERSION
+        # Its statements are only in financial_reports: a legacy database, so the cutover is held back (#728).
+        assert _version(engine) == 4 == LATEST_VERSION - 1
         assert _applied(engine)[0] == (1, "baseline")
+    finally:
+        engine.dispose()
+
+
+def _on_the_new_tables(path: Path) -> None:
+    """The v0.31.0 database after a start-up (version 4) plus one value in the new tables: not legacy (a
+    dev-flag dual write before #728), so the next start-up applies the cutover."""
+    load_v0_31_0_database(path)
+    engine = create_sqlite_engine(f"sqlite:///{path}")
+    init_db_tables(engine)
+    engine.dispose()
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("INSERT INTO accounts VALUES (1, 'DRE', '3.01', 'Receita', 'receita')")
+        conn.execute("INSERT INTO data_update_runs (id, kind, state, requested_at) "
+                     "VALUES (1, 'company_import', 'success', 'x')")
+        conn.execute("INSERT INTO financial_values (cd_cvm, basis, statement, fiscal_year, period, line_id, "
+                     "account_id, status, import_run_id) "
+                     "VALUES (1234, 'consolidated', 'DRE', 2024, 'FY', '3.01', 1, 'unavailable', 1)")
+
+
+def test_the_cutover_keeps_the_analyst_work_of_a_database_on_the_new_tables(tmp_path):
+    path = tmp_path / "cvm.db"
+    _on_the_new_tables(path)
+    engine = create_sqlite_engine(f"sqlite:///{path}")
+    try:
+        before = _dump(engine)
+        overrides = before["excel_mapping_overrides"]
+
+        init_db_tables(engine)
+
+        after = _dump(engine)
+        assert _version(engine) == LATEST_VERSION
+        dropped = ("financial_reports", "qa_logs", "financial_source_observations", "financial_value_lineage",
+                   "refresh_jobs", "refresh_job_enqueue_counter", "company_refresh_status")
+        assert not set(dropped) & set(after)
+        kept = set(before) - set(dropped) - {"excel_mapping_overrides", "company_data_status", "companies"}
+        assert {table: after[table] for table in kept} == {table: before[table] for table in kept}
+        assert len(after["excel_mapping_overrides"]) == len(overrides) == 4  # every row, in the new shape
+        with engine.connect() as conn:
+            assert conn.exec_driver_sql("SELECT cd_cvm, fiscal_year, period FROM excel_mapping_overrides "
+                                        "ORDER BY cd_cvm, fiscal_year, period").all() == [
+                (1234, None, None), (1234, 2024, "FY"), (1234, 2024, "Q3"), (5678, 2025, "Q1")]
+            assert conn.exec_driver_sql("SELECT cd_cvm, ignored, ignored_reason FROM company_data_status").all() == [
+                (9512, 1, "Delisted")]  # the ignore flag of the dropped status table
+            assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
+    finally:
+        engine.dispose()
+
+
+def test_a_cutover_that_cannot_keep_a_mapping_row_changes_nothing(tmp_path):
+    path = tmp_path / "cvm.db"
+    _on_the_new_tables(path)
+    with closing(sqlite3.connect(path)) as conn, conn:  # an override of a company the declared keys reject
+        conn.execute("UPDATE excel_mapping_overrides SET company_id = 9999 WHERE company_id = 5678")
+    engine = create_sqlite_engine(f"sqlite:///{path}")
+    try:
+        before = _dump(engine)
+
+        with pytest.raises(ValueError, match="excel_mapping_overrides"):
+            init_db_tables(engine)
+
+        assert _version(engine) == 4
+        assert _dump(engine) == before
     finally:
         engine.dispose()
 
@@ -158,16 +232,13 @@ def test_health_reports_a_database_newer_than_the_app(tmp_path):
 _LEGACY_DDL = {
     "desktop/app.py": 1,  # app_settings, before a background read
     "scripts/release/publication_decision.py": 1,  # the words in a comment, not DDL
-    "scripts/setup/setup_db.py": 4,
     "src/companies/b3_classification.py": 2,
     "src/companies/classification.py": 3,
     "src/companies/coverage.py": 5,
     "src/companies/entity_registry_schema.py": 14,  # withdrawn registry, never created at startup
     "src/companies/market_history.py": 1,
     "src/companies/universe.py": 2,
-    "src/financials/excel_mapping.py": 6,
     "src/financials/marts.py": 5,
-    "src/refresh/jobs.py": 5,
 }
 # Modules that write other databases (energy_kpis.db), out of scope here.
 _OTHER_DATABASES = {

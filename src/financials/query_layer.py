@@ -6,15 +6,14 @@ Centraliza toda logica de SELECT para que dashboard, scripts e testes
 nao precisem escrever SQL raw. Depende apenas de sqlalchemy + pandas.
 
 Schema relevante:
-  financial_reports: id, COMPANY_NAME, CD_CVM, COMPANY_TYPE, STATEMENT_TYPE,
-                     REPORT_YEAR, PERIOD_LABEL, LINE_ID_BASE, CD_CONTA, DS_CONTA,
-                     STANDARD_NAME, QA_CONFLICT, VL_CONTA
+  compat_financial_reports (view over financial_values, ADR 0012): id, COMPANY_NAME, CD_CVM,
+                     COMPANY_TYPE, STATEMENT_TYPE, REPORT_YEAR, PERIOD_LABEL, LINE_ID_BASE,
+                     CD_CONTA, DS_CONTA, STANDARD_NAME, QA_CONFLICT, VL_CONTA
   companies:         cd_cvm, company_name, nome_comercial, cnpj, setor_cvm,
                      company_type, ticker_b3, is_active, updated_at
 
-Note: financial_reports columns were created with quoted uppercase identifiers
-(e.g. "CD_CVM"); keep references to those columns double-quoted in raw SQL. The companies
-table uses lowercase unquoted names and needs no quoting.
+Note: the view's columns are quoted uppercase identifiers (e.g. "CD_CVM"); keep references
+to them double-quoted in raw SQL. The companies table uses lowercase unquoted names.
 """
 from __future__ import annotations
 
@@ -30,21 +29,28 @@ from sqlalchemy import Engine, bindparam, inspect, text
 from src.platform.db import get_engine
 from src.companies.sector_taxonomy import canonical_sector_sql, company_classification_sql, gics_sector_bucket_sql
 from src.financials.financial_tables import (
-    new_tables_enabled,
     read_evidence_years,
     read_lineage_years,
     read_observation_payloads,
     read_qa_events,
     read_statement_provenance,
-    reports_table,
 )
 from src.financials.marts import DIRECTORY_MART_NAME, KPI_ACCOUNT_MART_NAME, PERIOD_MART_NAME
-from src.refresh.data_update_store import refresh_status_table
 
 if TYPE_CHECKING:
     import pandas as pd
 
 _logger = logging.getLogger(__name__)
+
+# companies classification columns readers name (read from the company_classification view) and their aliases.
+_PERSISTED_GICS = (
+    ("gics_sector", "persisted_gics_sector"),
+    ("gics_sector_slug", "persisted_gics_sector_slug"),
+    ("gics_industry_group", "persisted_gics_industry_group"),
+    ("gics_industry", "persisted_gics_industry"),
+    ("gics_sub_industry", "persisted_gics_sub_industry"),
+    ("classification_origin", "persisted_classification_origin"),
+)
 
 
 @functools.lru_cache(maxsize=1)
@@ -116,10 +122,10 @@ _QUARTER_PERIOD_RE = re.compile(r"^([1-4])[QT](\d{2}|\d{4})$", flags=re.IGNORECA
 
 
 def _has_annual_history_sql() -> str:
-    return f"""
+    return """
 EXISTS (
     SELECT 1
-    FROM {reports_table()} fr_ready
+    FROM compat_financial_reports fr_ready
     WHERE fr_ready."CD_CVM" = c.cd_cvm
       AND fr_ready."PERIOD_LABEL" = CAST(fr_ready."REPORT_YEAR" AS TEXT)
 )
@@ -193,59 +199,29 @@ class CVMQueryLayer:
         return self._company_columns
 
     def _persisted_gics_max_sql(self) -> str:
-        cols = self._company_column_names()
-        parts: list[str] = []
-        mapping = (
-            ("gics_sector", "persisted_gics_sector"),
-            ("gics_sector_slug", "persisted_gics_sector_slug"),
-            ("gics_industry_group", "persisted_gics_industry_group"),
-            ("gics_industry", "persisted_gics_industry"),
-            ("gics_sub_industry", "persisted_gics_sub_industry"),
-            ("classification_origin", "persisted_classification_origin"),
-        )
-        for col, alias in mapping:
-            if col in cols or new_tables_enabled():
-                parts.append(f"MAX({company_classification_sql(col)}) AS {alias}")
-        if not parts:
-            return ""
-        return ",\n                " + ",\n                ".join(parts)
+        return "".join(f",\n                MAX({company_classification_sql(col)}) AS {alias}"
+                       for col, alias in _PERSISTED_GICS)
 
     def _persisted_gics_select_sql(self) -> str:
-        cols = self._company_column_names()
-        parts: list[str] = []
-        mapping = (
-            ("gics_sector", "persisted_gics_sector"),
-            ("gics_sector_slug", "persisted_gics_sector_slug"),
-            ("gics_industry_group", "persisted_gics_industry_group"),
-            ("gics_industry", "persisted_gics_industry"),
-            ("gics_sub_industry", "persisted_gics_sub_industry"),
-            ("classification_origin", "persisted_classification_origin"),
-        )
-        for col, alias in mapping:
-            if col in cols or new_tables_enabled():
-                parts.append(f"{company_classification_sql(col)} AS {alias}")
-        if not parts:
-            return ""
-        return ",\n                " + ",\n                ".join(parts)
+        return "".join(f",\n                {company_classification_sql(col)} AS {alias}"
+                       for col, alias in _PERSISTED_GICS)
 
     @staticmethod
     def _coverage_rank_sql() -> str:
         # ADR 0012 drops companies.coverage_rank: nothing writes it (null in every database checked, #724).
-        return "NULL" if new_tables_enabled() else "c.coverage_rank"
+        return "NULL"
 
     def _canonical_sector_sql(self) -> str:
-        """Canonical sector = materialized GICS sector; legacy schemas without it are unclassified."""
-        if "gics_sector" in self._company_column_names() or new_tables_enabled():
-            return canonical_sector_sql("c")
-        return "'Nao classificado'"
+        """Canonical sector = the GICS sector of the company_classification view."""
+        return canonical_sector_sql("c")
 
     def _sector_bucket_expression_sql(self) -> str:
         """Prefer persisted GICS sector label when present for histograms/filters."""
-        return gics_sector_bucket_sql(self._company_column_names(), table_alias="c")
+        return gics_sector_bucket_sql("c")
 
     def _is_financial_mart_ready(self, mart_name: str) -> bool:
-        # A mart built from the other source (dev flag switched) is not ready: reads fall back (#724).
-        source = reports_table()
+        # A mart built from another source (financial_reports, before #728) is not ready: reads fall back (#724).
+        source = "compat_financial_reports"
         cached = self._mart_ready_cache.get((mart_name, source))
         if cached is not None:
             return cached
@@ -342,7 +318,7 @@ class CVMQueryLayer:
                     CASE
                         WHEN EXISTS (
                             SELECT 1
-                            FROM {reports_table()} fr_exists
+                            FROM compat_financial_reports fr_exists
                             WHERE fr_exists."CD_CVM" = c.cd_cvm
                             LIMIT 1
                         ) THEN 1
@@ -364,7 +340,7 @@ class CVMQueryLayer:
             ),
             page_counts AS (
                 SELECT fr."CD_CVM" AS cd_cvm, COUNT(*) AS total_rows
-                FROM {reports_table()} fr
+                FROM compat_financial_reports fr
                 WHERE fr."CD_CVM" IN (SELECT cd_cvm FROM page)
                 GROUP BY fr."CD_CVM"
             )
@@ -444,7 +420,7 @@ class CVMQueryLayer:
                 {bucket} AS sector_name,
                 COUNT(DISTINCT c.cd_cvm) AS company_count
             FROM companies c
-            LEFT JOIN {reports_table()} fr ON fr."CD_CVM" = c.cd_cvm
+            LEFT JOIN compat_financial_reports fr ON fr."CD_CVM" = c.cd_cvm
             GROUP BY {bucket}
             ORDER BY sector_name ASC
             """
@@ -457,7 +433,7 @@ class CVMQueryLayer:
 
         Used by in-memory catalog/market-cap merges where exact row counts are
         not needed for sorting or display. Avoids a full aggregation over the
-        multi-million-row financial_reports table.
+        multi-million-row financial_values table.
         """
         if self._is_financial_mart_ready(DIRECTORY_MART_NAME):
             return self._get_companies_directory_light_from_mart()
@@ -475,7 +451,7 @@ class CVMQueryLayer:
                 CASE
                     WHEN EXISTS (
                         SELECT 1
-                        FROM {reports_table()} fr_exists
+                        FROM compat_financial_reports fr_exists
                         WHERE fr_exists."CD_CVM" = c.cd_cvm
                         LIMIT 1
                     ) THEN 1
@@ -487,7 +463,7 @@ class CVMQueryLayer:
                 CASE
                     WHEN EXISTS (
                         SELECT 1
-                        FROM {reports_table()} fr_exists
+                        FROM compat_financial_reports fr_exists
                         WHERE fr_exists."CD_CVM" = c.cd_cvm
                         LIMIT 1
                     ) THEN 0
@@ -528,7 +504,7 @@ class CVMQueryLayer:
         sql = text(
             f"""
             SELECT DISTINCT fr."REPORT_YEAR"
-            FROM {reports_table()} fr
+            FROM compat_financial_reports fr
             JOIN companies c ON c.cd_cvm = fr."CD_CVM"
             WHERE {self._canonical_sector_sql()} = :sector_name
               AND fr."PERIOD_LABEL" = CAST(fr."REPORT_YEAR" AS TEXT)
@@ -544,7 +520,7 @@ class CVMQueryLayer:
         sql = text(
             f"""
             SELECT DISTINCT {self._canonical_sector_sql()} AS sector_name, fr."REPORT_YEAR"
-            FROM {reports_table()} fr
+            FROM compat_financial_reports fr
             JOIN companies c ON c.cd_cvm = fr."CD_CVM"
             WHERE fr."PERIOD_LABEL" = CAST(fr."REPORT_YEAR" AS TEXT)
             ORDER BY sector_name, fr."REPORT_YEAR"
@@ -626,7 +602,7 @@ class CVMQueryLayer:
         """Returns (df[cd_cvm, company_name, ticker_b3], total_count) for a sector.
 
         Lighter than get_companies_directory_page(page_size=None): no LEFT JOIN to
-        financial_reports, no aggregation columns.
+        financial values, no aggregation columns.
         """
         params = {"sector_name": str(sector_name)}
         count_sql = text(
@@ -707,7 +683,7 @@ class CVMQueryLayer:
                 fr."REPORT_YEAR",
                 fr."CD_CONTA",
                 SUM(fr."VL_CONTA") AS account_value
-            FROM {reports_table()} fr
+            FROM compat_financial_reports fr
             JOIN companies c ON c.cd_cvm = fr."CD_CVM"
             WHERE {' AND '.join(where_parts)}
             GROUP BY
@@ -894,7 +870,7 @@ class CVMQueryLayer:
                 years_map.setdefault(int(row["cd_cvm"]), []).append(int(row["report_year"]))
             return {cd_cvm: tuple(years) for cd_cvm, years in years_map.items()}
 
-        if not inspect(self.engine).has_table(reports_table()):
+        if not inspect(self.engine).has_table("compat_financial_reports"):
             return {int(cd_cvm): () for cd_cvm in unique_ids}
 
         placeholders = ", ".join(f":cd{i}" for i in range(len(unique_ids)))
@@ -902,7 +878,7 @@ class CVMQueryLayer:
         sql = text(
             f"""
             SELECT DISTINCT "CD_CVM", "REPORT_YEAR"
-            FROM {reports_table()}
+            FROM compat_financial_reports
             WHERE "CD_CVM" IN ({placeholders})
               AND "PERIOD_LABEL" = CAST("REPORT_YEAR" AS TEXT)
             ORDER BY "CD_CVM", "REPORT_YEAR"
@@ -940,7 +916,7 @@ class CVMQueryLayer:
                     CASE
                         WHEN EXISTS (
                             SELECT 1
-                            FROM {reports_table()} fr_exists
+                            FROM compat_financial_reports fr_exists
                             WHERE fr_exists."CD_CVM" = c.cd_cvm
                             LIMIT 1
                         ) THEN 1
@@ -952,7 +928,7 @@ class CVMQueryLayer:
             ),
             selected_counts AS (
                 SELECT fr."CD_CVM" AS cd_cvm, COUNT(*) AS total_rows
-                FROM {reports_table()} fr
+                FROM compat_financial_reports fr
                 WHERE fr."CD_CVM" IN ({placeholders})
                 GROUP BY fr."CD_CVM"
             )
@@ -986,7 +962,7 @@ class CVMQueryLayer:
                 CASE
                     WHEN EXISTS (
                         SELECT 1
-                        FROM {reports_table()} fr_exists
+                        FROM compat_financial_reports fr_exists
                         WHERE fr_exists."CD_CVM" = c.cd_cvm
                         LIMIT 1
                     ) THEN 1
@@ -1016,8 +992,8 @@ class CVMQueryLayer:
                 {self._canonical_sector_sql()} AS sector_name,
                 -- Correlated, not a LEFT JOIN + GROUP BY: SQLite materializes a whole view on the
                 -- right of a LEFT JOIN (compat_financial_reports, #724). Same one row per company.
-                (SELECT COUNT(*) FROM {reports_table()} fr WHERE fr."CD_CVM" = c.cd_cvm) AS total_rows,
-                CASE WHEN EXISTS (SELECT 1 FROM {reports_table()} fr WHERE fr."CD_CVM" = c.cd_cvm)
+                (SELECT COUNT(*) FROM compat_financial_reports fr WHERE fr."CD_CVM" = c.cd_cvm) AS total_rows,
+                CASE WHEN EXISTS (SELECT 1 FROM compat_financial_reports fr WHERE fr."CD_CVM" = c.cd_cvm)
                      THEN 1 ELSE 0 END AS has_financial_data,
                 {self._coverage_rank_sql()} AS coverage_rank,
                 COALESCE(cv.view_count, 0) AS view_count
@@ -1090,13 +1066,13 @@ class CVMQueryLayer:
             return self._get_company_info_with_read_model_state_from_marts(cd_cvm)
 
         inspector = inspect(self.engine)
-        has_financial_reports = inspector.has_table(reports_table())
-        has_refresh_status = inspector.has_table(refresh_status_table())
+        has_financial_reports = inspector.has_table("compat_financial_reports")
+        has_refresh_status = inspector.has_table("compat_company_refresh_status")
         has_status_read_model = False
         if has_refresh_status:
             status_columns = {
                 str(column.get("name") or "").lower()
-                for column in inspector.get_columns(refresh_status_table())
+                for column in inspector.get_columns("compat_company_refresh_status")
             }
             has_status_read_model = "read_model_updated_at" in status_columns
 
@@ -1105,16 +1081,16 @@ class CVMQueryLayer:
         latest_readable_year = "NULL"
         has_local_financial_reports_sql = "0"
         if has_financial_reports:
-            has_local_financial_reports_sql = f"""CASE WHEN EXISTS (
-                    SELECT 1 FROM {reports_table()} fr WHERE fr."CD_CVM" = c.cd_cvm LIMIT 1
+            has_local_financial_reports_sql = """CASE WHEN EXISTS (
+                    SELECT 1 FROM compat_financial_reports fr WHERE fr."CD_CVM" = c.cd_cvm LIMIT 1
                 ) THEN 1 ELSE 0 END"""
-            annual_join = f"""
+            annual_join = """
             LEFT JOIN (
                 SELECT
                     "CD_CVM" AS cd_cvm,
                     COUNT(DISTINCT "REPORT_YEAR") AS readable_years_count,
                     MAX("REPORT_YEAR") AS latest_readable_year
-                FROM {reports_table()}
+                FROM compat_financial_reports
                 WHERE "CD_CVM" = :cd_cvm
                   AND "PERIOD_LABEL" = CAST("REPORT_YEAR" AS TEXT)
                 GROUP BY "CD_CVM"
@@ -1128,8 +1104,8 @@ class CVMQueryLayer:
             f"CASE WHEN {latest_readable_year} IS NOT NULL THEN c.updated_at ELSE NULL END"
         )
         if has_status_read_model:
-            status_join = f"""
-            LEFT JOIN {refresh_status_table()} crs ON crs.cd_cvm = c.cd_cvm
+            status_join = """
+            LEFT JOIN compat_company_refresh_status crs ON crs.cd_cvm = c.cd_cvm
             """
             read_model_updated_at = (
                 "COALESCE(crs.read_model_updated_at, "
@@ -1141,17 +1117,8 @@ class CVMQueryLayer:
         if "is_active" in cols:
             is_active_sql = "COALESCE(c.is_active, 1) AS is_active"
 
-        gics_parts: list[str] = []
-        for col in (
-            "gics_sector",
-            "gics_sector_slug",
-            "gics_industry_group",
-            "gics_industry",
-            "gics_sub_industry",
-        ):
-            if col in cols or new_tables_enabled():
-                gics_parts.append(f"{company_classification_sql(col)} AS {col}")
-        gics_cols_sql = (",\n                " + ",\n                ".join(gics_parts)) if gics_parts else ""
+        gics_cols_sql = "".join(f",\n                {company_classification_sql(col)} AS {col}"
+                                for col, _alias in _PERSISTED_GICS[:5])
 
         sql = text(
             f"""
@@ -1186,12 +1153,12 @@ class CVMQueryLayer:
 
     def _get_company_info_with_read_model_state_from_marts(self, cd_cvm: int) -> dict:
         inspector = inspect(self.engine)
-        has_refresh_status = inspector.has_table(refresh_status_table())
+        has_refresh_status = inspector.has_table("compat_company_refresh_status")
         has_status_read_model = False
         if has_refresh_status:
             status_columns = {
                 str(column.get("name") or "").lower()
-                for column in inspector.get_columns(refresh_status_table())
+                for column in inspector.get_columns("compat_company_refresh_status")
             }
             has_status_read_model = "read_model_updated_at" in status_columns
 
@@ -1200,8 +1167,8 @@ class CVMQueryLayer:
             "CASE WHEN annual.latest_readable_year IS NOT NULL THEN c.updated_at ELSE NULL END"
         )
         if has_status_read_model:
-            status_join = f"""
-            LEFT JOIN {refresh_status_table()} crs ON crs.cd_cvm = c.cd_cvm
+            status_join = """
+            LEFT JOIN compat_company_refresh_status crs ON crs.cd_cvm = c.cd_cvm
             """
             read_model_updated_at = (
                 "COALESCE(crs.read_model_updated_at, "
@@ -1213,17 +1180,8 @@ class CVMQueryLayer:
         if "is_active" in cols:
             is_active_sql = "COALESCE(c.is_active, 1) AS is_active"
 
-        gics_parts: list[str] = []
-        for col in (
-            "gics_sector",
-            "gics_sector_slug",
-            "gics_industry_group",
-            "gics_industry",
-            "gics_sub_industry",
-        ):
-            if col in cols or new_tables_enabled():
-                gics_parts.append(f"{company_classification_sql(col)} AS {col}")
-        gics_cols_sql = (",\n                " + ",\n                ".join(gics_parts)) if gics_parts else ""
+        gics_cols_sql = "".join(f",\n                {company_classification_sql(col)} AS {col}"
+                                for col, _alias in _PERSISTED_GICS[:5])
 
         sql = text(
             f"""
@@ -1268,29 +1226,8 @@ class CVMQueryLayer:
 
     def get_statement_evidence_years(self, cd_cvm: int, stmt_type: str | None = None) -> list[int]:
         """Discover local statement/QA evidence, independently of complete-period coverage."""
-        if new_tables_enabled():
-            with self.engine.connect() as conn:
-                return read_evidence_years(conn, cd_cvm, stmt_type)
-        inspector = inspect(self.engine)
-        queries = []
-        for table, company, year, statement in [
-            ('financial_reports', 'CD_CVM', 'REPORT_YEAR', 'STATEMENT_TYPE'),
-            ('financial_source_observations', 'cd_cvm', 'report_year', 'statement_type'),
-            ('qa_logs', 'CD_CVM', 'REPORT_YEAR', 'STATEMENT_TYPE'),
-        ]:
-            if not inspector.has_table(table):
-                continue
-            if year not in {column['name'] for column in inspector.get_columns(table)}:
-                continue
-            scope = f'AND "{statement}" = :stmt' if stmt_type else ''
-            queries.append(f'SELECT DISTINCT "{year}" AS evidence_year FROM {table} '
-                           f'WHERE "{company}" = :cvm AND "{year}" IS NOT NULL {scope}')
-        if not queries:
-            return []
         with self.engine.connect() as conn:
-            rows = conn.execute(text(' UNION '.join(queries) + ' ORDER BY evidence_year'),
-                                {'cvm': int(cd_cvm), 'stmt': stmt_type})
-            return [int(row[0]) for row in rows]
+            return read_evidence_years(conn, cd_cvm, stmt_type)
 
     def get_available_years(self, cd_cvm: int) -> list[int]:
         """Retorna os anos com dados anuais completos (DFP) para a empresa.
@@ -1316,9 +1253,9 @@ class CVMQueryLayer:
             return [int(year) for year in df["report_year"].tolist()]
 
         sql = text(
-            f"""
+            """
             SELECT DISTINCT "REPORT_YEAR"
-            FROM {reports_table()}
+            FROM compat_financial_reports
             WHERE "CD_CVM" = :cd_cvm
               AND "PERIOD_LABEL" = CAST("REPORT_YEAR" AS TEXT)
             ORDER BY "REPORT_YEAR"
@@ -1334,7 +1271,7 @@ class CVMQueryLayer:
         least one non-conflict row for the same ``PERIOD_LABEL``. This keeps
         freshness labels and export scope from overstating partial ITR loads.
         """
-        if not inspect(self.engine).has_table(reports_table()):
+        if not inspect(self.engine).has_table("compat_financial_reports"):
             return []
 
         statement_placeholders = ", ".join(
@@ -1353,7 +1290,7 @@ class CVMQueryLayer:
                 "REPORT_YEAR",
                 "PERIOD_LABEL",
                 COUNT(DISTINCT "STATEMENT_TYPE") AS statement_count
-            FROM {reports_table()}
+            FROM compat_financial_reports
             WHERE "CD_CVM" = :cd_cvm
               AND "STATEMENT_TYPE" IN ({statement_placeholders})
               AND "PERIOD_LABEL" IS NOT NULL
@@ -1492,9 +1429,9 @@ class CVMQueryLayer:
 
     def get_available_statements(self, cd_cvm: int) -> list[str]:
         sql = text(
-            f"""
+            """
             SELECT DISTINCT "STATEMENT_TYPE"
-            FROM {reports_table()}
+            FROM compat_financial_reports
             WHERE "CD_CVM" = :cd_cvm
             ORDER BY "STATEMENT_TYPE"
             """
@@ -1524,7 +1461,7 @@ class CVMQueryLayer:
             f"""
             SELECT "CD_CONTA", "DS_CONTA", "STANDARD_NAME", "LINE_ID_BASE",
                    "PERIOD_LABEL", "VL_CONTA"
-            FROM {reports_table()}
+            FROM compat_financial_reports
             WHERE "CD_CVM" = :cd_cvm
               AND "STATEMENT_TYPE" = :stmt
               AND "REPORT_YEAR" IN ({placeholders})
@@ -1546,11 +1483,11 @@ class CVMQueryLayer:
         stmt_types: list[str] | tuple[str, ...],
         exclude_conflicts: bool = True,
     ) -> dict[str, _pd().DataFrame]:
-        """Return multiple statement matrices with one raw financial_reports read.
+        """Return multiple statement matrices with one raw financial values read.
 
         The per-statement pivoting intentionally mirrors ``get_statement`` so
-        Excel exports keep using raw ``financial_reports`` values as the
-        canonical audit source.
+        Excel exports keep using raw ``financial_values`` (through
+        ``compat_financial_reports``) as the canonical audit source.
         """
         normalized_stmt_types = tuple(
             dict.fromkeys(
@@ -1583,7 +1520,7 @@ class CVMQueryLayer:
             SELECT "STATEMENT_TYPE", "CD_CONTA", "DS_CONTA", "STANDARD_NAME",
                    "LINE_ID_BASE",
                    "PERIOD_LABEL", "VL_CONTA"
-            FROM {reports_table()}
+            FROM compat_financial_reports
             WHERE "CD_CVM" = :cd_cvm
               AND "STATEMENT_TYPE" IN ({placeholders_s})
               AND "REPORT_YEAR" IN ({placeholders_y})
@@ -1625,46 +1562,7 @@ class CVMQueryLayer:
         return result
 
     def get_financial_qa(self, cd_cvm: int, years: list[int], stmt_type: str) -> list[dict]:
-        """Read scoped QA, including legacy events whose period was never recorded."""
-        if new_tables_enabled():
-            return self._get_financial_qa_from_new_tables(cd_cvm, years, stmt_type)
-        inspector = inspect(self.engine)
-        if not years or not inspector.has_table("qa_logs"):
-            return []
-        columns = {column['name'] for column in inspector.get_columns('qa_logs')}
-        placeholders = ', '.join(f':y{i}' for i in range(len(years)))
-        params = {f'y{i}': int(year) for i, year in enumerate(years)}
-        params.update(cvm=int(cd_cvm), stmt=stmt_type)
-        scope = f'AND ("REPORT_YEAR" IN ({placeholders}) OR "REPORT_YEAR" IS NULL)' if 'REPORT_YEAR' in columns else ''
-        with self.engine.connect() as conn:
-            rows = conn.execute(text(f'SELECT * FROM qa_logs WHERE "CD_CVM" = :cvm AND "STATEMENT_TYPE" = :stmt {scope} ORDER BY id'), params).mappings()
-            events = []
-            for row in rows:
-                if row.get('DETAILS_JSON'):
-                    events.append(json.loads(row['DETAILS_JSON']))
-                else:
-                    events.append(dict(type=row.get('ERROR_TYPE'), statement=row.get('STATEMENT_TYPE'),
-                                       period=row.get('PERIOD'), cd_conta=row.get('CD_CONTA'),
-                                       description=row.get('DESCRIPTION'), action=row.get('ACTION') or
-                                       'Legacy QA lacks source context; explicitly refresh the affected year to capture evidence.',
-                                       evidence_status='legacy_unknown'))
-            # Legacy events embed source_inputs; newer ones keep ids. A missing observation stays visible.
-            ids = sorted({i for e in events if 'source_inputs' not in e for i in e.get('source_ids') or []})
-            found = {}
-            for start in range(0, len(ids), 500):
-                chunk = ids[start:start + 500]
-                marks = ', '.join(f':o{i}' for i in range(len(chunk)))
-                found.update((row[0], json.loads(row[1])) for row in conn.execute(
-                    text(f'SELECT observation_id, payload_json FROM financial_source_observations '
-                         f'WHERE observation_id IN ({marks})'),
-                    {f'o{i}': value for i, value in enumerate(chunk)}))
-        for event in events:
-            if 'source_inputs' not in event and 'source_ids' in event:
-                event['source_inputs'] = [found.get(i) or {'observation_id': i, 'evidence_status': 'missing'}
-                                          for i in event['source_ids']]
-        return events
-
-    def _get_financial_qa_from_new_tables(self, cd_cvm: int, years: list[int], stmt_type: str) -> list[dict]:
+        """QA events of one statement and these years, each with its source inputs; a missing one stays visible."""
         if not years:
             return []
         with self.engine.connect() as conn:
@@ -1680,36 +1578,14 @@ class CVMQueryLayer:
         if not years:
             return set()
         with self.engine.connect() as conn:
-            if new_tables_enabled():
-                return read_lineage_years(conn, cd_cvm, stmt_type, years)
-            if not inspect(conn).has_table('financial_value_lineage'):
-                return set()
-            return {int(y) for (y,) in conn.execute(text(
-                'SELECT DISTINCT report_year FROM financial_value_lineage WHERE cd_cvm = :cvm '
-                'AND statement_type = :stmt AND report_year IN :years').bindparams(bindparam('years', expanding=True)),
-                {'cvm': int(cd_cvm), 'stmt': stmt_type, 'years': [int(y) for y in years]})}
+            return read_lineage_years(conn, cd_cvm, stmt_type, years)
 
     def get_statement_provenance(self, cd_cvm: int, years: list[int], stmt_type: str) -> dict:
-        """Read imported source and cell evidence without repairing legacy databases."""
-        result = {'source_observations': [], 'value_lineage': []}
+        """Read imported source and cell evidence."""
         if not years:
-            return result
-        if new_tables_enabled():
-            with self.engine.connect() as conn:
-                return read_statement_provenance(conn, cd_cvm, stmt_type, years)
-        inspector = inspect(self.engine)
-        params = {f'y{i}': int(year) for i, year in enumerate(years)}
-        params.update(cvm=int(cd_cvm), stmt=stmt_type)
-        placeholders = ', '.join(f':y{i}' for i in range(len(years)))
-        for key, table in [('source_observations', 'financial_source_observations'), ('value_lineage', 'financial_value_lineage')]:
-            if inspector.has_table(table):
-                columns = 'payload_json, imported_at' if key == 'source_observations' else 'payload_json'
-                with self.engine.connect() as conn:
-                    rows = conn.execute(text(f'SELECT {columns} FROM {table} WHERE cd_cvm = :cvm '
-                                             f'AND statement_type = :stmt AND report_year IN ({placeholders})'), params)
-                    result[key] = [dict(json.loads(row[0]), imported_at=row[1]) if key == 'source_observations'
-                                   else json.loads(row[0]) for row in rows]
-        return result
+            return {'source_observations': [], 'value_lineage': []}
+        with self.engine.connect() as conn:
+            return read_statement_provenance(conn, cd_cvm, stmt_type, years)
 
     @slow_query_warn(threshold_ms=200)
     def get_kpi_accounts(self, cd_cvm: int, years: list[int]) -> _pd().DataFrame:
@@ -1731,7 +1607,7 @@ class CVMQueryLayer:
         sql = text(
             f"""
             SELECT "REPORT_YEAR", "PERIOD_LABEL", "CD_CONTA", SUM("VL_CONTA") AS "VL_CONTA"
-            FROM {reports_table()}
+            FROM compat_financial_reports
             WHERE "CD_CVM" = :cd_cvm
               AND "REPORT_YEAR" IN ({placeholders_y})
               AND "CD_CONTA" IN ({placeholders_c})
@@ -1776,7 +1652,7 @@ class CVMQueryLayer:
         sql = text(
             f"""
             SELECT "REPORT_YEAR", "PERIOD_LABEL", "CD_CONTA", SUM("VL_CONTA") AS "VL_CONTA"
-            FROM {reports_table()}
+            FROM compat_financial_reports
             WHERE "CD_CVM" = :cd_cvm
               AND "REPORT_YEAR" IN ({placeholders_y})
               AND "CD_CONTA" IN ({placeholders_c})
@@ -1872,7 +1748,7 @@ class CVMQueryLayer:
             SELECT "REPORT_YEAR", "PERIOD_LABEL",
                    CASE WHEN MAX(CASE WHEN "QA_CONFLICT" = true OR "VL_CONTA" IS NULL THEN 1 ELSE 0 END) = 0
                         THEN SUM(ABS("VL_CONTA")) END AS da_value
-            FROM {reports_table()}
+            FROM compat_financial_reports
             WHERE "CD_CVM" = :cd_cvm
               AND "STATEMENT_TYPE" = 'DFC'
               AND "REPORT_YEAR" IN ({placeholders})
@@ -1898,7 +1774,7 @@ class CVMQueryLayer:
             SELECT "REPORT_YEAR", "PERIOD_LABEL",
                    CASE WHEN MAX(CASE WHEN "QA_CONFLICT" = true OR "VL_CONTA" IS NULL THEN 1 ELSE 0 END) = 0
                         THEN SUM(ABS("VL_CONTA")) END AS da_value
-            FROM {reports_table()}
+            FROM compat_financial_reports
             WHERE "CD_CVM" = :cd_cvm
               AND "STATEMENT_TYPE" = 'DFC'
               AND "REPORT_YEAR" IN ({placeholders})

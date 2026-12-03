@@ -51,12 +51,12 @@ def main():
 
     engine = build_engine(settings)
     
-    # 1. Carrega as empresas existentes no banco (de financial_reports e companies)
+    # 1. Load the companies in the database (financial values and companies)
     log.info("Buscando empresas ativas no banco e catálogo...")
     with engine.connect() as conn:
         db_codes = {
             int(r[0]) for r in conn.execute(
-                text('SELECT DISTINCT "CD_CVM" FROM financial_reports')
+                text('SELECT DISTINCT "CD_CVM" FROM compat_financial_reports')
             ).fetchall()
         }
         try:

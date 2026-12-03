@@ -3,7 +3,7 @@
 Popula a tabela `companies` com metadados de empresa.
 
 Cruza:
-  - financial_reports
+  - compat_financial_reports (view over financial_values)
   - cadastro da CVM
   - ticker_map
 """
@@ -67,11 +67,11 @@ def fetch_cvm_master(timeout: int) -> pd.DataFrame:
 
 def load_existing_companies(conn) -> pd.DataFrame:
     df = pd.read_sql(
-        text('SELECT DISTINCT "CD_CVM", "COMPANY_NAME", "COMPANY_TYPE" FROM financial_reports ORDER BY "CD_CVM"'),
+        text('SELECT DISTINCT "CD_CVM", "COMPANY_NAME", "COMPANY_TYPE" FROM compat_financial_reports ORDER BY "CD_CVM"'),
         conn,
     )
     df["CD_CVM"] = df["CD_CVM"].astype(int)
-    log.info("  %s empresas distintas em financial_reports", len(df))
+    log.info("  %s distinct companies in compat_financial_reports", len(df))
     return df
 
 
@@ -126,7 +126,7 @@ def upsert_companies(conn, df: pd.DataFrame, dry_run: bool) -> None:
     try:
         conn.execute(text("SELECT 1 FROM companies LIMIT 1"))
     except Exception:
-        log.error("  Tabela companies nao existe. Execute: python scripts/setup/setup_db.py --step 2")
+        log.error("  Tabela companies nao existe. Start the app once (init_db_tables creates it)")
         return
 
     upsert_sql = text(
@@ -211,7 +211,7 @@ def main() -> None:
     report = collect_startup_report(
         settings,
         require_database=True,
-        required_tables=("financial_reports", "companies"),
+        required_tables=("financial_values", "companies"),
         require_canonical_accounts=False,
     )
     if report.issues:

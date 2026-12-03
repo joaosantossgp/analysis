@@ -67,9 +67,7 @@ class StatusDiagnosticsMixin:
                         elif key == "refresh_worker_last_error":
                             payload["last_error"] = value or None
 
-                from src.financials.financial_tables import new_tables_enabled  # noqa: PLC0415
-
-                jobs_table = "data_update_jobs" if new_tables_enabled() else "refresh_jobs"  # #726
+                jobs_table = "data_update_jobs"  # #726
                 if jobs_table in present:
                     row = conn.execute(
                         f"SELECT COUNT(*) FROM {jobs_table} WHERE lower(state) IN ('queued', 'running')"
@@ -298,9 +296,6 @@ class StatusDiagnosticsMixin:
         """
         import sqlite3  # noqa: PLC0415
 
-        from src.financials.financial_tables import new_tables_enabled, reports_table  # noqa: PLC0415
-        from src.refresh.data_update_store import refresh_jobs_table, refresh_status_table  # noqa: PLC0415
-
         try:
             p = params or {}
             svc = self._svc()
@@ -333,11 +328,12 @@ class StatusDiagnosticsMixin:
                         cur = conn.cursor()
                         cur.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")
                         present = {row[0] for row in cur.fetchall()}
-                        # Dev flag (#724): financial rows from the compat view; one qa_logs row per QA event period.
-                        sources = {"financial_reports": reports_table(),
-                                   "qa_logs": "qa_event_periods" if new_tables_enabled() else "qa_logs",
-                                   "refresh_jobs": refresh_jobs_table(),
-                                   "company_refresh_status": refresh_status_table()}
+                        # The payload keeps the pre-#728 keys: financial rows from the compat view (#724),
+                        # one qa_logs row per QA event period.
+                        sources = {"financial_reports": "compat_financial_reports",
+                                   "qa_logs": "qa_event_periods",
+                                   "refresh_jobs": "compat_refresh_jobs",
+                                   "company_refresh_status": "compat_company_refresh_status"}
                         status = sources["company_refresh_status"]
                         reports = sources["financial_reports"]
                         if reports in present:
