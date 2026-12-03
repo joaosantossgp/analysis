@@ -132,7 +132,7 @@ navigation contains Home, Companies, Sectors, Indicators and Settings.
 
 | Workspace / surface | Current routes | Purpose |
 |---|---|---|
-| Home | `/` | Analyst Home and optional saved widgets |
+| Home | `/` | Analyst Home: database status and the way into Companies (no widgets until rebuilt, #750) |
 | Companies directory | `/empresas` | Company selection |
 | Company analysis | `/empresas/:cdCvm`, `/empresas/:cdCvm/demonstrativos`, `/empresas/:cdCvm/coverage` | Overview, Financial Statements and company Coverage Status |
 | Company Excel mapping | `/empresas/:cdCvm/model-mapping` | Model mapping, also available in the dedicated Excel Mapping window |
@@ -189,10 +189,8 @@ The remaining fixed-path redirects do not forward query parameters or fragments.
 notice with links to Home and Companies, without loading news. It is not an active
 News workspace or a redirect to a news feed.
 
-Saved Home `top-news` widgets render
-[RetiredNewsCard](../apps/desktop-web/src/components/home/widgets/RetiredNewsCard.tsx#L5),
-which preserves the saved configuration, offers removal and does not query news.
-The widget is no longer offered for new layouts. These two components are all
+Home has no widgets (#750), so a saved `top-news` widget is no longer rendered;
+its saved configuration stays in local storage. That page is all
 that remains of News: the backend, bridge methods, dev server, mocks and the
 `news.db` database were removed (#721). A `news.db` left on disk by an earlier
 version is never opened or deleted; Settings · Storage reports it as removable

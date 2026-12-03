@@ -69,9 +69,9 @@ inside Companies distinct from company Coverage Status and Settings' local-data
 coverage. Indicators retains Library and Energy; indicator source health belongs
 in Settings.
 
-News is retired from active workspaces. Existing News URLs and saved Home widgets
-show retirement notices without querying news; preserve saved settings and data,
-and leave widget removal to the user. Do not offer new News navigation or widgets.
+News is retired from active workspaces. Existing News URLs show a retirement
+notice without querying news; preserve saved settings and data. Do not offer new
+News navigation or widgets.
 See the [product ownership contract](PRODUCT.md#primary-navigation-and-home) and
 [current routes and compatibility behavior](architecture.md#active-routes).
 

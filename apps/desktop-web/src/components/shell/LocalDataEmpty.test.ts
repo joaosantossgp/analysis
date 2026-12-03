@@ -44,14 +44,13 @@ describe("LocalDataEmptyState", () => {
 });
 
 describe("EmptyDatabaseHero", () => {
-  const hero = createElement(EmptyDatabaseHero, { onLoadRecommended: () => {}, onChooseWidgets: () => {} });
+  const hero = createElement(EmptyDatabaseHero);
 
   it("leads an empty Home with one primary download", () => {
     const html = withState(S.empty, hero);
     expect(html).toContain("No CVM data on this computer yet");
     expect(html.match(/background:var\(--color-action-primary\)/g)?.length).toBe(1);
-    expect(html).toContain("Load recommended layout");
-    expect(html).toContain("Choose widgets");
+    expect(html.match(/<button/g)?.length).toBe(1);
   });
 
   it("shows progress and a path to Companies during the first download", () => {

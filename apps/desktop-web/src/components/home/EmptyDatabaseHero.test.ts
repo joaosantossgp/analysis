@@ -13,13 +13,20 @@ function render(state: unknown) {
   client.setQueryData(["local-database-state"], state);
   return renderToStaticMarkup(
     createElement(QueryClientProvider, { client },
-      createElement(MemoryRouter, null, createElement(EmptyDatabaseHero, { onLoadRecommended: () => {}, onChooseWidgets: () => {} }))),
+      createElement(MemoryRouter, null, createElement(EmptyDatabaseHero))),
   );
 }
 
 describe("EmptyDatabaseHero", () => {
   it("offers the first download on an empty database", () => {
     expect(render(S.empty)).toContain("No CVM data on this computer yet");
+  });
+
+  // #750: Home has no widgets, so the hero offers the data action alone.
+  it("offers no layout action", () => {
+    const html = render(S.empty);
+    expect(html).not.toContain("Load recommended layout");
+    expect(html).not.toContain("Choose widgets");
   });
 
   // #579: the first companies land long before the first full run ends.

@@ -51,7 +51,7 @@ with contextual tabs in
 
 | Primary entry | Route | Ownership |
 |---|---|---|
-| Home | `/` | Analyst Home and optional widgets |
+| Home | `/` | Analyst Home: database status and the way into Companies (no widgets until rebuilt, #750) |
 | Companies | `/empresas` | Directory, company analysis, Coverage (`/empresas/coverage`) and Assets & Mapping (`/empresas/assets`) |
 | Sectors | `/setores` | Sector/subsector directory and analysis |
 | Indicators | `/indicators` | Indicator Library and Energy |
@@ -63,9 +63,7 @@ separate surface.
 Company Excel mapping retains its route and dedicated window.
 
 News was removed. Old `/news/*` URLs show
-[RetiredNewsPage](../../apps/desktop-web/src/routes/RetiredNewsPage.tsx#L4), and
-saved Home news widgets show
-[RetiredNewsCard](../../apps/desktop-web/src/components/home/widgets/RetiredNewsCard.tsx#L5)
+[RetiredNewsPage](../../apps/desktop-web/src/routes/RetiredNewsPage.tsx#L4)
 without querying news. `src/news/`, the News bridge, `desktop/news_dev_server.py`
 and the News mocks and types were deleted (#721); a leftover `news.db` is only
 reported in Settings · Storage as removable.

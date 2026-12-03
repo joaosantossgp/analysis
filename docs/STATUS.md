@@ -35,6 +35,9 @@ Keep detail in the owning contract or dated evidence. Last updated: 2026-12-03.
 ## Active work and direction
 
 - [GitHub Issues](https://github.com/joaosantossgp/analysis/issues) owns live work status.
+- Home has no widgets (owner decision, 2026-12-03, #750): the old widget set was
+  removed and widgets will be rebuilt later; see the
+  [Home contract](PRODUCT.md#primary-navigation-and-home).
 - Evolve the existing app through scoped analyst improvements. Multi-window work,
   shell/storage migration and the withdrawn entity-registry plan are not approved;
   see [delivery direction](PRODUCT_DIRECTION.md#delivery-direction-2026-11-13).

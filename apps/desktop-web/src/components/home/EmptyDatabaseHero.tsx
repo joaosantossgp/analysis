@@ -1,22 +1,13 @@
 import { Link } from "react-router-dom";
 
 import { DataAction } from "@/components/shell/DataAction";
-import { Button } from "@/components/ui/Button";
 import { useLocalDatabaseState, useOnline } from "@/lib/api/localDatabase";
 import { describeLocalDatabaseState } from "@/lib/localDatabase/describe";
 import { openDataPanel } from "@/lib/localDatabase/panel";
 import { showsHomeHero } from "@/lib/localDatabase/runStatus";
 
-type Props = {
-  onLoadRecommended: () => void;
-  onChooseWidgets: () => void;
-};
-
-/**
- * Home lead while the local database has no statements (prototype variant E):
- * one primary action, layout choices kept as quiet secondary actions.
- */
-export function EmptyDatabaseHero({ onLoadRecommended, onChooseWidgets }: Props) {
+/** Home lead while the local database has no statements: the data action alone. */
+export function EmptyDatabaseHero() {
   const { data } = useLocalDatabaseState();
   const online = useOnline();
   if (!data || !showsHomeHero(data)) return null;
@@ -58,10 +49,6 @@ export function EmptyDatabaseHero({ onLoadRecommended, onChooseWidgets }: Props)
             Open Companies to watch progress →
           </Link>
         ) : null}
-      </div>
-      <div className="flex items-center justify-center gap-2 pt-2">
-        <Button variant="ghost" size="xs" onClick={onLoadRecommended}>Load recommended layout</Button>
-        <Button variant="ghost" size="xs" onClick={onChooseWidgets}>Choose widgets</Button>
       </div>
     </section>
   );
