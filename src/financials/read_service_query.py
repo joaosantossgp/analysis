@@ -68,7 +68,9 @@ from src.refresh.jobs import (
     REFRESH_STAGE_WEIGHTS,
     RefreshJobRepository,
     ensure_refresh_runtime_tables_for_connection,
+    open_job_repository,
 )
+from src.refresh.data_update_store import refresh_status_table
 from src.refresh.service import HeadlessRefreshService
 from src.financials.statement_summary import build_general_summary_blocks
 from src.platform.db import build_engine
@@ -111,7 +113,7 @@ class ReadServiceQueryMixin:
         self.settings = settings or get_settings()
         self.engine = build_engine(self.settings)
         self.query_layer = CVMQueryLayer(engine=self.engine)
-        self.refresh_job_repository = RefreshJobRepository(self.engine)
+        self.refresh_job_repository = open_job_repository(self.engine)
         self.excel_mapping_repository = ExcelMappingRepository(self.engine)
         self._company_catalog = None
         self._refresh_service = None
@@ -332,12 +334,13 @@ class ReadServiceQueryMixin:
 
     def _get_company_financial_refresh_record(self, cd_cvm: int) -> dict[str, Any]:
         inspector = inspect(self.engine)
-        if not inspector.has_table("company_refresh_status"):
+        status_table = refresh_status_table()
+        if not inspector.has_table(status_table):
             return {}
 
         columns = {
             str(column.get("name") or "").lower()
-            for column in inspector.get_columns("company_refresh_status")
+            for column in inspector.get_columns(status_table)
         }
         select_columns = [
             "last_status" if "last_status" in columns else "NULL AS last_status",
@@ -351,7 +354,7 @@ class ReadServiceQueryMixin:
         sql = text(
             f"""
             SELECT {", ".join(select_columns)}
-            FROM company_refresh_status
+            FROM {status_table}
             WHERE cd_cvm = :cd_cvm
             LIMIT 1
             """
@@ -949,7 +952,7 @@ class ReadServiceQueryMixin:
                 import pandas as _pd  # noqa: PLC0415
                 failed_df = _pd.read_sql(
                     _sa_text(
-                        "SELECT cd_cvm FROM company_refresh_status "
+                        f"SELECT cd_cvm FROM {refresh_status_table()} "
                         "WHERE last_status IN ('error', 'failed', 'dispatch_failed')"
                     ),
                     self.query_layer.engine,

@@ -546,7 +546,7 @@ def test_request_refresh_returns_202_and_enqueues_internal_job(client: TestClien
     assert payload["status"] == "queued"
     assert isinstance(payload["job_id"], str) and payload["job_id"]
     assert isinstance(payload["accepted_at"], str)
-    assert "enfileirada" in payload["message"].lower()
+    assert "queued" in payload["message"].lower()
     assert payload["status_reason_code"] == "refresh_queued"
     assert "awaiting internal processing" in payload["status_reason_message"].lower()
     assert payload["is_retry_allowed"] is False

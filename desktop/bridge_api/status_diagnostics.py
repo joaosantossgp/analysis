@@ -67,9 +67,12 @@ class StatusDiagnosticsMixin:
                         elif key == "refresh_worker_last_error":
                             payload["last_error"] = value or None
 
-                if "refresh_jobs" in present:
+                from src.financials.financial_tables import new_tables_enabled  # noqa: PLC0415
+
+                jobs_table = "data_update_jobs" if new_tables_enabled() else "refresh_jobs"  # #726
+                if jobs_table in present:
                     row = conn.execute(
-                        "SELECT COUNT(*) FROM refresh_jobs WHERE lower(state) IN ('queued', 'running')"
+                        f"SELECT COUNT(*) FROM {jobs_table} WHERE lower(state) IN ('queued', 'running')"
                     ).fetchone()
                     payload["active_jobs"] = int(row[0] or 0) if row else 0
 
@@ -296,6 +299,7 @@ class StatusDiagnosticsMixin:
         import sqlite3  # noqa: PLC0415
 
         from src.financials.financial_tables import new_tables_enabled, reports_table  # noqa: PLC0415
+        from src.refresh.data_update_store import refresh_jobs_table, refresh_status_table  # noqa: PLC0415
 
         try:
             p = params or {}
@@ -331,7 +335,10 @@ class StatusDiagnosticsMixin:
                         present = {row[0] for row in cur.fetchall()}
                         # Dev flag (#724): financial rows from the compat view; one qa_logs row per QA event period.
                         sources = {"financial_reports": reports_table(),
-                                   "qa_logs": "qa_event_periods" if new_tables_enabled() else "qa_logs"}
+                                   "qa_logs": "qa_event_periods" if new_tables_enabled() else "qa_logs",
+                                   "refresh_jobs": refresh_jobs_table(),
+                                   "company_refresh_status": refresh_status_table()}
+                        status = sources["company_refresh_status"]
                         reports = sources["financial_reports"]
                         if reports in present:
                             cur.execute(f'SELECT EXISTS(SELECT 1 FROM "{reports}")')
@@ -362,11 +369,11 @@ class StatusDiagnosticsMixin:
                                     latest_period_label = str(row[1]) if row[1] else None
                             except Exception:
                                 pass
-                        if "company_refresh_status" in present:
+                        if status in present:
                             try:
                                 cur.execute(
                                     "SELECT MAX(last_success_at), MAX(last_attempt_at) "
-                                    'FROM "company_refresh_status"'
+                                    f'FROM "{status}"'
                                 )
                                 row = cur.fetchone() or (None, None)
                                 latest_success_at = str(row[0]) if row[0] else None
@@ -375,7 +382,7 @@ class StatusDiagnosticsMixin:
                                 pass
                             try:
                                 cur.execute(
-                                    "SELECT last_error FROM \"company_refresh_status\" "
+                                    f"SELECT last_error FROM \"{status}\" "
                                     "WHERE last_error IS NOT NULL AND last_error <> '' "
                                     "ORDER BY last_attempt_at DESC LIMIT 1"
                                 )
@@ -386,7 +393,7 @@ class StatusDiagnosticsMixin:
                                 pass
                             try:
                                 cur.execute(
-                                    "SELECT COUNT(*) FROM \"company_refresh_status\" "
+                                    f"SELECT COUNT(*) FROM \"{status}\" "
                                     "WHERE last_error IS NOT NULL AND last_error <> ''"
                                 )
                                 row = cur.fetchone()

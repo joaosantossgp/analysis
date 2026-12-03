@@ -23,6 +23,7 @@ from src.refresh.jobs import (
     JOB_STATE_SUCCESS,
     RefreshJobRecord,
     RefreshJobRepository,
+    open_job_repository,
 )
 from src.refresh.service import HeadlessRefreshService
 from src.financials.financial_tables import reports_table
@@ -97,7 +98,7 @@ class RefreshJobWorker:
     ) -> None:
         self.settings = settings or get_settings()
         self.logger = logger or logging.getLogger(__name__)
-        self.repository = repository or RefreshJobRepository(build_engine(self.settings))
+        self.repository = repository or open_job_repository(build_engine(self.settings))
         self.refresh_service = refresh_service or HeadlessRefreshService(
             settings=self.settings,
             logger=self.logger,

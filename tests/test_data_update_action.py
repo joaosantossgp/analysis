@@ -231,7 +231,7 @@ def test_light_job_reader_never_rewrites_the_store(tmp_path):
     jobs_path.write_text(original, encoding="utf-8")
     import desktop.bridge_api.refresh as refresh_module
 
-    original_path = refresh_module.RefreshBridgeMixin._refresh_jobs_path
+    original_path = refresh_module.RefreshBridgeMixin.__dict__["_refresh_jobs_path"]  # keep the staticmethod
     refresh_module.RefreshBridgeMixin._refresh_jobs_path = staticmethod(lambda: jobs_path)
     try:
         bridge._load_refresh_jobs_light()

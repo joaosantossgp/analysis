@@ -215,11 +215,29 @@ class BaseBridgeMixin:
                         "companies",
                         include_count=True,
                     ),
-                    "company_refresh_status": self._table_fingerprint(
-                        cur,
-                        "company_refresh_status",
-                        max_columns=("updated_at", "last_success_at", "last_attempt_at"),
-                        include_count=True,
+                    "company_refresh_status": (
+                        {
+                            # Dev flag (#726): the status view reads both tables.
+                            "status": self._table_fingerprint(
+                                cur,
+                                "company_data_status",
+                                max_columns=("updated_at", "last_success_at", "last_attempt_at"),
+                                include_count=True,
+                            ),
+                            "jobs": self._table_fingerprint(
+                                cur,
+                                "data_update_jobs",
+                                max_columns=("heartbeat_at", "started_at", "finished_at"),
+                                include_count=True,
+                            ),
+                        }
+                        if new_tables_enabled()
+                        else self._table_fingerprint(
+                            cur,
+                            "company_refresh_status",
+                            max_columns=("updated_at", "last_success_at", "last_attempt_at"),
+                            include_count=True,
+                        )
                     ),
                 }
         except Exception:

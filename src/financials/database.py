@@ -11,7 +11,7 @@ from sqlalchemy.exc import OperationalError
 
 from src.companies.gics_manual_mapping import resolve_gics_classification
 from src.energy_kpi.schema import get_energy_kpi_engine
-from src.financials.financial_tables import new_tables_enabled, write_financial_tables
+from src.financials.financial_tables import new_tables_enabled, record_failed_import, write_financial_tables
 from src.financials.marts import mark_financial_marts_stale
 from src.financials.migrations import migrate_schema
 from src.platform.db import create_sqlite_engine
@@ -320,19 +320,49 @@ class CVMDatabase:
             return 2000 + int(label[2:])
         return None
 
+    @staticmethod
+    def _import_scopes(processed_reports: dict) -> set[tuple[str, int]]:
+        """The (statement, year) pairs an import replaces."""
+        scopes = set()
+        for statement, frame in processed_reports.items():
+            if frame is None:
+                continue
+            for col in frame.columns:
+                label = str(col)
+                if re.fullmatch(r"\d{4}", label):
+                    scopes.add((statement, int(label)))
+                elif re.fullmatch(r"[1-4]Q\d{2}", label):
+                    scopes.add((statement, 2000 + int(label[2:])))
+        return scopes
+
     def insert_company_data(self, company_name: str, cvm_code: int, company_type: str,
-                            processed_reports: dict, qa_logs: list,
-                            setor_cvm: str | None = None,
-                            ticker_b3: str | None = None,
-                            cnpj: str | None = None,
-                            source_files: dict | None = None):
+                            processed_reports: dict, qa_logs: list, *metadata, **named_metadata):
         """
         Melts wide dataframes into long format and inserts them into the database.
         Replace only imported statement-years, preserving source observations.
         Financial rows, lineage and QA are committed in one transaction.
         With the dev flag on, the ADR 0012 tables are written in the same transaction;
-        ``source_files`` then maps each CSV member to its ZIP provenance.
+        ``source_files`` then maps each CSV member to its ZIP provenance, and an import
+        that rolls back is recorded as an ``error`` run (#726).
         """
+        try:
+            return self._insert_company_data(company_name, cvm_code, company_type, processed_reports, qa_logs,
+                                             *metadata, **named_metadata)
+        except Exception as exc:
+            if new_tables_enabled():
+                try:
+                    record_failed_import(self._engine, int(cvm_code), sorted(self._import_scopes(processed_reports)),
+                                         exc)
+                except Exception:  # never hide the import's own error
+                    logger.exception("could not record the failed import of cd_cvm=%s", cvm_code)
+            raise
+
+    def _insert_company_data(self, company_name: str, cvm_code: int, company_type: str,
+                             processed_reports: dict, qa_logs: list,
+                             setor_cvm: str | None = None,
+                             ticker_b3: str | None = None,
+                             cnpj: str | None = None,
+                             source_files: dict | None = None):
         with self._engine.begin() as conn:
             # 0. Persistir metadados na tabela companies
             # Nested transaction so a metadata failure doesn't abort the main data writes.
@@ -352,16 +382,7 @@ class CVMDatabase:
                 )
 
             # Scope replacements to explicitly imported statement-years.
-            scopes = set()
-            for statement, frame in processed_reports.items():
-                if frame is None:
-                    continue
-                for col in frame.columns:
-                    label = str(col)
-                    if re.fullmatch(r"\d{4}", label):
-                        scopes.add((statement, int(label)))
-                    elif re.fullmatch(r"[1-4]Q\d{2}", label):
-                        scopes.add((statement, 2000 + int(label[2:])))
+            scopes = self._import_scopes(processed_reports)
             for statement, year in scopes:
                 params = {"cvm": int(cvm_code), "stmt": statement, "year": year}
                 for table in ("financial_reports", "qa_logs"):

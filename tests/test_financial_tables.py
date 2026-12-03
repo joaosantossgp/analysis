@@ -104,6 +104,15 @@ def _new_tables(db, year: int | None = None) -> dict[str, list[str]]:
     return snapshot
 
 
+def _failed_import_runs(db) -> list[tuple]:
+    with db._engine.connect() as conn:
+        rows = conn.execute(text(
+            "SELECT cd_cvm, start_year, end_year, state, companies_done, error_message FROM data_update_runs "
+            "WHERE kind = 'company_import' AND state = 'error'")).all()
+    assert all("Error: " in row[-1] for row in rows)
+    return [tuple(row[:-1]) for row in rows]
+
+
 def _compare(db) -> dict:
     with db._engine.connect() as conn:
         return compare_financial_tables(conn)
@@ -202,7 +211,10 @@ def test_evidence_the_new_tables_cannot_hold_fails_the_whole_import(importer, fl
     plain = pd.DataFrame([{"LINE_ID_BASE": "6.01", "CD_CONTA": "6.01", "DS_CONTA": "Cash", "2024": 10.0}])
     with pytest.raises(ValueError, match="no periodization evidence"):
         importer.db.insert_company_data("VALE", 4170, "comercial", {"DFC": plain}, [])
-    assert set(_counts(importer.db, OLD_TABLES + NEW_TABLES).values()) == {0}
+    counts = _counts(importer.db, OLD_TABLES + NEW_TABLES)
+    assert counts.pop("data_update_runs") == 1  # the failed import is recorded (#726)
+    assert set(counts.values()) == {0}
+    assert _failed_import_runs(importer.db) == [(4170, 2024, 2024, "error", 0)]
 
 
 def test_comparison_reports_a_changed_value(importer, flag_on):
@@ -269,7 +281,9 @@ def test_a_failed_write_rolls_back_current_and_new_tables(importer, flag_on, mon
 
     assert _old_tables(importer.db) == old
     assert _new_tables(importer.db) == new
-    assert _counts(importer.db, ["data_update_runs"]) == runs
+    # Rolled back with its rows, then recorded on its own as a failed import (#726).
+    assert _counts(importer.db, ["data_update_runs"]) == {"data_update_runs": runs["data_update_runs"] + 1}
+    assert _failed_import_runs(importer.db) == [(4170, 2024, 2024, "error", 0)]
 
 
 def test_a_zip_downloaded_by_this_process_keeps_its_download_time(importer):

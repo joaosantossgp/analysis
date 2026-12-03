@@ -13,12 +13,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
-from uuid import uuid4
 
 from src.companies.identity import CompanyIdentityResolver
 from src.financials.financial_tables import reports_table
 from src.platform.settings import AppSettings, build_settings
 from src.refresh.batch_jobs import BatchRefreshJobManager
+from src.refresh.data_update_store import refresh_status_table
 from src.refresh.service import HeadlessRefreshService
 
 
@@ -276,7 +276,7 @@ class IntelligentSelectorService:
     def _load_refresh_status_map(self) -> dict[int, dict[str, Any]]:
         if not self.db_path.exists():
             return {}
-        query = """
+        query = f"""
             SELECT
                 cd_cvm,
                 company_name,
@@ -285,7 +285,7 @@ class IntelligentSelectorService:
                 last_status,
                 last_error,
                 last_rows_inserted
-            FROM company_refresh_status
+            FROM {refresh_status_table()}
         """
         try:
             with sqlite3.connect(str(self.db_path)) as conn:
@@ -323,9 +323,9 @@ class IntelligentSelectorService:
     def _latest_refresh_success_marker(self) -> str:
         if not self.db_path.exists():
             return ""
-        query = """
+        query = f"""
             SELECT MAX(last_success_at) AS last_success_at
-            FROM company_refresh_status
+            FROM {refresh_status_table()}
             WHERE last_success_at IS NOT NULL
         """
         try:
@@ -471,9 +471,9 @@ class IntelligentSelectorService:
     def _estimate_throughput_per_hour(self) -> dict[str, Any]:
         if not self.db_path.exists():
             return {"per_hour": None, "sample_size": 0, "confidence": "low"}
-        query = """
+        query = f"""
             SELECT last_success_at
-            FROM company_refresh_status
+            FROM {refresh_status_table()}
             WHERE last_status = 'success'
               AND last_success_at IS NOT NULL
             ORDER BY last_success_at DESC
@@ -1026,10 +1026,9 @@ class DesktopRefreshJobManager(BatchRefreshJobManager):
 
     def record_failed_start(self, *, scope: str, error: str) -> str:
         """Records a run that failed before any company was queued, so the shell shows Failed (#580)."""
-        job_id = uuid4().hex
         now = self._now_iso()
         job = {
-            "job_id": job_id,
+            "job_id": None,
             "state": "error",
             "mode": "missing",
             "accepted_at": now,
@@ -1049,6 +1048,7 @@ class DesktopRefreshJobManager(BatchRefreshJobManager):
             "result": None,
         }
         with self._lock:
+            job["job_id"] = job_id = self._new_job_id(job)
             self._jobs[job_id] = job
             self._save_jobs()
         return job_id
