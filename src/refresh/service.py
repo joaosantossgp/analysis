@@ -19,6 +19,7 @@ from src.refresh.data_update_store import write_company_results
 from src.refresh.jobs import ensure_refresh_runtime_tables_for_connection
 from src.financials.scraper import CVMScraper
 from src.financials.financial_tables import new_tables_enabled, reports_table
+from src.financials.legacy_upgrade import LegacyUpgradeError, is_legacy_database
 from src.financials.marts import refresh_financial_marts
 from src.financials.source_cache import AnnualSourceCache
 from src.platform.settings import AppSettings, get_settings
@@ -443,6 +444,20 @@ class HeadlessRefreshService:
             )
             stage_callback(RefreshProgressUpdate(stage="finalizing", current=1, total=1, message=message))
 
+    def _refuse_legacy_database(self) -> None:
+        """A legacy database waits for the analyst's upgrade (#727): no data update writes into it."""
+        engine = self._engine_for()
+        try:
+            with engine.connect() as conn:
+                legacy = is_legacy_database(conn)
+        finally:
+            engine.dispose()
+        if legacy:
+            raise LegacyUpgradeError(
+                "This database is in the old format. Upgrade the database first "
+                "(Home, or Settings -> Storage); its financial data is then downloaded again."
+            )
+
     def _persist_refresh_log(self, result: RefreshResult) -> None:
         log_path = self.settings.paths.logs_dir / "refresh_runs.jsonl"
         append_jsonl(log_path, result.to_dict())
@@ -458,6 +473,8 @@ class HeadlessRefreshService:
         source_cache: AnnualSourceCache | None = None,
         run_id: int | None = None,
     ) -> RefreshResult:
+        if new_tables_enabled():
+            self._refuse_legacy_database()
         # Market-cap snapshots are read-only during refresh flows. They remain
         # available to offline consumers but are never fetched or replaced here.
         market_cap_result = None

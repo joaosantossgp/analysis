@@ -474,6 +474,76 @@ class RefreshBridgeMixin:
                 "error": str(exc),
             })
 
+    LEGACY_BACKUP_CONFIRMATION = "DELETE"
+
+    def upgrade_legacy_database(self, params=None) -> dict:
+        """Convert a legacy database (ADR 0012, #727): analyst work copied, the old file kept as the backup.
+
+        Local only: nothing is downloaded; the analyst starts the data update afterwards.
+        """
+        if not self._is_write_allowed():
+            return self._sanitize_for_json(self._write_blocked_response("upgrade_legacy_database"))
+        from src.financials.financial_tables import new_tables_enabled  # noqa: PLC0415
+        from src.financials.legacy_upgrade import (  # noqa: PLC0415
+            LegacyUpgradeError,
+            convert_legacy_database,
+            is_legacy_database,
+        )
+
+        try:
+            if not new_tables_enabled():  # #728 ships the upgrade with the cutover
+                raise LegacyUpgradeError("The database upgrade is not available in this version.")
+            svc = self._svc()
+            if svc.settings.database_url:
+                raise LegacyUpgradeError("The upgrade is only supported for the local SQLite database.")
+            with svc.engine.connect() as conn:
+                if not is_legacy_database(conn):
+                    raise LegacyUpgradeError("This database does not need an upgrade.")
+            if self._active_refresh_job() is not None:
+                raise LegacyUpgradeError("An update is in progress. Wait for it to finish before upgrading.")
+            db_path = Path(svc.settings.paths.db_path)
+            self._reset_bridge_runtime()
+            # Again right before the swap: the refresh worker and the shell reconnect while the new file is built.
+            result = convert_legacy_database(db_path, release=self._reset_bridge_runtime)
+        except Exception as exc:
+            logger.warning("upgrade_legacy_database failed: %s", exc)
+            self._append_runtime_log(f"upgrade_legacy_database failed: {exc}")
+            return self._sanitize_for_json({"ok": False, "error": str(exc)})
+        self._append_runtime_log(
+            f"upgrade_legacy_database: backup {result['backup_path']}; copied {result['copied']}; "
+            f"left in the backup {result['left_in_backup']}"
+        )
+        return self._sanitize_for_json({
+            "ok": True,
+            **result,
+            "message": "Database upgraded. Your work was converted and the old database is kept as a backup. "
+                       "Download CVM data to fill the new database.",
+        })
+
+    def delete_legacy_database_backup(self, params=None) -> dict:
+        """Delete the old database kept by the upgrade: the analyst's explicit action, after a full data update."""
+        if not self._is_write_allowed():
+            return self._sanitize_for_json(self._write_blocked_response("delete_legacy_database_backup"))
+        if str((params or {}).get("confirm") or "") != self.LEGACY_BACKUP_CONFIRMATION:
+            return self._sanitize_for_json({
+                "ok": False,
+                "error": f"Confirm with {self.LEGACY_BACKUP_CONFIRMATION} to delete the backup.",
+            })
+        from src.financials.financial_tables import new_tables_enabled  # noqa: PLC0415
+        from src.financials.legacy_upgrade import LegacyUpgradeError, delete_legacy_backup  # noqa: PLC0415
+
+        try:
+            if not new_tables_enabled():
+                raise LegacyUpgradeError("The database upgrade is not available in this version.")
+            svc = self._svc()
+            paths = svc.settings.paths
+            result = delete_legacy_backup(svc.engine, paths.db_path,
+                                          self._local_state_jobs(paths.data_dir / "refresh_jobs.json"))
+        except Exception as exc:
+            return self._sanitize_for_json({"ok": False, "error": str(exc)})
+        self._append_runtime_log(f"delete_legacy_database_backup: deleted {result['deleted']}")
+        return self._sanitize_for_json({"ok": True, **result})
+
     def _default_data_update_settings(self) -> dict[str, Any]:
         # Presets no longer select companies (ADR 0010); "all" keeps legacy readers valid.
         current_year = datetime.now(timezone.utc).year
@@ -822,10 +892,11 @@ class RefreshBridgeMixin:
                 removed.append(str(path))
 
     def _reset_bridge_runtime(self) -> None:
-        for service in (self._service,):
+        # The refresh worker keeps the engine of the service it started with; closing it too frees the file.
+        for engine in (getattr(self._service, "engine", None), getattr(self, "_refresh_worker_engine", None)):
             try:
-                if service is not None:
-                    service.engine.dispose()
+                if engine is not None:
+                    engine.dispose()
             except Exception:
                 pass
         self._service = None
@@ -1039,6 +1110,7 @@ class RefreshBridgeMixin:
             from src.refresh.service import HeadlessRefreshService  # noqa: PLC0415
 
             svc = self._svc()
+            self._refresh_worker_engine = svc.engine
             # Reusa o repository já inicializado pelo CVMReadService
             # (mesmo engine sqlite local, esquema já garantido).
             repository = svc.refresh_job_repository

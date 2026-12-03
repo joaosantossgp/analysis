@@ -122,12 +122,22 @@ def collect_startup_report(
                 )
             )
         else:
+            from src.financials.financial_tables import new_tables_enabled  # noqa: PLC0415
+            from src.financials.legacy_upgrade import is_legacy_database  # noqa: PLC0415
             from src.financials.migrations import SchemaVersionError, schema_version  # noqa: PLC0415
 
             try:
                 engine = build_engine(settings)
                 with engine.connect() as conn:
                     schema_version(conn)
+                    if new_tables_enabled() and is_legacy_database(conn):  # ADR 0012 upgrade path (#727)
+                        issues.append(_issue(
+                            "warning",
+                            "legacy-financial-database",
+                            "The local database is in the old format: its financial data must be downloaded "
+                            "again. Upgrade the database in the app first; nothing is downloaded until then.",
+                            paths.db_path if not settings.database_url else None,
+                        ))
                 inspector = inspect(engine)
                 missing_tables = [
                     table_name

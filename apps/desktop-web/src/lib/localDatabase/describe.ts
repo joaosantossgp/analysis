@@ -58,6 +58,19 @@ function describe(state: LocalDatabaseState | null | undefined): Omit<LocalDatab
   if (!state) {
     return { glyph: "◌", short: "CHECKING", tone: "muted", headline: "Checking local database…", detail: "", percent: null };
   }
+  if (state.upgrade?.required) {
+    // A legacy database (ADR 0012): the financial views read the new tables, which are empty until then.
+    return {
+      glyph: "▲",
+      short: "UPGRADE NEEDED",
+      tone: "warn",
+      headline: "Database upgrade needed",
+      detail:
+        "Financial data must be downloaded again in the new format. Your coverage, Excel mappings, classification " +
+        "edits, company views, settings and ignore flags are converted; the old database is kept as a backup.",
+      percent: null,
+    };
+  }
   const lastUpdate = formatDate(state.last_full_update_at);
   const run = state.run;
   switch (state.state) {

@@ -44,6 +44,21 @@ export type LocalDatabaseFailure = {
   error: string;
 };
 
+/** ADR 0012 upgrade (#727): a legacy database, and the old file an upgrade keeps. */
+export type LocalDatabaseUpgrade = {
+  /** Financial data is only in the old format: the upgrade runs before any data update. */
+  required: boolean;
+  /** The old database kept as a backup after an upgrade; null when there is none. */
+  backup: {
+    path: string;
+    exists: boolean;
+    bytes: number | null;
+    converted_at: string;
+    /** A full data update succeeded after the upgrade, so the analyst may delete it. */
+    deletable: boolean;
+  } | null;
+};
+
 export type LocalDatabaseState = {
   state: LocalDatabaseStateKey;
   has_statements: boolean;
@@ -54,5 +69,7 @@ export type LocalDatabaseState = {
   last_run: LocalDatabaseLastRun | null;
   failures: LocalDatabaseFailure[];
   generated_at: string;
+  /** Always sent by the bridge; nothing to upgrade without the dev flag (#728 ships it). */
+  upgrade?: LocalDatabaseUpgrade;
   error?: string;
 };

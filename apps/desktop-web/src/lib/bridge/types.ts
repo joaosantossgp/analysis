@@ -170,6 +170,8 @@ import type {
   RefreshJobListResponse,
   RefreshJobStatus,
   ResetLocalDatabaseResponse,
+  UpgradeLegacyDatabaseResponse,
+  DeleteLegacyDatabaseBackupResponse,
 } from "./types.refresh";
 
 import type {
@@ -249,6 +251,8 @@ export interface BridgeApi {
   get_company_universe_selection(params?: Record<string, unknown>): Promise<CompanyUniverseSelection & { error?: string }>;
   start_data_update(params: Record<string, unknown>): Promise<DataUpdateStartResponse>;
   reset_local_database(params: Record<string, unknown>): Promise<ResetLocalDatabaseResponse>;
+  upgrade_legacy_database(params?: Record<string, unknown>): Promise<UpgradeLegacyDatabaseResponse>;
+  delete_legacy_database_backup(params: { confirm: string }): Promise<DeleteLegacyDatabaseBackupResponse>;
   get_refresh_status(
     params?: Record<string, unknown>,
   ): Promise<RefreshJobStatus | RefreshJobListResponse | CompanyRefreshStatusListResponse>;

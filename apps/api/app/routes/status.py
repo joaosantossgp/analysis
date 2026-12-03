@@ -61,6 +61,7 @@ def get_base_health(
 def get_local_database_state(request: Request) -> dict:
     from datetime import datetime, timezone
 
+    from src.financials.legacy_upgrade import upgrade_state
     from src.platform.db import build_engine
     from src.refresh.local_database_state import (
         derive_local_database_state,
@@ -69,17 +70,19 @@ def get_local_database_state(request: Request) -> dict:
 
     settings = get_settings(request)
     ensure_api_ready(settings)
+    manager = getattr(request.app.state, "refresh_job_manager", None)
+    jobs = manager.list_jobs(active_only=False) if manager is not None else []
     engine = build_engine(settings)
     try:
         has_statements, failures = read_local_database_facts(engine)
+        upgrade = upgrade_state(engine, settings.paths.db_path, jobs)
     finally:
         engine.dispose()
-    manager = getattr(request.app.state, "refresh_job_manager", None)
-    jobs = manager.list_jobs(active_only=False) if manager is not None else []
     state = derive_local_database_state(
         has_statements=has_statements,
         jobs=jobs,
         now=datetime.now(timezone.utc),
     )
     state["failures"] = failures
+    state["upgrade"] = upgrade
     return state
