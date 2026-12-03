@@ -95,7 +95,7 @@ jobs:
         run: python -m pip install pytest
 
       - name: Test inventory persistence and Windows file contention
-        run: python -m pytest tests/test_storage_inventory.py -q
+        run: python -m pytest tests/test_storage_inventory.py tests/test_update_helper.py -q
 
   desktop-web:
     name: Vite desktop UI

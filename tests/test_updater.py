@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -451,4 +452,5 @@ def test_update_helper_starts_without_a_console_and_outlives_the_app(monkeypatch
 
     (args, kwargs), = calls
     assert args[:2] == ["powershell.exe", "-NonInteractive"] and str(helper) in args
+    assert args[-1] == str(os.getpid())  # #748: the helper waits for this process to exit
     assert kwargs["creationflags"] == flags["CREATE_NO_WINDOW"] | flags["CREATE_NEW_PROCESS_GROUP"]

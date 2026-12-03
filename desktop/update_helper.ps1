@@ -2,7 +2,7 @@
 # Spawned as a detached process by updater.py so it outlives the app.
 #
 # Usage (internal — called by updater.py):
-#   powershell.exe -NonInteractive -ExecutionPolicy Bypass -File update_helper.ps1 <NewPath> <CurrentPath>
+#   powershell.exe -NonInteractive -ExecutionPolicy Bypass -File update_helper.ps1 <NewPath> <CurrentPath> <AppPid>
 #
 # Safety contract (Phase 0):
 #   - Strict allowlist: only CVMAnalytics.exe and _internal\ are touched.
@@ -10,7 +10,8 @@
 #   - Pre-copy snapshot of overwritten files into %LOCALAPPDATA%\CVMAnalytics\update_rollback\<utc-ts>\.
 param(
     [Parameter(Mandatory)][string]$New,
-    [Parameter(Mandatory)][string]$Current
+    [Parameter(Mandatory)][string]$Current,
+    [Parameter(Mandatory)][int]$AppPid
 )
 
 $ErrorActionPreference = "Stop"
@@ -38,10 +39,17 @@ function Write-UpdateLog {
     }
 }
 
-Write-UpdateLog "helper started: New=$New Current=$Current PID=$PID"
+Write-UpdateLog "helper started: New=$New Current=$Current PID=$PID AppPid=$AppPid"
 
-# Give the parent process time to fully exit before touching its files.
-Start-Sleep -Seconds 3
+# Wait for the app to exit: Windows denies deleting the exe of a running process, and a
+# fixed sleep lost that race whenever closing took longer (#748).
+$deadline = (Get-Date).AddSeconds(60)
+while ((Get-Process -Id $AppPid -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
+    Start-Sleep -Milliseconds 250
+}
+if (Get-Process -Id $AppPid -ErrorAction SilentlyContinue) {
+    Write-UpdateLog "app (PID $AppPid) still running after 60 s; trying the swap anyway"
+}
 
 try {
     if (-not (Test-Path $New))     { throw "staged path not found: $New" }
