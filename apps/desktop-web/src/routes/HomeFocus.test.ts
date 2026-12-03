@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { ModuleNav } from "../components/shell/ModuleNav";
 import { buildNavigationCommands } from "../components/command/commands/navigation";
-import { HomePage, RECOMMENDED_LAYOUT, parseLayoutItems, parseCardConfigs } from "./HomePage";
+import { HomePage } from "./HomePage";
 
 const render = (node: React.ReactNode, path = "/") => renderToStaticMarkup(
   createElement(QueryClientProvider, { client: new QueryClient() },
@@ -18,6 +18,9 @@ const renderWith = (state: unknown) => {
     createElement(QueryClientProvider, { client }, createElement(MemoryRouter, { initialEntries: ["/"] }, createElement(HomePage))),
   );
 };
+
+/** Commands that only made sense while Home had widgets (#750). */
+const WIDGET_COMMANDS = ["Add widget", "Use recommended layout", "Load recommended layout", "Choose widgets", "Edit layout", "Reset"];
 
 describe("company-focused shell", () => {
   it("keeps Home and analytical modules but retires standalone News/Coverage", () => {
@@ -34,54 +37,39 @@ describe("company-focused shell", () => {
     expect(navigate).toHaveBeenCalledWith("/empresas/coverage");
     expect(commands.some(command => command.id.startsWith("nav:news"))).toBe(false);
   });
-  it("recommends only the two analysis widgets", () => {
-    expect(RECOMMENDED_LAYOUT.map(item => item.id)).toEqual(["watchlist", "market-price"]);
-  });
-  it("preserves saved optional widgets and their configuration, including an empty workspace", () => {
-    const saved = ["top-news", "priority-queue", "database-status"].map((id, index) => ({ id, x: 0, y: index * 2, w: 2, h: 2, isMinimized: false, isCompact: true }));
-    expect(parseLayoutItems(JSON.stringify(saved))).toEqual(saved);
-    expect(parseLayoutItems("[]")).toEqual([]);
-    expect(parseLayoutItems(null)).toEqual([]);
-    expect(parseCardConfigs('{"priority-queue":{"universeId":"saved"},"top-news":{"source":"cvm"}}')).toMatchObject({ "priority-queue": { universeId: "saved" }, "top-news": { source: "cvm" } });
-  });
-  it("lets an empty Home open Companies without configuring widgets", () => {
-    expect(render(createElement(HomePage))).toMatch(/href="\/empresas"[^>]*>Open Companies/);
-  });
 });
 
-describe("Home with no widgets", () => {
-  it("fills the screen with the Board empty state instead of a header row", async () => {
+describe("Home on a database with statements", () => {
+  it("fills the screen with the Board figure and Open Companies as the one action", async () => {
     const { MOCK_LOCAL_DATABASE_STATES } = await import("../lib/bridge/mockLocalDatabase");
     const html = renderWith(MOCK_LOCAL_DATABASE_STATES.current);
     expect(html).toContain("Nothing on Home yet");
     expect(html).toContain('data-hairline="board"');
-    for (const command of ["Add widget", "Use recommended layout", "Open Companies"]) expect(html).toContain(command);
-    expect(html).not.toContain("Edit layout");
-    expect(html).not.toContain("Start with a company");
-    expect(html).not.toContain("Analyst Workspace");
+    expect(html).toMatch(/<button[^>]*>Open Companies<\/button>/);
+    expect(html).toContain("Completeness");
+    expect(html).not.toContain(">Home</h2>");
+    for (const command of WIDGET_COMMANDS) expect(html).not.toContain(command);
   });
 
-  it("keeps the database notice above the empty state when the database is stale", async () => {
+  it("keeps the database notice above the landing when the database is stale", async () => {
     const { MOCK_LOCAL_DATABASE_STATES } = await import("../lib/bridge/mockLocalDatabase");
     const html = renderWith(MOCK_LOCAL_DATABASE_STATES.stale);
     expect(html.indexOf('role="status"')).toBeGreaterThan(-1);
     expect(html.indexOf('role="status"')).toBeLessThan(html.indexOf("Nothing on Home yet"));
   });
-});
 
-describe("Home with a saved layout", () => {
-  it("renders the widgets on the first render, without mounting the empty state", async () => {
+  it("renders no widget from a layout saved before widgets were removed", async () => {
     const { MOCK_LOCAL_DATABASE_STATES } = await import("../lib/bridge/mockLocalDatabase");
+    const saved = [{ id: "watchlist", x: 0, y: 0, w: 2, h: 2, isMinimized: false, isCompact: false }];
     vi.stubGlobal("localStorage", {
-      getItem: (key: string) => (key === "cvm:home:workspace:items:v4" ? JSON.stringify(RECOMMENDED_LAYOUT) : null),
+      getItem: (key: string) => (key === "cvm:home:workspace:items:v4" ? JSON.stringify(saved) : null),
       setItem: () => {},
       removeItem: () => {},
     });
     try {
       const html = renderWith(MOCK_LOCAL_DATABASE_STATES.current);
-      expect(html).not.toContain("Nothing on Home yet");
-      expect(html).toContain("Edit layout");
-      expect(html).toContain('data-card-id="watchlist"');
+      expect(html).toContain("Nothing on Home yet");
+      expect(html).not.toContain("data-card-id");
     } finally {
       vi.unstubAllGlobals();
     }
@@ -89,13 +77,14 @@ describe("Home with a saved layout", () => {
 });
 
 describe("Home with an empty local database", () => {
-  it("leads with the download under the header, without the empty state", async () => {
+  it("leads with the download and the shelf figure, without a header row, the landing or layout actions", async () => {
     const { MOCK_LOCAL_DATABASE_STATES } = await import("../lib/bridge/mockLocalDatabase");
     const html = renderWith(MOCK_LOCAL_DATABASE_STATES.empty);
     expect(html).toContain("No CVM data on this computer yet");
+    expect(html).toContain('data-hairline="shelf"');
     expect(html).not.toContain("Nothing on Home yet");
-    expect(html.indexOf(">Home</h2>")).toBeGreaterThan(-1);
-    expect(html.indexOf(">Home</h2>")).toBeLessThan(html.indexOf("No CVM data on this computer yet"));
+    expect(html).not.toContain(">Home</h2>");
+    for (const command of WIDGET_COMMANDS) expect(html).not.toContain(command);
   });
 
   it("drops the MODE, SYNC TIME and JOB ACTIVE chips and renames COVERAGE", async () => {

@@ -12,6 +12,7 @@ import {
   triggerCheckUpdate,
   UPDATE_CHECK_KEY,
 } from "@/lib/api/appStatus";
+import { saveFigureMotion, useFigureMotion, type FigureMotion } from "@/lib/figureMotion";
 import { fetchEnergyMartStatus, startEnergyMartRebuild } from "@/lib/api/energyKpis";
 import { LOCAL_DATABASE_STATE_KEY, useLocalDatabaseState, useOnline } from "@/lib/api/localDatabase";
 import { fetchStorageInventory, startStorageInventoryScan, type StorageInventoryResult } from "@/lib/api/storageInventory";
@@ -584,6 +585,7 @@ export function useAppRows({
   bridgeReady: boolean;
 }): SettingRow[] {
   const queryClient = useQueryClient();
+  const figureMotion = useFigureMotion();
 
   const channelQuery = useQuery({ queryKey: ["update-channel"], queryFn: fetchUpdateChannel, enabled: bridgeReady, refetchOnWindowFocus: false });
   const desktopUpdates = channelQuery.data?.mode === "desktop";
@@ -648,7 +650,36 @@ export function useAppRows({
       onRescan: () => scan.mutate(),
     }),
     diagnosticsRow({ read: summaryRead, summary, paths }),
+    figuresRow(figureMotion),
   ];
+}
+
+// ---------- Figure animations
+
+export function figuresRow(motion: FigureMotion): SettingRow {
+  return {
+    id: "figure-animations",
+    group: "App",
+    label: "Figure animations",
+    meta: "This computer",
+    help: "Whether the line figures on empty screens move. By default they follow your system's animation setting.",
+    state: motion === "always" ? "Always animated" : "Following the system setting",
+    tone: "idle",
+    updated: "—",
+    control: (
+      <Select
+        block={false}
+        aria-label="Figure animations"
+        value={motion}
+        onChange={(event) => saveFigureMotion(event.target.value as FigureMotion)}
+        style={SMALL_SELECT}
+      >
+        <option value="system">Follow system</option>
+        <option value="always">Always animate</option>
+      </Select>
+    ),
+    sections: [],
+  };
 }
 
 const SMALL_SELECT = { fontSize: "var(--text-sm)", padding: "3px 8px" };

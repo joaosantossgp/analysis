@@ -249,7 +249,7 @@ Setup and run commands live in `docs/development.md`.
 | List repeats the same companies | Check that `last_success_at` is being updated in `company_data_status` |
 | ETA does not appear | Expected while there are few throughput samples |
 | Coverage numbers are stale | Force a ranking refresh and check the local cache |
-| Market widgets are empty | Check yfinance availability and the ticker mapping |
+| Market prices are empty | Check yfinance availability and the ticker mapping |
 | Cockpit returns empty | Check `apps/api/app/routes/` and the actual coverage for the selected company/years |
 
 ---

@@ -22,7 +22,7 @@ function useDevPrototypeVariant(id: string): string | undefined {
   const read = () => {
     const prototype = PROTOTYPES.find((p) => p.id === id);
     if (!prototype) return undefined;
-    const stored = window.localStorage.getItem(STORAGE_PREFIX + id);
+    const stored = typeof window === "undefined" ? null : window.localStorage.getItem(STORAGE_PREFIX + id);
     return stored !== null && prototype.variants.includes(stored) ? stored : prototype.variants[0];
   };
   return useSyncExternalStore(subscribe, read, read);

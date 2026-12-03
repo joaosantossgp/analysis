@@ -46,11 +46,18 @@ semantics where the existing UI uses it.
 - Bundle fonts locally. Do not copy proprietary terminal branding or visual
   identity; use general principles of information density and clarity.
 - A full-screen empty state may carry one Hairline line figure, as Home does
-  ([`BoardFigure`](../apps/desktop-web/src/components/home/BoardFigure.tsx)).
+  ([`HairlineFigure`](../apps/desktop-web/src/components/home/BoardFigure.tsx)),
+  one figure per state and its own figure for each state, never a repeated one.
   Draw it with the `hairline-create` skill on the vendored kernel
   ([`lib/hairline`](../apps/desktop-web/src/lib/hairline/README.md)), color it
   with app tokens (`action-primary` as the one highlight), and keep it
-  decorative: no data, no words, and nothing that depends on it.
+  decorative: no data, no words, and nothing that depends on it. A figure plays
+  by itself as a loop and the pointer only highlights a part. It holds still
+  when the system asks for reduced motion, unless the analyst chose "Always
+  animate" in Settings · Figure animations.
+- Full-screen states share one composition: eyebrow, title, one or two
+  sentences, one main action and the database status on the left, the figure on
+  the right, centred as a group; no header row above.
 
 ## Workspace patterns
 
@@ -69,9 +76,9 @@ inside Companies distinct from company Coverage Status and Settings' local-data
 coverage. Indicators retains Library and Energy; indicator source health belongs
 in Settings.
 
-News is retired from active workspaces. Existing News URLs and saved Home widgets
-show retirement notices without querying news; preserve saved settings and data,
-and leave widget removal to the user. Do not offer new News navigation or widgets.
+News is retired from active workspaces. Existing News URLs show a retirement
+notice without querying news; preserve saved settings and data. Do not offer new
+News navigation or widgets.
 See the [product ownership contract](PRODUCT.md#primary-navigation-and-home) and
 [current routes and compatibility behavior](architecture.md#active-routes).
 

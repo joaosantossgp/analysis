@@ -27,6 +27,16 @@ describe("LocalDatabaseNotice", () => {
     expect(html).toContain("View failures");
   });
 
+  it("shows the progress of an update on a database that already has statements", () => {
+    const html = render(S.updating);
+    expect(html).toContain("Updating · 162 of 438 companies");
+    expect(html).toContain("View progress");
+  });
+
+  it("leaves the first download to the full block", () => {
+    expect(render(S.files)).toBe("");
+  });
+
   it("stays out of the way otherwise", () => {
     expect(render(S.current)).toBe("");
     expect(render(S.empty)).toBe("");
