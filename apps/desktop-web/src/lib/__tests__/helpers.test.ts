@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { parseLayoutItems, resolveLayout, parseCardConfigs, type LayoutItem } from "../../routes/HomePage";
+import { gridRowCount, parseLayoutItems, resolveLayout, parseCardConfigs, type LayoutItem } from "../../routes/HomePage";
 import { sanitizeFilename, escapeCsvCell } from "../../components/home/widgets/shared/csvExport";
 import { resolveBridgeMode, resolveWidgetDataState, getBridgeBadgeStyles, getDataStateBadgeStyles } from "../bridge/badgeResolver";
 import * as adapter from "../bridge/adapter";
@@ -55,6 +55,22 @@ describe("Analyst Workspace Logic Helpers", () => {
       
       expect(dbStatus.y).toBe(0);
       expect(watchlist.y).toBe(2); // Pushed down below database-status (height 2)
+    });
+  });
+
+  describe("Grid row count", () => {
+    const items: LayoutItem[] = [
+      { id: "watchlist", x: 0, y: 0, w: 2, h: 2, isMinimized: false, isCompact: false },
+      { id: "market-price", x: 2, y: 3, w: 1, h: 2, isMinimized: true, isCompact: false },
+    ];
+
+    it("ends the grid at the last widget outside edit mode", () => {
+      expect(gridRowCount(items, false)).toBe(4); // the minimized widget at row 3 takes one row
+    });
+
+    it("reserves spare rows below the widgets while editing", () => {
+      expect(gridRowCount(items, true)).toBe(12);
+      expect(gridRowCount([{ ...items[0], y: 9 }], true)).toBe(15);
     });
   });
 

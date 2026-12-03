@@ -11,6 +11,14 @@ const render = (node: React.ReactNode, path = "/") => renderToStaticMarkup(
   createElement(QueryClientProvider, { client: new QueryClient() },
     createElement(MemoryRouter, { initialEntries: [path] }, node)));
 
+const renderWith = (state: unknown) => {
+  const client = new QueryClient();
+  client.setQueryData(["local-database-state"], state);
+  return renderToStaticMarkup(
+    createElement(QueryClientProvider, { client }, createElement(MemoryRouter, { initialEntries: ["/"] }, createElement(HomePage))),
+  );
+};
+
 describe("company-focused shell", () => {
   it("keeps Home and analytical modules but retires standalone News/Coverage", () => {
     const html = render(createElement(ModuleNav));
@@ -41,21 +49,53 @@ describe("company-focused shell", () => {
   });
 });
 
-describe("Home with an empty local database", () => {
-  const renderWith = (state: unknown) => {
-    const client = new QueryClient();
-    client.setQueryData(["local-database-state"], state);
-    return renderToStaticMarkup(
-      createElement(QueryClientProvider, { client }, createElement(MemoryRouter, { initialEntries: ["/"] }, createElement(HomePage))),
-    );
-  };
+describe("Home with no widgets", () => {
+  it("fills the screen with the Board empty state instead of a header row", async () => {
+    const { MOCK_LOCAL_DATABASE_STATES } = await import("../lib/bridge/mockLocalDatabase");
+    const html = renderWith(MOCK_LOCAL_DATABASE_STATES.current);
+    expect(html).toContain("Nothing on Home yet");
+    expect(html).toContain('data-hairline="board"');
+    for (const command of ["Add widget", "Use recommended layout", "Open Companies"]) expect(html).toContain(command);
+    expect(html).not.toContain("Edit layout");
+    expect(html).not.toContain("Start with a company");
+    expect(html).not.toContain("Analyst Workspace");
+  });
 
-  it("leads with the download instead of the layout chooser", async () => {
+  it("keeps the database notice above the empty state when the database is stale", async () => {
+    const { MOCK_LOCAL_DATABASE_STATES } = await import("../lib/bridge/mockLocalDatabase");
+    const html = renderWith(MOCK_LOCAL_DATABASE_STATES.stale);
+    expect(html.indexOf('role="status"')).toBeGreaterThan(-1);
+    expect(html.indexOf('role="status"')).toBeLessThan(html.indexOf("Nothing on Home yet"));
+  });
+});
+
+describe("Home with a saved layout", () => {
+  it("renders the widgets on the first render, without mounting the empty state", async () => {
+    const { MOCK_LOCAL_DATABASE_STATES } = await import("../lib/bridge/mockLocalDatabase");
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => (key === "cvm:home:workspace:items:v4" ? JSON.stringify(RECOMMENDED_LAYOUT) : null),
+      setItem: () => {},
+      removeItem: () => {},
+    });
+    try {
+      const html = renderWith(MOCK_LOCAL_DATABASE_STATES.current);
+      expect(html).not.toContain("Nothing on Home yet");
+      expect(html).toContain("Edit layout");
+      expect(html).toContain('data-card-id="watchlist"');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("Home with an empty local database", () => {
+  it("leads with the download under the header, without the empty state", async () => {
     const { MOCK_LOCAL_DATABASE_STATES } = await import("../lib/bridge/mockLocalDatabase");
     const html = renderWith(MOCK_LOCAL_DATABASE_STATES.empty);
     expect(html).toContain("No CVM data on this computer yet");
-    expect(html).not.toContain("Start with a company");
-    expect(html.indexOf("Analyst Workspace")).toBeLessThan(html.indexOf("No CVM data on this computer yet"));
+    expect(html).not.toContain("Nothing on Home yet");
+    expect(html.indexOf(">Home</h2>")).toBeGreaterThan(-1);
+    expect(html.indexOf(">Home</h2>")).toBeLessThan(html.indexOf("No CVM data on this computer yet"));
   });
 
   it("drops the MODE, SYNC TIME and JOB ACTIVE chips and renames COVERAGE", async () => {
@@ -64,13 +104,13 @@ describe("Home with an empty local database", () => {
     expect(html).not.toContain("MODE:");
     expect(html).not.toContain("SYNC TIME:");
     expect(html).not.toContain("COVERAGE:");
-    expect(html).toContain("COMPLETENESS:");
+    expect(html).toContain("Completeness");
   });
 
   it("shows completeness and gaps as unknown on an empty database", async () => {
     const { MOCK_LOCAL_DATABASE_STATES } = await import("../lib/bridge/mockLocalDatabase");
     const html = renderWith(MOCK_LOCAL_DATABASE_STATES.empty);
-    expect(html).toMatch(/COMPLETENESS:<\/span><span[^>]*>—/);
-    expect(html).toMatch(/GAPS:<\/span><span[^>]*>—/);
+    expect(html).toMatch(/Completeness <span[^>]*>—/);
+    expect(html).toMatch(/Gaps <span[^>]*>—/);
   });
 });

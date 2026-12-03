@@ -55,15 +55,17 @@ news. Widget configuration remains intact, and removing a saved widget requires
 an explicit user action. A `news.db` from an earlier version is never deleted
 by the app; Settings · Storage reports it as removable.
 
-While the local database has no statements, Home leads with one action,
-"Download CVM data", below the Analyst Workspace header; layout choices stay as
-secondary actions. Otherwise an empty Home offers Open Companies. The explicitly
-chosen recommended layout contains Watchlist and Market Price; Database Monitor
-and Priority Queue remain optional. Existing v4 custom and empty
-layouts/configurations are preserved. Home shows Completeness and Gaps ("—" on
-an empty database); the shell's top-bar pill carries the local database state,
-and a slim Home notice appears when it is Stale or Completed with failures
-([database-updates.md](database-updates.md)).
+Home's header carries the title, Completeness and Gaps ("—" on an empty
+database) and, once Home has widgets, Add widget and Edit layout; Reset appears
+only while editing. While the local database has no statements, Home leads with
+one action, "Download CVM data", below that header; layout choices stay as
+secondary actions. Otherwise a Home with no widgets fills the screen with an
+empty state: Add widget, Use recommended layout and Open Companies beside the
+Board figure. The explicitly chosen recommended layout contains Watchlist and
+Market Price; Database Monitor and Priority Queue remain optional. Existing v4
+custom and empty layouts/configurations are preserved. The shell's top-bar pill
+carries the local database state, and a slim Home notice appears when it is
+Stale or Completed with failures ([database-updates.md](database-updates.md)).
 
 Sectors keeps GICS analytical comparison and the distinct Macro / Country matrix.
 CVM is an alternate classification control; sector names replace the redundant
