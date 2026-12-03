@@ -1855,3 +1855,4 @@ def test_local_database_state_returns_shell_contract(client: TestClient):
     assert isinstance(payload["has_statements"], bool)
     assert isinstance(payload["failures"], list)
     assert "last_full_update_at" in payload and "stale_reason" in payload and "run" in payload
+    assert payload["upgrade"] == {"required": False, "backup": None}

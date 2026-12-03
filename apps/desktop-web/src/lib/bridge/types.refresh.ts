@@ -89,6 +89,24 @@ export type ResetLocalDatabaseResponse = {
   error?: string;
 };
 
+export type UpgradeLegacyDatabaseResponse = {
+  ok: boolean;
+  backup_path?: string;
+  converted_at?: string;
+  /** Rows copied per table (plus app_settings and ignored_companies), each checked against the old database. */
+  copied?: Record<string, number>;
+  /** Tables not converted (CVM data, run state), with their rows; they stay in the backup. */
+  left_in_backup?: Record<string, number>;
+  message?: string;
+  error?: string;
+};
+
+export type DeleteLegacyDatabaseBackupResponse = {
+  ok: boolean;
+  deleted?: string;
+  error?: string;
+};
+
 export type RefreshJobStatus = {
   job_id: string;
   state: string;

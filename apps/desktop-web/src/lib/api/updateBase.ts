@@ -14,6 +14,8 @@ import type {
   RefreshJobStatus,
   RefreshMode,
   ResetLocalDatabaseResponse,
+  DeleteLegacyDatabaseBackupResponse,
+  UpgradeLegacyDatabaseResponse,
 } from "../bridge/types";
 
 const BROWSER_REASON =
@@ -262,6 +264,30 @@ export async function resetLocalDatabase(
   const response = (await callBridge("reset_local_database", params)) as ResetLocalDatabaseResponse;
   if (!response.ok) {
     throw new Error(response.error || "Failed to reset local database.");
+  }
+  return response;
+}
+
+/** Converts a legacy database (local only: nothing downloads); the old file is kept as a backup. */
+export async function upgradeLegacyDatabase(): Promise<UpgradeLegacyDatabaseResponse> {
+  if (getBridgeMode() === "browser") {
+    throw new Error(BROWSER_REASON);
+  }
+  const response = await callBridge("upgrade_legacy_database", {});
+  if (!response.ok) {
+    throw new Error(response.error || "Failed to upgrade the database.");
+  }
+  return response;
+}
+
+/** Deletes the old database an upgrade kept; the bridge refuses it before a full data update succeeds. */
+export async function deleteLegacyDatabaseBackup(): Promise<DeleteLegacyDatabaseBackupResponse> {
+  if (getBridgeMode() === "browser") {
+    throw new Error(BROWSER_REASON);
+  }
+  const response = await callBridge("delete_legacy_database_backup", { confirm: "DELETE" });
+  if (!response.ok) {
+    throw new Error(response.error || "Failed to delete the backup.");
   }
   return response;
 }

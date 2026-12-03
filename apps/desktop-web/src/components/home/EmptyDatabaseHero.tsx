@@ -25,9 +25,11 @@ export function EmptyDatabaseHero({ onLoadRecommended, onChooseWidgets }: Props)
   const running = data.state === "files" || data.state === "updating";
   const title = running
     ? "Getting CVM data"
-    : data.state === "failed"
-      ? "The download didn't finish"
-      : "No CVM data on this computer yet";
+    : data.upgrade?.required
+      ? "This database needs an upgrade"
+      : data.state === "failed"
+        ? "The download didn't finish"
+        : "No CVM data on this computer yet";
 
   return (
     <section aria-labelledby="empty-database-title" className="mx-auto mt-8 max-w-xl space-y-3 text-center">

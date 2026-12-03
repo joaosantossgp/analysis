@@ -94,3 +94,15 @@ describe("describeLocalDatabaseState when the state cannot be read", () => {
     });
   });
 });
+
+describe("describeLocalDatabaseState for a legacy database", () => {
+  it("states the upgrade instead of the plain empty state", () => {
+    const legacy = { ...S.empty, upgrade: { required: true, backup: null } };
+    expect(describeLocalDatabaseState(legacy, online)).toMatchObject({
+      short: "UPGRADE NEEDED",
+      tone: "warn",
+      headline: "Database upgrade needed",
+    });
+    expect(describeLocalDatabaseState(legacy, online).detail).toContain("must be downloaded again");
+  });
+});

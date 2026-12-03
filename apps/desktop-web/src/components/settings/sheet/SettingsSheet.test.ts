@@ -4,11 +4,22 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { saveUpdateChannel, triggerCheckUpdate, UPDATE_CHECK_KEY } from "@/lib/api/appStatus";
+import { LOCAL_DATABASE_STATE_KEY } from "@/lib/api/localDatabase";
 import { startStorageInventoryScan } from "@/lib/api/storageInventory";
+import { MOCK_LOCAL_DATABASE_STATES } from "@/lib/bridge/mockLocalDatabase";
 import { MOCK_UPDATE_CHECKS } from "@/lib/bridge/mock.status";
+import type { LocalDatabaseUpgrade } from "@/lib/bridge/types.localDatabase";
 import type { SettingsHealthSummary, StorageInventory } from "@/lib/bridge/types";
 
-import { diagnosticsRow, storageRow, updatesRow, useAppRows, type StorageInput, type UpdatesInput } from "./appRows";
+import {
+  diagnosticsRow,
+  LegacyDatabaseBackup,
+  storageRow,
+  updatesRow,
+  useAppRows,
+  type StorageInput,
+  type UpdatesInput,
+} from "./appRows";
 import type { SettingRow } from "./model";
 import { SettingsSheet } from "./SettingsSheet";
 
@@ -127,6 +138,42 @@ describe("Storage row", () => {
     const html = renderToStaticMarkup(createElement("div", null, result.sections.find((s) => s.title === "Databases")?.body));
     expect(html).toContain("CVM financials");
     expect(html).toContain("1.00 GiB · WAL 2.00 KiB");
+  });
+});
+
+describe("Old database backup (legacy upgrade)", () => {
+  const backup = {
+    path: "C:/data/db/cvm_financials.legacy-20261203T120000Z.db", exists: true, bytes: 5 * 1024 ** 3,
+    converted_at: "2026-12-03T12:00:00+00:00", deletable: false,
+  };
+  function renderBackup(upgrade: LocalDatabaseUpgrade | undefined) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(LOCAL_DATABASE_STATE_KEY, { ...MOCK_LOCAL_DATABASE_STATES.empty, upgrade });
+    return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(LegacyDatabaseBackup)));
+  }
+
+  it("renders nothing without an upgrade or a backup", () => {
+    expect(renderBackup(undefined)).toBe("");
+    expect(renderBackup({ required: false, backup: null })).toBe("");
+  });
+
+  it("offers the upgrade for a legacy database", () => {
+    expect(renderBackup({ required: true, backup: null })).toContain("Upgrade database");
+  });
+
+  it("keeps the backup until a full data update succeeds, then offers its deletion", () => {
+    const kept = renderBackup({ required: false, backup });
+    expect(kept).toContain("cvm_financials.legacy-20261203T120000Z.db");
+    expect(kept).toContain("5.00 GiB");
+    expect(kept).toContain("until a full data update succeeds");
+    expect(kept).not.toContain("Delete backup");
+    expect(renderBackup({ required: false, backup: { ...backup, deletable: true } })).toContain("Delete backup…");
+  });
+
+  it("reports a missing backup file", () => {
+    const html = renderBackup({ required: false, backup: { ...backup, exists: false, bytes: null } });
+    expect(html).toContain("The backup file is missing");
+    expect(html).not.toContain("Delete backup");
   });
 });
 

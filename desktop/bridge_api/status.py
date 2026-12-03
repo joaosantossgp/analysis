@@ -458,6 +458,7 @@ class StatusBridgeMixin(StatusUpdatesMixin, StatusSettingsHealthMixin, StatusDia
         Reads local files only: never starts network work and never rewrites
         the refresh job store.
         """
+        from src.financials.legacy_upgrade import upgrade_state  # noqa: PLC0415
         from src.refresh.local_database_state import (  # noqa: PLC0415
             derive_local_database_state,
             read_local_database_facts,
@@ -465,21 +466,24 @@ class StatusBridgeMixin(StatusUpdatesMixin, StatusSettingsHealthMixin, StatusDia
 
         try:
             paths = self._svc().settings.paths
-            has_statements, failures = False, []
+            jobs = self._local_state_jobs(paths.data_dir / "refresh_jobs.json")
+            has_statements, failures, upgrade = False, [], {"required": False, "backup": None}
             if paths.db_path.exists():
                 from sqlalchemy import create_engine  # noqa: PLC0415
 
                 engine = create_engine(f"sqlite:///file:{paths.db_path.as_posix()}?mode=ro&uri=true")
                 try:
                     has_statements, failures = read_local_database_facts(engine)
+                    upgrade = upgrade_state(engine, paths.db_path, jobs)
                 finally:
                     engine.dispose()
             state = derive_local_database_state(
                 has_statements=has_statements,
-                jobs=self._local_state_jobs(paths.data_dir / "refresh_jobs.json"),
+                jobs=jobs,
                 now=datetime.now(timezone.utc),
             )
             state["failures"] = failures
+            state["upgrade"] = upgrade
             return self._sanitize_for_json(state)
         except Exception as exc:
             logger.exception("get_local_database_state failed")

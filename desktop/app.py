@@ -781,10 +781,28 @@ def _ensure_db_initialized() -> None:
         engine = build_engine(settings)
         try:
             init_db_tables(engine)
+            _log_legacy_database(engine)
         finally:
             engine.dispose()
     except Exception as exc:
         _log_recovery(Path(os.environ.get("CVM_DATA_DIR", _user_data_root())), f"init_db_tables failed: {exc!r}")
+
+
+def _log_legacy_database(engine) -> None:
+    """Record a legacy database at startup (ADR 0012, #727); the shell states it and waits for the analyst."""
+    from src.financials.financial_tables import new_tables_enabled  # noqa: PLC0415
+    from src.financials.legacy_upgrade import is_legacy_database  # noqa: PLC0415
+
+    if not new_tables_enabled():
+        return
+    with engine.connect() as conn:
+        legacy = is_legacy_database(conn)
+    if legacy:
+        _log_recovery(
+            Path(os.environ.get("CVM_DATA_DIR", _user_data_root())),
+            "legacy financial database: its financial data must be downloaded again; "
+            "waiting for the analyst to upgrade it",
+        )
 
 
 def _ensure_classification_synced() -> None:

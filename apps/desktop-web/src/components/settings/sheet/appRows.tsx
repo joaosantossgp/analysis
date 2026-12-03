@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { DataAction } from "@/components/shell/DataAction";
 import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Select";
 import {
@@ -12,8 +13,9 @@ import {
   UPDATE_CHECK_KEY,
 } from "@/lib/api/appStatus";
 import { fetchEnergyMartStatus, startEnergyMartRebuild } from "@/lib/api/energyKpis";
+import { LOCAL_DATABASE_STATE_KEY, useLocalDatabaseState, useOnline } from "@/lib/api/localDatabase";
 import { fetchStorageInventory, startStorageInventoryScan, type StorageInventoryResult } from "@/lib/api/storageInventory";
-import { resetLocalDatabase } from "@/lib/api/updateBase";
+import { deleteLegacyDatabaseBackup, resetLocalDatabase } from "@/lib/api/updateBase";
 import type {
   AppRuntimeStatus,
   LocalPathInfo,
@@ -336,6 +338,8 @@ function StorageMaintenance({ desktop }: { desktop: boolean }) {
         )}
       </div>
 
+      <LegacyDatabaseBackup />
+
       <div className="space-y-1">
         <p style={{ color: "var(--color-text-primary)" }}>Rebuild database</p>
         <Muted>
@@ -390,6 +394,74 @@ function StorageMaintenance({ desktop }: { desktop: boolean }) {
         ) : null}
         {rebuild.error ? <p style={{ color: "var(--color-state-err)" }}>Could not rebuild: {errorText(rebuild.error)}</p> : null}
       </div>
+    </div>
+  );
+}
+
+/**
+ * The old database a legacy upgrade keeps (ADR 0012, #727): kept until a full data update succeeds, then
+ * deleted only by the analyst. Renders nothing when there is no upgrade to run and no backup.
+ */
+export function LegacyDatabaseBackup() {
+  const queryClient = useQueryClient();
+  const { data } = useLocalDatabaseState();
+  const online = useOnline();
+  const [confirming, setConfirming] = useState(false);
+  const remove = useMutation({
+    mutationFn: deleteLegacyDatabaseBackup,
+    onSuccess: () => setConfirming(false),
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: LOCAL_DATABASE_STATE_KEY }),
+  });
+  const upgrade = data?.upgrade;
+  const backup = upgrade?.backup ?? null;
+  if (!upgrade?.required && !backup && !remove.data) return null;
+  const fileName = backup?.path.split(/[\\/]/).pop() ?? "";
+
+  return (
+    <div className="space-y-1">
+      <p style={{ color: "var(--color-text-primary)" }}>Old database backup</p>
+      {upgrade?.required && data ? (
+        <>
+          <Muted>
+            This database is in the old format. The upgrade converts your work into a new database, keeps the old file
+            here as a backup, and then the financial data is downloaded again.
+          </Muted>
+          <DataAction state={data} online={online} context="inline" size="xs" />
+        </>
+      ) : backup ? (
+        <>
+          <Facts
+            items={[
+              ["File", <span key="file" title={backup.path}>{fileName}</span>],
+              ["Size", backup.exists ? formatBytes(backup.bytes) : "missing"],
+              ["Upgraded", formatDate(backup.converted_at)],
+            ]}
+          />
+          {!backup.exists ? (
+            <p style={{ color: "var(--color-state-err)" }}>The backup file is missing: {backup.path}</p>
+          ) : !backup.deletable ? (
+            <Muted>Kept as the rollback copy until a full data update succeeds.</Muted>
+          ) : confirming ? (
+            <div className="space-y-1.5">
+              <p style={{ color: "var(--color-text-secondary)" }}>Deletes {fileName} permanently. This cannot be undone.</p>
+              <div className="flex gap-2">
+                <Button size="xs" variant="danger" loading={remove.isPending} onClick={() => remove.mutate()}>
+                  Delete permanently
+                </Button>
+                <Button size="xs" variant="ghost" disabled={remove.isPending} onClick={() => setConfirming(false)}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <Button size="xs" variant="danger" onClick={() => setConfirming(true)}>
+              Delete backup…
+            </Button>
+          )}
+        </>
+      ) : null}
+      {remove.data ? <p style={{ color: "var(--color-state-ok)" }}>Backup deleted.</p> : null}
+      {remove.error ? <p style={{ color: "var(--color-state-err)" }}>Could not delete: {errorText(remove.error)}</p> : null}
     </div>
   );
 }

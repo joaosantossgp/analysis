@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/Button";
 import { LOCAL_DATABASE_STATE_KEY } from "@/lib/api/localDatabase";
-import { cancelRefresh, startDataUpdate } from "@/lib/api/updateBase";
+import { cancelRefresh, startDataUpdate, upgradeLegacyDatabase } from "@/lib/api/updateBase";
 import type { LocalDatabaseState } from "@/lib/bridge/types.localDatabase";
 
 type Props = {
@@ -26,9 +26,11 @@ export function DataAction({ state, online, context, size = "sm", onViewProgress
     mutationFn: (jobId: string) => cancelRefresh(jobId),
     onSettled: refresh,
   });
+  // Every screen reads the database the upgrade replaces.
+  const upgrade = useMutation({ mutationFn: upgradeLegacyDatabase, onSettled: () => queryClient.invalidateQueries() });
 
   const running = state.state === "files" || state.state === "updating";
-  const error = (start.error ?? cancel.error) as Error | null;
+  const error = (start.error ?? cancel.error ?? upgrade.error) as Error | null;
 
   let button;
   if (running) {
@@ -49,6 +51,13 @@ export function DataAction({ state, online, context, size = "sm", onViewProgress
           View progress
         </Button>
       );
+  } else if (state.upgrade?.required) {
+    // Local only, so it works offline; the data update that follows needs the network.
+    button = (
+      <Button variant="primary" size={size} loading={upgrade.isPending} onClick={() => upgrade.mutate()}>
+        Upgrade database
+      </Button>
+    );
   } else {
     const label = !state.has_statements
       ? state.state === "failed"
@@ -73,7 +82,7 @@ export function DataAction({ state, online, context, size = "sm", onViewProgress
   return (
     <span className="inline-flex flex-wrap items-center gap-2">
       {button}
-      {!online && !running ? (
+      {!online && !running && !state.upgrade?.required ? (
         <span id="data-action-offline" className="text-xs" style={{ color: "var(--color-state-warn)" }}>
           Offline — connect to download.
         </span>

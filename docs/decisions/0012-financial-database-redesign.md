@@ -4,8 +4,8 @@ Status: Accepted (2026-12-02). The owner approved the direction and told the
 agent to proceed to implementation in chat on 2026-12-02 (goal #717). Not yet
 implemented beyond the dev-flagged dual write of #723, the dev-flagged reads and
 the marts rebuilt by every data update of #724, the workbook equality and
-Excel mapping conversion of #725, and the dev-flagged job store of #726 (see
-[Implementation notes](#implementation-notes)). The removal of the withdrawn
+Excel mapping conversion of #725, the dev-flagged job store of #726, and the
+dev-flagged upgrade flow of #727 (see [Implementation notes](#implementation-notes)). The removal of the withdrawn
 entity-registry code is still open (see "Removed"). It complements
 [ADR 0007](0007-local-analytical-storage.md) and
 [ADR 0008](0008-database-alignment-before-app-development.md); it does not
@@ -344,7 +344,8 @@ same columns as today.
 
 ### Upgrade path
 
-- A database with `user_version = 0` and the old tables is a legacy database.
+- A database whose financial data is only in the old tables is a legacy database
+  (as implemented by #727; first written as `user_version = 0`, see the note).
 - The app does not convert silently. On first launch after the update it states
   that the financial data must be downloaded again (network, about 17 minutes
   measured in dev for the default scope) and waits for the analyst to start it.
@@ -709,6 +710,66 @@ is shared by both. The store keeps them apart:
   `GET /refresh-status`. The two runs show no difference. With the flag on,
   `refresh_jobs`, `refresh_job_enqueue_counter` and `company_refresh_status`
   stay empty and no `refresh_jobs.json` is written.
+
+**2026-12-03, #727.** The upgrade flow, behind the same dev flag
+(`src/financials/legacy_upgrade.py`). Decisions:
+
+- **What is legacy.** `financial_reports` has rows and `financial_values` has
+  none. Not `user_version = 0`: migration 1 ships with #720 (`ships:pre`), so a
+  packaged database can carry a version before the cutover. A database the dual write of #723
+  filled is not legacy (its new tables hold the data). Before the cutover, start-up
+  still applies the additive migrations to a legacy file; #728 must detect before
+  its migration drops the current Excel mapping tables (the check reads only table
+  names and two `EXISTS`, on any version).
+- **The app states it and waits.** `get_local_database_state` (and
+  `GET /local-database-state`) returns `upgrade: {required, backup}`. With the
+  flag, financial views read the new tables, so a legacy database shows the empty
+  state, never the old data; the pill reads "UPGRADE NEEDED" and the shared data
+  action becomes "Upgrade database" (local only, so offline too). Start-up writes
+  a `recovery.log` line and `collect_startup_report` a `legacy-financial-database`
+  warning. `HeadlessRefreshService.execute` refuses to run on a legacy database,
+  so no path (data update, retry, company update, scripts) writes into it.
+- **What is converted.** `upgrade_legacy_database` (bridge) builds
+  `<stem>.upgrade-<time>.tmp` with every migration and copies, in one transaction
+  that attaches the old file read-only: `companies`, the reference and market
+  data no data update downloads again (`gics_sub_industries`,
+  `company_classification_curated`, `company_b3_classification` and its log,
+  `company_universe`, `market_history`), the analyst work of the table above
+  (classification edits, company views, the five coverage tables, the six Excel
+  mapping tables), `app_settings` without the `refresh_worker_*` keys, and the
+  ignore flags (`copy_ignored_from_legacy`). The mapping tables are copied with
+  their columns today; once the new database has the cutover shape (`cd_cvm` in
+  `excel_mapping_overrides`), `copy_excel_mappings` copies them (tested with
+  `ADR_0012_DDL`). A column the new table lacks refuses the copy instead of
+  dropping it. Everything else (CVM data, run state, the old status rows) stays
+  in the backup, listed with its row count in `left_in_backup`.
+- **Verification.** Inside that transaction (one snapshot of the old file): the
+  row count of every copied table against the old one, then
+  `PRAGMA foreign_key_check`. Any difference fails the upgrade.
+- **Swap without a copy.** The old file is the backup itself; a 5.4 GB copy is
+  not made. The new file is closed in journal mode `DELETE` (one file); the old
+  file's WAL is folded in (`journal_mode = DELETE`, same rows), which fails while
+  another connection holds it. Then the old file is renamed
+  `<stem>.legacy-<time>.db` and the new one takes its name; if that second rename
+  fails, the first is undone. Every failure before it leaves the old file as it
+  was and deletes the new one. The bridge refuses while a data update runs and
+  closes its connections (its services and the refresh worker's engine) before
+  the build and again right before the swap: Windows cannot rename an open file,
+  and the worker polls every 2 s, so a pooled connection it reopened during the
+  build would block the swap (reproduced in the test).
+- **Backup.** `app_settings` key `legacy_database_backup` in the new database
+  records the file, the conversion time, the counts and `deleted_at`. The backup
+  is deletable once a `data_update` run finished `success` after the conversion;
+  a partial run is not enough (its failed companies have data only in the
+  backup). Settings -> Storage shows it ("Old database backup"); deleting needs
+  the analyst's confirmation and `delete_legacy_database_backup({confirm:
+  "DELETE"})`, which the bridge refuses before that success.
+- **Not handled.** A process killed between the two renames leaves no file at
+  the database path: start-up then creates an empty database, and the old one is
+  the `.legacy-<time>.db` file beside it (the new one the `.tmp`). Ignore flags a
+  dev-flag run stored in the old database's `company_data_status` are not copied
+  (#726 converts `company_refresh_status` only). Validated with fixtures only, not
+  on a packaged database.
 
 ## Alternatives considered
 

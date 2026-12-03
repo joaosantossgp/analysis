@@ -19,14 +19,15 @@ preferences and maintenance only and is never a required step to see data.
 | Companies directory | Row status (Downloading, Queued, Failed) and the run phase during a data update |
 | Company pages | "Update company" (one company); "Download now" when the company waits in a running data update; "Update market prices (external)" |
 | `/settings/cvm_financials` | CVM statements row: History range (its Settings) and the Data completeness table |
-| `/settings/storage` | Storage row: Rebuild database |
+| `/settings/storage` | Storage row: Rebuild database; Old database backup (upgrade, dev flag) |
 | `/settings` | Data sources: B3 sectors, market caps (Yahoo Finance, unofficial), ANEEL distribution, ONS system data, energy macro, CCEE plant files (manual import) |
 
 Every label and behavior of the action comes from one component,
 `components/shell/DataAction.tsx`: "Download CVM data" when the database has no
 statements, "Update data" afterwards, "Try again" after a failed first run,
 "View progress" (or "Cancel update" inside the panel) while a run is active,
-disabled with a visible reason when offline.
+disabled with a visible reason when offline. "Upgrade database" replaces it while
+a legacy database waits for its [upgrade](#upgrade).
 
 ## Local database state
 
@@ -44,6 +45,7 @@ writes):
 | `run` | Active run: scope, phase (`starting`, `files`, `companies`, `finalizing`), file and company counts, pace-based ETA (time since the company phase began ÷ companies processed × companies left), company ids, current company |
 | `last_run` | Last finished data update or retry, with failures and error |
 | `failures` | Companies whose last refresh failed, with company name and error |
+| `upgrade` | `{required, backup}`: a legacy database waiting for its [upgrade](#upgrade), and the old file an upgrade kept (`path`, `exists`, `bytes`, `converted_at`, `deletable`); `{required: false, backup: null}` without the dev flag |
 
 **Stale** follows the CVM filing calendar: ITR deadlines on May 15, Aug 14 and
 Nov 14, DFP on Mar 31. Company updates and retries never move
@@ -97,6 +99,20 @@ confirmation backs up and recreates the local database, keeps the analyst's
 ignore flags, and starts nothing afterwards. It is blocked in dev+release-data
 mode unless `CVMANALYTICS_ALLOW_RELEASE_DATA_WRITES=1`, and under a concurrent
 lock (see [dev-runtime-and-data-paths.md](dev-runtime-and-data-paths.md)).
+
+## Upgrade
+
+Behind the dev flag `CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES` until the cutover
+(#728); design in [ADR 0012](decisions/0012-financial-database-redesign.md)
+(#727 note). A legacy database has its financial data only in the old tables.
+The app states it (pill "UPGRADE NEEDED", Home, Settings -> Storage) and starts
+nothing; no data update runs on it. `upgrade_legacy_database` converts the
+analyst's work into a new database file, verifies the row count of every copied
+table, and swaps the files; the old file stays beside it as
+`cvm_financials.legacy-<time>.db`. A failure leaves the old file as it was. The
+analyst then downloads the CVM data. Once a full data update succeeds,
+Settings -> Storage offers the backup for deletion
+(`delete_legacy_database_backup`, confirmed by the analyst).
 
 ## Data completeness
 

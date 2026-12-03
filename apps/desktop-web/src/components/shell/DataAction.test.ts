@@ -47,6 +47,17 @@ describe("DataAction", () => {
     expect(html).not.toContain("Cancel update");
   });
 
+  it("upgrades a legacy database before any download, also offline", () => {
+    const legacy = { ...S.empty, upgrade: { required: true, backup: null } };
+    for (const online of [true, false]) {
+      const html = render(legacy, { online, context: "inline" });
+      expect(html).toContain("Upgrade database");
+      expect(html).not.toContain("Download CVM data");
+      expect(html).not.toContain("disabled");
+      expect(html).not.toContain("Offline");
+    }
+  });
+
   it("explains why the download is unavailable offline", () => {
     const html = render(S.empty, { online: false });
     expect(html).toContain("disabled");
