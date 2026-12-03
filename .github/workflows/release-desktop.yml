@@ -197,7 +197,9 @@ jobs:
           $setup = "Analytics-Setup-v$env:RELEASE_VERSION.exe"
           $dir = Join-Path $env:RUNNER_TEMP "CVMAnalytics-install"
           $sentinel = Join-Path $env:USERPROFILE "Documents\analytics_data\installer-smoke.txt"
-          $rename = (git show HEAD^:desktop/installer.iss) -contains 'AppName=CVM Analytics'
+          $stableAssets = gh release view --repo $env:GITHUB_REPOSITORY --json assets --jq '.assets[].name'
+          if ($LASTEXITCODE) { throw 'Could not identify the current stable installer.' }
+          $rename = $stableAssets -contains 'CVMAnalytics-Setup.exe'
           if ($rename) {
             gh release download v0.32.3 --repo $env:GITHUB_REPOSITORY --pattern CVMAnalytics-Setup-v0.32.3.exe --dir $env:RUNNER_TEMP
             $previous = Join-Path $env:RUNNER_TEMP 'CVMAnalytics-Setup-v0.32.3.exe'
