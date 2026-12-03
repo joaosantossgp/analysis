@@ -214,6 +214,13 @@ Verified implementation:
   `CVMAnalytics.exe` and `_internal`, in the folder of the running
   `CVMAnalytics.exe` (an extracted ZIP or the installer's
   `%LOCALAPPDATA%\Programs\CVMAnalytics`).
+- The helper first waits, for up to 60 s, until the app's process (its PID,
+  passed by the updater) has exited. Windows denies deleting the exe of a
+  running process. Up to v0.32.0 the helper slept a fixed 3 s instead, and the
+  update aborted whenever the app took longer to close (#748). The helper that
+  runs is the one bundled with the installed version, so installs from before
+  the fix can still lose that race. For them, `CVMAnalytics-Setup.exe` is the
+  reliable route.
 - The helper snapshots overwritten files to
   `%LOCALAPPDATA%\CVMAnalytics\update_rollback\<utc-ts>\`.
 - User data directories are denied by name and are not part of the bundle swap.

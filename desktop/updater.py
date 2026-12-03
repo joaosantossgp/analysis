@@ -363,6 +363,7 @@ class UpdateChecker:
                     "-File", str(helper),
                     str(staged_path),
                     str(current_dir),
+                    str(os.getpid()),  # the helper waits for this process to exit (#748)
                 ],
                 # Not DETACHED_PROCESS: powershell.exe started that way exits without
                 # running the script on Windows 11 25H2 (#671). Without a console window
