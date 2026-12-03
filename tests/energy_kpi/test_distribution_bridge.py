@@ -12,6 +12,7 @@ from sqlalchemy import text
 
 from desktop.bridge import CVMBridge
 from src.energy_kpi.distribution import seed_distribution_static_data
+from tests.financial_rows import classification_view_over_companies
 
 
 class MockBridge(CVMBridge):
@@ -619,6 +620,7 @@ def test_conglomerate_asset_mapping_endpoints(db_conn):
             is_active INTEGER NOT NULL DEFAULT 1
         )
     """))
+    classification_view_over_companies(db_conn)  # GICS labels given on companies (readers use the view, #728)
 
     # 2. Seed static master data for distribution
     seed_distribution_static_data(db_conn)

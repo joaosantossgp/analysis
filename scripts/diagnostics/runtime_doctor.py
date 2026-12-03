@@ -4,7 +4,7 @@ Diagnostico rapido do ambiente operacional do projeto.
 
 Uso:
     python scripts/runtime_doctor.py
-    python scripts/runtime_doctor.py --require-db --table financial_reports --table companies
+    python scripts/runtime_doctor.py --require-db --table financial_values --table companies
 """
 from __future__ import annotations
 

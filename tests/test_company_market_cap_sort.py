@@ -20,6 +20,7 @@ import pytest
 
 from src.financials.read_service import CVMReadService
 from src.platform.settings import build_settings
+from tests.financial_rows import insert_financial_rows, seed_database
 
 
 class _EmptyCompanyCatalog:
@@ -105,67 +106,9 @@ def _write_snapshot(path: Path, rows: list[str]) -> None:
 # ---------------------------------------------------------------------------
 
 def _seed_db(tmp_path: Path, companies: list[dict]) -> CVMReadService:
-    """Build a minimal SQLite DB + CVMReadService for tests."""
+    """A database with every migration, these companies (GICS labels as their classification) + CVMReadService."""
     settings = build_settings(project_root=tmp_path)
-    settings.paths.db_path.parent.mkdir(parents=True, exist_ok=True)
-
-    with sqlite3.connect(str(settings.paths.db_path)) as conn:
-        conn.execute(
-            """
-            CREATE TABLE companies (
-                cd_cvm INTEGER PRIMARY KEY,
-                company_name TEXT NOT NULL,
-                nome_comercial TEXT,
-                cnpj TEXT,
-                setor_cvm TEXT,
-                gics_sector TEXT,
-                gics_sector_slug TEXT,
-                gics_industry_group TEXT,
-                gics_industry TEXT,
-                gics_sub_industry TEXT,
-                company_type TEXT,
-                ticker_b3 TEXT,
-                coverage_rank INTEGER,
-                is_active INTEGER,
-                updated_at TEXT
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE financial_reports (
-                COMPANY_NAME TEXT,
-                CD_CVM INTEGER,
-                STATEMENT_TYPE TEXT,
-                REPORT_YEAR INTEGER,
-                PERIOD_LABEL TEXT,
-                LINE_ID_BASE TEXT,
-                CD_CONTA TEXT,
-                DS_CONTA TEXT,
-                STANDARD_NAME TEXT,
-                QA_CONFLICT INTEGER,
-                VL_CONTA REAL
-            )
-            """
-        )
-        conn.executemany(
-            """
-            INSERT INTO companies (
-                cd_cvm, company_name, nome_comercial, cnpj,
-                setor_cvm, gics_sector, gics_sector_slug,
-                gics_industry_group, gics_industry, gics_sub_industry,
-                company_type, ticker_b3, coverage_rank, is_active, updated_at
-            ) VALUES (
-                :cd_cvm, :company_name, :nome_comercial, :cnpj,
-                :setor_cvm, :gics_sector, :gics_sector_slug,
-                :gics_industry_group, :gics_industry, :gics_sub_industry,
-                :company_type, :ticker_b3, :coverage_rank, :is_active, :updated_at
-            )
-            """,
-            companies,
-        )
-        conn.commit()
-
+    seed_database(settings.paths.db_path, companies=companies)
     svc = CVMReadService(settings=settings)
     # Inject empty catalog so only the test DB rows are visible.
     svc._company_catalog = _EmptyCompanyCatalog()  # type: ignore[assignment]
@@ -405,15 +348,11 @@ def test_unmapped_companies_with_data_appear_before_catalog_stubs(tmp_path):
         _company(1002, "Data Corp no market cap", "DATA3", has_data=False),  # no data, no cap
         _company(1003, "Mapped Corp", "MAPC3"),                 # has market cap
     ])
-    # Seed financial_reports for Data Corp to give it has_financial_data=True
-    import sqlite3
-    with sqlite3.connect(str(svc.settings.paths.db_path)) as conn:
-        conn.execute(
-            "INSERT INTO financial_reports (COMPANY_NAME, CD_CVM, STATEMENT_TYPE, REPORT_YEAR, "
-            "PERIOD_LABEL, LINE_ID_BASE, CD_CONTA, DS_CONTA, STANDARD_NAME, QA_CONFLICT, VL_CONTA) "
-            "VALUES ('Data Corp', 1002, 'DRE', 2024, '2024', 'd1', '3.01', 'Receita', 'Receita', 0, 100.0)"
-        )
-        conn.commit()
+    # Seed a financial value for Data Corp to give it has_financial_data=True
+    with svc.engine.begin() as conn:
+        insert_financial_rows(conn, [dict(COMPANY_NAME="Data Corp", CD_CVM=1002, STATEMENT_TYPE="DRE", REPORT_YEAR=2024,
+                                          PERIOD_LABEL="2024", LINE_ID_BASE="d1", CD_CONTA="3.01", DS_CONTA="Receita",
+                                          STANDARD_NAME="Receita", VL_CONTA=100.0)])
     svc.invalidate_read_caches()
 
     snapshot_path = Path(svc.settings.paths.company_universe_snapshot_path)

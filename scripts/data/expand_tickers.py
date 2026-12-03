@@ -175,16 +175,16 @@ def load_companies_without_ticker(settings) -> list[dict]:
     except Exception:
         pass
 
-    # Fallback: via financial_reports
+    # Fallback: via compat_financial_reports (financial_values)
     from src.companies.ticker_map import TICKER_MAP
     with engine.connect() as conn:
         rows = conn.execute(text(
-            'SELECT DISTINCT "CD_CVM", "COMPANY_NAME" FROM financial_reports ORDER BY "CD_CVM"'
+            'SELECT DISTINCT "CD_CVM", "COMPANY_NAME" FROM compat_financial_reports ORDER BY "CD_CVM"'
         )).fetchall()
 
     result = [{"cd_cvm": int(r[0]), "company_name": r[1], "nome_comercial": None, "cnpj": None}
               for r in rows if int(r[0]) not in TICKER_MAP]
-    log.info(f"  {len(result)} empresas sem ticker (via financial_reports)")
+    log.info(f"  {len(result)} empresas sem ticker (via compat_financial_reports)")
     return result
 
 
@@ -395,7 +395,7 @@ def main():
     startup_report = collect_startup_report(
         settings,
         require_database=True,
-        required_tables=("financial_reports",),
+        required_tables=("financial_values",),
     )
     if startup_report.issues:
         log.info(format_startup_report(startup_report))

@@ -191,8 +191,6 @@ class BaseBridgeMixin:
         return fingerprint
 
     def _cvm_data_cache_signature(self, db_path: Path) -> dict[str, Any]:
-        from src.financials.financial_tables import new_tables_enabled, reports_table  # noqa: PLC0415
-
         if not db_path.exists():
             return {"database": str(db_path), "exists": False}
         try:
@@ -201,44 +199,31 @@ class BaseBridgeMixin:
                 return {
                     "database": str(db_path.resolve()),
                     "exists": True,
-                    # Dev flag (#724): fingerprint the table reads use; the source name keeps caches apart.
+                    # The table compat_financial_reports reads (#724); the source name keeps caches apart.
                     "financial_reports": {
-                        "source": reports_table(),
-                        **self._table_fingerprint(
-                            cur,
-                            "financial_values" if new_tables_enabled() else "financial_reports",
-                            max_columns=("fiscal_year",) if new_tables_enabled() else ("REPORT_YEAR",),
-                        ),
+                        "source": "compat_financial_reports",
+                        **self._table_fingerprint(cur, "financial_values", max_columns=("fiscal_year",)),
                     },
                     "companies": self._table_fingerprint(
                         cur,
                         "companies",
                         include_count=True,
                     ),
-                    "company_refresh_status": (
-                        {
-                            # Dev flag (#726): the status view reads both tables.
-                            "status": self._table_fingerprint(
-                                cur,
-                                "company_data_status",
-                                max_columns=("updated_at", "last_success_at", "last_attempt_at"),
-                                include_count=True,
-                            ),
-                            "jobs": self._table_fingerprint(
-                                cur,
-                                "data_update_jobs",
-                                max_columns=("heartbeat_at", "started_at", "finished_at"),
-                                include_count=True,
-                            ),
-                        }
-                        if new_tables_enabled()
-                        else self._table_fingerprint(
+                    # compat_company_refresh_status reads both tables (#726).
+                    "company_refresh_status": {
+                        "status": self._table_fingerprint(
                             cur,
-                            "company_refresh_status",
+                            "company_data_status",
                             max_columns=("updated_at", "last_success_at", "last_attempt_at"),
                             include_count=True,
-                        )
-                    ),
+                        ),
+                        "jobs": self._table_fingerprint(
+                            cur,
+                            "data_update_jobs",
+                            max_columns=("heartbeat_at", "started_at", "finished_at"),
+                            include_count=True,
+                        ),
+                    },
                 }
         except Exception:
             return {"database": str(db_path), "exists": None}

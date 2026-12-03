@@ -8,15 +8,16 @@ from src.platform.settings import build_settings
 
 
 def _seed_minimal_cvm_db(db_path):
+    # Tables named like the read views (compat_*, ADR 0012): the readers under test only select from them.
     db_path.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(str(db_path)) as conn:
         conn.execute("CREATE TABLE companies (cd_cvm INTEGER PRIMARY KEY, company_name TEXT)")
         conn.execute(
-            'CREATE TABLE financial_reports ("CD_CVM" INTEGER, "REPORT_YEAR" INTEGER, "PERIOD_LABEL" TEXT)'
+            'CREATE TABLE compat_financial_reports ("CD_CVM" INTEGER, "REPORT_YEAR" INTEGER, "PERIOD_LABEL" TEXT)'
         )
         conn.execute(
             """
-            CREATE TABLE company_refresh_status (
+            CREATE TABLE compat_company_refresh_status (
                 cd_cvm INTEGER PRIMARY KEY,
                 last_success_at TEXT,
                 last_attempt_at TEXT,
@@ -25,9 +26,9 @@ def _seed_minimal_cvm_db(db_path):
             """
         )
         conn.execute("INSERT INTO companies VALUES (9512, 'PETROBRAS')")
-        conn.execute("INSERT INTO financial_reports VALUES (9512, 2025, '2025')")
+        conn.execute("INSERT INTO compat_financial_reports VALUES (9512, 2025, '2025')")
         conn.execute(
-            "INSERT INTO company_refresh_status VALUES (9512, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', NULL)"
+            "INSERT INTO compat_company_refresh_status VALUES (9512, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', NULL)"
         )
 
 
@@ -96,7 +97,7 @@ def test_attention_items_link_to_where_they_are_fixed(tmp_path, monkeypatch):
     db_path.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(str(db_path)) as conn:
         conn.execute("CREATE TABLE companies (cd_cvm INTEGER PRIMARY KEY, company_name TEXT)")
-        conn.execute('CREATE TABLE financial_reports ("CD_CVM" INTEGER, "REPORT_YEAR" INTEGER, "PERIOD_LABEL" TEXT)')
+        conn.execute('CREATE TABLE compat_financial_reports ("CD_CVM" INTEGER, "REPORT_YEAR" INTEGER, "PERIOD_LABEL" TEXT)')
     bridge = _summary_bridge(settings, monkeypatch)
 
     payload = bridge.get_settings_health_summary({})

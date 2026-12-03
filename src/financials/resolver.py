@@ -9,9 +9,26 @@ import pandas as pd
 from sqlalchemy import text
 
 from src.financials.excel_mapping import ModelMappingDefinition, ModelMappingEntry, ModelMappingSource
+from src.financials.financial_tables import label_year, period_code, period_label
 from src.financials.utils import normalize_account_name
 
 logger = logging.getLogger(__name__)
+
+_DELETE_OVERRIDE = """
+    DELETE FROM excel_mapping_overrides
+    WHERE cd_cvm = :cd_cvm AND target_id = :target_id AND fiscal_year IS :fiscal_year AND period IS :period
+"""
+
+
+def _override_key(company_id: int, target_id: str, label: str) -> dict[str, Any]:
+    """An override's row key: ``GLOBAL`` (every period) is a null year and period, ``3Q24`` is (2024, 'Q3')."""
+    if label == "GLOBAL":
+        year, period = None, None
+    elif re.fullmatch(r"\d{4}|[1-4]Q\d{2}", str(label)):
+        year, period = label_year(label), period_code(label)
+    else:
+        raise ValueError(f"Override period {label!r} is not GLOBAL or a period label such as 2024 or 3Q24.")
+    return {"cd_cvm": int(company_id), "target_id": target_id, "fiscal_year": year, "period": period}
 
 
 class ModelResolver:
@@ -27,24 +44,24 @@ class ModelResolver:
     def get_overrides(self, company_id: int) -> dict[str, dict[str, Any]]:
         """
         Loads user mapping overrides for a company.
-        Returns a dict: target_id -> {period_label: override_dict}
+        Returns a dict: target_id -> {period_label: override_dict}; ``GLOBAL`` applies to every period.
         """
         overrides: dict[str, dict[str, Any]] = {}
         with self.engine.begin() as conn:
             rows = conn.execute(
                 text(
                     """
-                    SELECT target_id, period_label, source_code, source_desc, sign, updated_at
+                    SELECT target_id, fiscal_year, period, source_code, source_desc, sign, updated_at
                     FROM excel_mapping_overrides
-                    WHERE company_id = :company_id
+                    WHERE cd_cvm = :cd_cvm
                     """
                 ),
-                {"company_id": int(company_id)},
+                {"cd_cvm": int(company_id)},
             ).mappings().all()
 
         for row in rows:
             target_id = str(row["target_id"])
-            period = str(row["period_label"])
+            period = "GLOBAL" if row["fiscal_year"] is None else period_label(row["fiscal_year"], row["period"])
             overrides.setdefault(target_id, {})[period] = {
                 "source_code": row["source_code"],
                 "source_desc": row["source_desc"],
@@ -64,46 +81,24 @@ class ModelResolver:
     ) -> None:
         """Saves a manual override for a target and period (or 'GLOBAL')."""
         now = datetime.utcnow().isoformat()
+        key = _override_key(company_id, target_id, period_label)
         with self.engine.begin() as conn:
+            conn.execute(text(_DELETE_OVERRIDE), key)
             conn.execute(
                 text(
                     """
-                    DELETE FROM excel_mapping_overrides
-                    WHERE company_id = :company_id AND target_id = :target_id AND period_label = :period_label
+                    INSERT INTO excel_mapping_overrides
+                        (cd_cvm, target_id, fiscal_year, period, source_code, source_desc, sign, updated_at)
+                    VALUES (:cd_cvm, :target_id, :fiscal_year, :period, :source_code, :source_desc, :sign, :updated_at)
                     """
                 ),
-                {"company_id": int(company_id), "target_id": target_id, "period_label": period_label},
-            )
-            conn.execute(
-                text(
-                    """
-                    INSERT INTO excel_mapping_overrides (company_id, target_id, period_label, source_code, source_desc, sign, updated_at)
-                    VALUES (:company_id, :target_id, :period_label, :source_code, :source_desc, :sign, :updated_at)
-                    """
-                ),
-                {
-                    "company_id": int(company_id),
-                    "target_id": target_id,
-                    "period_label": period_label,
-                    "source_code": source_code,
-                    "source_desc": source_desc,
-                    "sign": int(sign),
-                    "updated_at": now,
-                },
+                {**key, "source_code": source_code, "source_desc": source_desc, "sign": int(sign), "updated_at": now},
             )
 
     def delete_override(self, company_id: int, target_id: str, period_label: str) -> None:
         """Deletes a manual override."""
         with self.engine.begin() as conn:
-            conn.execute(
-                text(
-                    """
-                    DELETE FROM excel_mapping_overrides
-                    WHERE company_id = :company_id AND target_id = :target_id AND period_label = :period_label
-                    """
-                ),
-                {"company_id": int(company_id), "target_id": target_id, "period_label": period_label},
-            )
+            conn.execute(text(_DELETE_OVERRIDE), _override_key(company_id, target_id, period_label))
 
     def get_aliases(self, target_id: Optional[str] = None) -> list[dict[str, Any]]:
         """Loads aliases from the registry."""

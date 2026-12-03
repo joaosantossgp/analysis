@@ -13,6 +13,13 @@ from fastapi.testclient import TestClient
 from apps.api.app.main import create_app
 from src.companies.catalog import CompanyCatalogEntry
 from src.platform.settings import build_settings
+from tests.financial_rows import (
+    insert_financial_rows,
+    insert_qa_event,
+    insert_status_rows,
+    insert_worker_job,
+    source_files_for,
+)
 
 
 class StaticCompanyCatalog:
@@ -61,7 +68,7 @@ def test_health_returns_ok_payload(client: TestClient):
     assert payload["status"] == "ok"
     assert payload["version"] == "v2-phase1"
     assert payload["database_dialect"] == client.app.state.read_service.engine.dialect.name
-    assert payload["required_tables"] == ["financial_reports", "companies"]
+    assert payload["required_tables"] == ["financial_values", "companies"]
 
 
 def test_successful_healthcheck_does_not_emit_request_log(
@@ -557,7 +564,7 @@ def test_request_refresh_returns_202_and_enqueues_internal_job(client: TestClien
             sa_text(
                 """
                 SELECT state, stage, source_scope, cd_cvm
-                FROM refresh_jobs
+                FROM compat_refresh_jobs
                 WHERE id = :job_id
                 """
             ),
@@ -567,7 +574,7 @@ def test_request_refresh_returns_202_and_enqueues_internal_job(client: TestClien
             sa_text(
                 """
                 SELECT last_status, source_scope, job_id, queue_position
-                FROM company_refresh_status
+                FROM compat_company_refresh_status
                 WHERE cd_cvm = 9512
                 """
             )
@@ -623,7 +630,7 @@ def test_request_refresh_bootstraps_unknown_local_company_from_catalog(
             sa_text(
                 """
                 SELECT source_scope, last_status, job_id
-                FROM company_refresh_status
+                FROM compat_company_refresh_status
                 WHERE cd_cvm = 19348
                 """
             )
@@ -684,20 +691,7 @@ def test_request_refresh_returns_already_current_without_creating_job(
                         "VL_CONTA": 1.0,
                     }
                 )
-        conn.execute(
-            sa_text(
-                """
-                INSERT INTO financial_reports (
-                    COMPANY_NAME, CD_CVM, STATEMENT_TYPE, REPORT_YEAR, PERIOD_LABEL,
-                    LINE_ID_BASE, CD_CONTA, DS_CONTA, STANDARD_NAME, QA_CONFLICT, VL_CONTA
-                ) VALUES (
-                    :COMPANY_NAME, :CD_CVM, :STATEMENT_TYPE, :REPORT_YEAR, :PERIOD_LABEL,
-                    :LINE_ID_BASE, :CD_CONTA, :DS_CONTA, :STANDARD_NAME, :QA_CONFLICT, :VL_CONTA
-                )
-                """
-            ),
-            annual_rows,
-        )
+        insert_financial_rows(conn, annual_rows)
 
     response = client.post("/companies/4170/request-refresh")
 
@@ -712,13 +706,13 @@ def test_request_refresh_returns_already_current_without_creating_job(
 
     with engine.connect() as conn:
         queued_jobs = conn.execute(
-            sa_text("SELECT COUNT(*) FROM refresh_jobs WHERE cd_cvm = 4170")
+            sa_text("SELECT COUNT(*) FROM compat_refresh_jobs WHERE cd_cvm = 4170")
         ).scalar_one()
         projection_row = conn.execute(
             sa_text(
                 """
                 SELECT last_status, job_id, progress_message
-                FROM company_refresh_status
+                FROM compat_company_refresh_status
                 WHERE cd_cvm = 4170
                 """
             )
@@ -739,24 +733,8 @@ def test_request_refresh_returns_429_when_active_job_exists(
 
     engine = client.app.state.read_service.engine
     with engine.begin() as conn:
-        conn.execute(
-            sa_text(
-                """
-                INSERT INTO refresh_jobs (
-                    id, cd_cvm, company_name, source_scope,
-                    start_year, end_year, state, stage, requested_at
-                ) VALUES (
-                    :id, 4170, 'VALE', 'on_demand',
-                    2010, 2025, :state, :stage, '2026-04-21T12:00:00+00:00'
-                )
-                """
-            ),
-            {
-                "id": f"active-{state}",
-                "state": state,
-                "stage": "planning" if state == "running" else "queued",
-            },
-        )
+        insert_worker_job(conn, 4170, state=state, stage="planning" if state == "running" else "queued",
+                          end_year=2025, requested_at="2026-04-21T12:00:00+00:00")
 
     response = client.post("/companies/4170/request-refresh")
 
@@ -930,9 +908,6 @@ def test_company_excel_export_preserves_model_and_later_partial_source_audit(cli
     writer = CVMDatabase.__new__(CVMDatabase)
     writer._engine = service.engine
     writer._init_db()
-    # The read-contract fixture intentionally omits this importer column.
-    with service.engine.begin() as conn:
-        conn.execute(text('ALTER TABLE financial_reports ADD COLUMN "COMPANY_TYPE" TEXT'))
     scraper = CVMScraper.__new__(CVMScraper)
     scraper.report_type = 'consolidated'
     scraper._coalesce_errors = []
@@ -945,7 +920,8 @@ def test_company_excel_export_preserves_model_and_later_partial_source_audit(cli
     )])
     dfc = scraper.calculate_quarters(source, 'DFC')
     writer.insert_company_data('PETROBRAS', 9512, 'comercial', {'DFC': dfc},
-                               scraper._coalesce_errors, ticker_b3='PETR4', cnpj='33.000.167/0001-01')
+                               scraper._coalesce_errors, ticker_b3='PETR4', cnpj='33.000.167/0001-01',
+                               source_files=source_files_for({'DFC': dfc}))
 
     response = client.get('/companies/9512/export/excel')
     assert response.status_code == 200
@@ -1016,9 +992,7 @@ def test_statement_years_include_dated_qa_without_expanding_annual_years(client:
     engine = client.app.state.read_service.engine
     init_db_tables(engine)
     with engine.begin() as conn:
-        conn.execute(text('INSERT INTO qa_logs ("CD_CVM", "STATEMENT_TYPE", "REPORT_YEAR", "PERIOD", "ERROR_TYPE") '
-                          'VALUES (9512, :stmt, 2026, :period, :kind)'),
-                     {'stmt': 'DFC', 'period': '2Q26', 'kind': 'MISSING_PREDECESSOR'})
+        insert_qa_event(conn, 9512, 'DFC', '2Q26', 'MISSING_PREDECESSOR')
     annual = client.get('/companies/9512/years').json()
     evidence = client.get('/companies/9512/statement-years', params={'stmt': 'DFC'})
     assert evidence.status_code == 200
@@ -1167,27 +1141,12 @@ def test_refresh_status_exposes_terminal_no_data_state(client: TestClient):
     from sqlalchemy import text as sa_text
 
     with client.app.state.read_service.engine.begin() as conn:
-        conn.execute(
-            sa_text(
-                """
-                INSERT INTO company_refresh_status (
-                    cd_cvm, company_name, source_scope, last_attempt_at, last_success_at,
-                    last_status, last_error, last_start_year, last_end_year,
-                    last_rows_inserted, updated_at, progress_message, finished_at
-                ) VALUES (
-                    4170, 'VALE', 'on_demand', '2026-04-21T12:00:00+00:00', NULL,
-                    'no_data', NULL, 2010, 2025,
-                    NULL, '2026-04-21T12:01:00+00:00', 'Nenhuma demonstracao encontrada para 2010-2025.',
-                    '2026-04-21T12:01:00+00:00'
-                )
-                ON CONFLICT (cd_cvm) DO UPDATE SET
-                    last_status = excluded.last_status,
-                    progress_message = excluded.progress_message,
-                    finished_at = excluded.finished_at,
-                    updated_at = excluded.updated_at
-                """
-            )
-        )
+        job_id = insert_worker_job(conn, 4170, state="no_data", requested_at="2026-04-21T12:00:00+00:00",
+                                   finished_at="2026-04-21T12:01:00+00:00",
+                                   progress_message="Nenhuma demonstracao encontrada para 2010-2025.")
+        insert_status_rows(conn, [dict(cd_cvm=4170, job_id=job_id, last_attempt_at="2026-04-21T12:00:00+00:00",
+                                       last_status="no_data", last_start_year=2010, last_end_year=2025,
+                                       updated_at="2026-04-21T12:01:00+00:00")])
 
     response = client.get("/refresh-status", params={"cd_cvm": 4170})
 
@@ -1228,27 +1187,12 @@ def test_refresh_status_exposes_no_annual_history_without_readable_data(
     from sqlalchemy import text as sa_text
 
     with client.app.state.read_service.engine.begin() as conn:
-        conn.execute(
-            sa_text(
-                """
-                INSERT INTO company_refresh_status (
-                    cd_cvm, company_name, source_scope, last_attempt_at, last_success_at,
-                    last_status, last_error, last_start_year, last_end_year,
-                    last_rows_inserted, updated_at, progress_message, finished_at
-                ) VALUES (
-                    77889, 'SEM DADOS', 'on_demand', '2026-04-21T12:00:00+00:00', NULL,
-                    'no_data', NULL, 2010, 2025,
-                    NULL, '2026-04-21T12:01:00+00:00', 'Nenhuma demonstracao encontrada para 2010-2025.',
-                    '2026-04-21T12:01:00+00:00'
-                )
-                ON CONFLICT (cd_cvm) DO UPDATE SET
-                    last_status = excluded.last_status,
-                    progress_message = excluded.progress_message,
-                    finished_at = excluded.finished_at,
-                    updated_at = excluded.updated_at
-                """
-            )
-        )
+        job_id = insert_worker_job(conn, 77889, state="no_data", requested_at="2026-04-21T12:00:00+00:00",
+                                   finished_at="2026-04-21T12:01:00+00:00",
+                                   progress_message="Nenhuma demonstracao encontrada para 2010-2025.")
+        insert_status_rows(conn, [dict(cd_cvm=77889, job_id=job_id, last_attempt_at="2026-04-21T12:00:00+00:00",
+                                       last_status="no_data", last_start_year=2010, last_end_year=2025,
+                                       updated_at="2026-04-21T12:01:00+00:00")])
 
     response = client.get("/refresh-status", params={"cd_cvm": 77889})
 
@@ -1286,28 +1230,13 @@ def test_refresh_status_exposes_retryable_error_without_hiding_readable_data(
     from sqlalchemy import text as sa_text
 
     with client.app.state.read_service.engine.begin() as conn:
-        conn.execute(
-            sa_text(
-                """
-                INSERT INTO company_refresh_status (
-                    cd_cvm, company_name, source_scope, last_attempt_at, last_success_at,
-                    last_status, last_error, last_start_year, last_end_year,
-                    last_rows_inserted, updated_at, progress_message, finished_at
-                ) VALUES (
-                    4170, 'VALE', 'on_demand', '2026-04-21T12:00:00+00:00', NULL,
-                    'error', 'HTTP 500 ao consultar CVM', 2010, 2025,
-                    NULL, '2026-04-21T12:01:00+00:00', 'Falha temporaria no download.',
-                    '2026-04-21T12:01:00+00:00'
-                )
-                ON CONFLICT (cd_cvm) DO UPDATE SET
-                    last_status = excluded.last_status,
-                    last_error = excluded.last_error,
-                    progress_message = excluded.progress_message,
-                    finished_at = excluded.finished_at,
-                    updated_at = excluded.updated_at
-                """
-            )
-        )
+        job_id = insert_worker_job(conn, 4170, state="error", requested_at="2026-04-21T12:00:00+00:00",
+                                   finished_at="2026-04-21T12:01:00+00:00", error_message="HTTP 500 ao consultar CVM",
+                                   progress_message="Falha temporaria no download.")
+        insert_status_rows(conn, [dict(cd_cvm=4170, job_id=job_id, last_attempt_at="2026-04-21T12:00:00+00:00",
+                                       last_status="error", last_error="HTTP 500 ao consultar CVM",
+                                       last_start_year=2010, last_end_year=2025,
+                                       updated_at="2026-04-21T12:01:00+00:00")])
 
     response = client.get("/refresh-status", params={"cd_cvm": 4170})
 
@@ -1344,198 +1273,26 @@ def test_refresh_status_returns_real_progress_fields_for_active_refresh(client: 
     started_at = (now - timedelta(minutes=4)).isoformat()
 
     with client.app.state.read_service.engine.begin() as conn:
-        conn.execute(
-            sa_text(
-                """
-                INSERT INTO company_refresh_status (
-                    cd_cvm, company_name, source_scope, last_attempt_at, last_success_at,
-                    last_status, last_error, last_start_year, last_end_year,
-                    last_rows_inserted, updated_at, job_id, stage, queue_position,
-                    progress_current, progress_total, progress_message,
-                    started_at, heartbeat_at, finished_at
-                ) VALUES (
-                    :cd_cvm, :company_name, :source_scope, :last_attempt_at, :last_success_at,
-                    :last_status, :last_error, :last_start_year, :last_end_year,
-                    :last_rows_inserted, :updated_at, :job_id, :stage, :queue_position,
-                    :progress_current, :progress_total, :progress_message,
-                    :started_at, :heartbeat_at, :finished_at
-                )
-                ON CONFLICT (cd_cvm) DO UPDATE SET
-                    company_name = excluded.company_name,
-                    source_scope = excluded.source_scope,
-                    last_attempt_at = excluded.last_attempt_at,
-                    last_success_at = excluded.last_success_at,
-                    last_status = excluded.last_status,
-                    last_error = excluded.last_error,
-                    last_start_year = excluded.last_start_year,
-                    last_end_year = excluded.last_end_year,
-                    last_rows_inserted = excluded.last_rows_inserted,
-                    updated_at = excluded.updated_at,
-                    job_id = excluded.job_id,
-                    stage = excluded.stage,
-                    queue_position = excluded.queue_position,
-                    progress_current = excluded.progress_current,
-                    progress_total = excluded.progress_total,
-                    progress_message = excluded.progress_message,
-                    started_at = excluded.started_at,
-                    heartbeat_at = excluded.heartbeat_at,
-                    finished_at = excluded.finished_at
-                """
-            ),
-            [
-                {
-                    "cd_cvm": 4170,
-                    "company_name": "VALE",
-                    "source_scope": "on_demand",
-                    "job_id": "job-active-vale",
-                    "stage": "download_extract",
-                    "queue_position": 1,
-                    "last_attempt_at": started_at,
-                    "last_success_at": None,
-                    "last_status": "queued",
-                    "last_error": None,
-                    "last_start_year": 2010,
-                    "last_end_year": 2024,
-                    "last_rows_inserted": None,
-                    "progress_current": 9,
-                    "progress_total": 20,
-                    "progress_message": "Download concluido para DFP/2018.",
-                    "started_at": started_at,
-                    "heartbeat_at": now_iso,
-                    "finished_at": None,
-                    "updated_at": now_iso,
-                },
-                {
-                    "cd_cvm": 19348,
-                    "company_name": "LOCALIZA",
-                    "source_scope": "local",
-                    "job_id": None,
-                    "stage": None,
-                    "queue_position": None,
-                    "last_attempt_at": (now - timedelta(hours=3)).isoformat(),
-                    "last_success_at": (now - timedelta(hours=2, minutes=44)).isoformat(),
-                    "last_status": "success",
-                    "last_error": None,
-                    "last_start_year": 2010,
-                    "last_end_year": 2024,
-                    "last_rows_inserted": 120,
-                    "progress_current": None,
-                    "progress_total": None,
-                    "progress_message": None,
-                    "started_at": None,
-                    "heartbeat_at": None,
-                    "finished_at": None,
-                    "updated_at": (now - timedelta(hours=2, minutes=44)).isoformat(),
-                },
-                {
-                    "cd_cvm": 20532,
-                    "company_name": "WEG",
-                    "source_scope": "local",
-                    "job_id": None,
-                    "stage": None,
-                    "queue_position": None,
-                    "last_attempt_at": (now - timedelta(hours=2, minutes=30)).isoformat(),
-                    "last_success_at": (now - timedelta(hours=2, minutes=12)).isoformat(),
-                    "last_status": "success",
-                    "last_error": None,
-                    "last_start_year": 2010,
-                    "last_end_year": 2024,
-                    "last_rows_inserted": 116,
-                    "progress_current": None,
-                    "progress_total": None,
-                    "progress_message": None,
-                    "started_at": None,
-                    "heartbeat_at": None,
-                    "finished_at": None,
-                    "updated_at": (now - timedelta(hours=2, minutes=12)).isoformat(),
-                },
-                {
-                    "cd_cvm": 90678,
-                    "company_name": "ITAU",
-                    "source_scope": "local",
-                    "job_id": None,
-                    "stage": None,
-                    "queue_position": None,
-                    "last_attempt_at": (now - timedelta(hours=2)).isoformat(),
-                    "last_success_at": (now - timedelta(hours=1, minutes=47)).isoformat(),
-                    "last_status": "success",
-                    "last_error": None,
-                    "last_start_year": 2010,
-                    "last_end_year": 2024,
-                    "last_rows_inserted": 112,
-                    "progress_current": None,
-                    "progress_total": None,
-                    "progress_message": None,
-                    "started_at": None,
-                    "heartbeat_at": None,
-                    "finished_at": None,
-                    "updated_at": (now - timedelta(hours=1, minutes=47)).isoformat(),
-                },
-            ],
-        )
-        conn.execute(
-            sa_text(
-                """
-                INSERT INTO refresh_jobs (
-                    id,
-                    cd_cvm,
-                    company_name,
-                    source_scope,
-                    start_year,
-                    end_year,
-                    state,
-                    stage,
-                    requested_at,
-                    started_at,
-                    heartbeat_at,
-                    progress_current,
-                    progress_total,
-                    progress_message
-                ) VALUES (
-                    :id,
-                    :cd_cvm,
-                    :company_name,
-                    :source_scope,
-                    :start_year,
-                    :end_year,
-                    :state,
-                    :stage,
-                    :requested_at,
-                    :started_at,
-                    :heartbeat_at,
-                    :progress_current,
-                    :progress_total,
-                    :progress_message
-                )
-                """
-            ),
-            {
-                "id": "job-active-vale",
-                "cd_cvm": 4170,
-                "company_name": "VALE",
-                "source_scope": "on_demand",
-                "start_year": 2010,
-                "end_year": 2024,
-                "state": "running",
-                "stage": "download_extract",
-                "requested_at": started_at,
-                "started_at": started_at,
-                "heartbeat_at": now_iso,
-                "progress_current": 9,
-                "progress_total": 20,
-                "progress_message": "Download concluido para DFP/2018.",
-            },
-        )
+        job_id = insert_worker_job(conn, 4170, state="running", end_year=2024, requested_at=started_at,
+                                   stage="download_extract", started_at=started_at, heartbeat_at=now_iso,
+                                   progress_current=9, progress_total=20,
+                                   progress_message="Download concluido para DFP/2018.")
+        insert_status_rows(conn, [dict(
+            cd_cvm=19348, last_attempt_at=(now - timedelta(hours=3)).isoformat(),
+            last_success_at=(now - timedelta(hours=2, minutes=44)).isoformat(), last_status="success",
+            last_start_year=2010, last_end_year=2024, last_rows_inserted=112,
+            updated_at=(now - timedelta(hours=1, minutes=47)).isoformat())])
 
     response = client.get("/refresh-status", params={"cd_cvm": 4170})
 
     assert response.status_code == 200
     payload = response.json()
     assert len(payload) == 1
-    assert payload[0]["last_status"] == "queued"
-    assert payload[0]["job_id"] == "job-active-vale"
+    # A running job: the status reads its live columns (#726); a running job has no queue position.
+    assert payload[0]["last_status"] == "running"
+    assert payload[0]["job_id"] == job_id
     assert payload[0]["stage"] == "download_extract"
-    assert payload[0]["queue_position"] == 1
+    assert payload[0]["queue_position"] is None
     assert payload[0]["progress_current"] == 9
     assert payload[0]["progress_total"] == 20
     assert payload[0]["progress_message"] == "Download concluido para DFP/2018."
@@ -1555,7 +1312,7 @@ def test_refresh_status_returns_real_progress_fields_for_active_refresh(client: 
     )
     assert payload[0]["has_readable_current_data"] is True
     assert payload[0]["readable_years_count"] == 1
-    assert payload[0]["latest_attempt_outcome"] == "queued"
+    assert payload[0]["latest_attempt_outcome"] == "running"
     assert payload[0]["latest_attempt_reason_code"] == "refresh_running"
     assert payload[0]["latest_attempt_retryable"] is False
     assert payload[0]["freshness_summary_code"] == "refresh_running"
@@ -1593,9 +1350,10 @@ def test_base_health_returns_snapshot(client: TestClient):
             "eta_hours": None,
         },
     ]
-    assert payload["raw"]["ranked_backlog"]["total_ranked"] == 3
-    assert payload["raw"]["ranked_backlog"]["fully_covered_companies"] == 1
-    assert payload["raw"]["ranked_backlog"]["queue_eligible_companies"] == 2
+    # coverage_rank is read as null since #728 (ADR 0012: nothing writes it): no ranked backlog.
+    assert payload["raw"]["ranked_backlog"]["total_ranked"] == 0
+    assert payload["raw"]["ranked_backlog"]["fully_covered_companies"] == 0
+    assert payload["raw"]["ranked_backlog"]["queue_eligible_companies"] == 0
     assert payload["total_companies"] == 4
     assert payload["companies_with_historical_data"] == 3
     assert payload["companies_without_historical_data"] == 1

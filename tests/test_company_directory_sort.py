@@ -1,10 +1,11 @@
 """Directory ordering is global, local-only and stable across page boundaries."""
-import sqlite3
 from pathlib import Path
 
 import pytest
+from sqlalchemy import text
 
 from desktop.bridge import CVMBridge
+from tests.financial_rows import insert_financial_rows
 from test_company_market_cap_sort import (
     _company, _seed_db, _write_snapshot, _snap_row, _FakeCatalog, _FakeCatalogEntry,
 )
@@ -17,11 +18,11 @@ def directory(tmp_path):
         _company(20, "Alpha", "ZZZ3"),
         _company(10, "alpha", "AAA3"),
     ])
-    with sqlite3.connect(svc.settings.paths.db_path) as conn:
-        for code, years in [(10, [2023]), (20, [2023, 2024])]:
-            for year in years:
-                conn.execute('INSERT INTO financial_reports (CD_CVM, REPORT_YEAR, PERIOD_LABEL) VALUES (?, ?, ?)', (code, year, str(year)))
-        conn.execute("UPDATE companies SET gics_sector=NULL, gics_industry_group=NULL, gics_industry=NULL, gics_sub_industry=NULL, gics_sector_slug=NULL, setor_cvm=NULL WHERE cd_cvm=30")
+    with svc.engine.begin() as conn:
+        insert_financial_rows(conn, [dict(CD_CVM=code, REPORT_YEAR=year, PERIOD_LABEL=str(year), VL_CONTA=1.0)
+                                     for code, years in [(10, [2023]), (20, [2023, 2024])] for year in years])
+        conn.execute(text("DELETE FROM company_classification_user WHERE cd_cvm = 30"))  # no GICS path
+        conn.execute(text("UPDATE companies SET setor_cvm = NULL WHERE cd_cvm = 30"))
     return svc
 
 

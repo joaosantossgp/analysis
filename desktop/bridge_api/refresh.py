@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import dataclasses
+import gc
 import json
 import logging
 import math
@@ -43,12 +44,6 @@ class RefreshBridgeMixin:
 
         return db_worker_row_to_public(row)
 
-    @staticmethod
-    def _refresh_jobs_path() -> Path:
-        from src.platform.settings import get_settings  # noqa: PLC0415
-
-        return get_settings().paths.data_dir / "refresh_jobs.json"
-
     def _load_refresh_jobs_light(self) -> dict[str, dict[str, Any]]:
         manager = getattr(self, "_refresh_manager", None)
         if manager is not None and hasattr(manager, "snapshot_jobs"):
@@ -83,26 +78,12 @@ class RefreshBridgeMixin:
         return jobs
 
     def _stored_refresh_jobs(self) -> list[Any] | None:
-        """Batch jobs as the job manager stored them: ``refresh_jobs.json``, or ``data_update_runs``
-        with the dev flag on (#726). Reads only."""
-        from src.financials.financial_tables import new_tables_enabled  # noqa: PLC0415
+        """Batch jobs as the job manager stored them in ``data_update_runs`` (#726). Reads only."""
+        from src.platform.settings import get_settings  # noqa: PLC0415
+        from src.refresh.batch_jobs import BatchRefreshJobManager  # noqa: PLC0415
+        from src.refresh.data_update_store import read_batch_runs  # noqa: PLC0415
 
-        if new_tables_enabled():
-            from src.platform.settings import get_settings  # noqa: PLC0415
-            from src.refresh.batch_jobs import BatchRefreshJobManager  # noqa: PLC0415
-            from src.refresh.data_update_store import read_batch_runs  # noqa: PLC0415
-
-            return read_batch_runs(get_settings().paths.db_path, limit=BatchRefreshJobManager.MAX_STORED_JOBS)
-        jobs_path = self._refresh_jobs_path()
-        if not jobs_path.exists():
-            return None
-        try:
-            payload = json.loads(jobs_path.read_text(encoding="utf-8"))
-        except Exception:
-            return None
-        if not isinstance(payload, dict) or not isinstance(payload.get("jobs"), list):
-            return None
-        return payload["jobs"]
+        return read_batch_runs(get_settings().paths.db_path, limit=BatchRefreshJobManager.MAX_STORED_JOBS)
 
     @staticmethod
     def _db_worker_refresh_rows(
@@ -483,7 +464,6 @@ class RefreshBridgeMixin:
         """
         if not self._is_write_allowed():
             return self._sanitize_for_json(self._write_blocked_response("upgrade_legacy_database"))
-        from src.financials.financial_tables import new_tables_enabled  # noqa: PLC0415
         from src.financials.legacy_upgrade import (  # noqa: PLC0415
             LegacyUpgradeError,
             convert_legacy_database,
@@ -491,8 +471,6 @@ class RefreshBridgeMixin:
         )
 
         try:
-            if not new_tables_enabled():  # #728 ships the upgrade with the cutover
-                raise LegacyUpgradeError("The database upgrade is not available in this version.")
             svc = self._svc()
             if svc.settings.database_url:
                 raise LegacyUpgradeError("The upgrade is only supported for the local SQLite database.")
@@ -529,16 +507,11 @@ class RefreshBridgeMixin:
                 "ok": False,
                 "error": f"Confirm with {self.LEGACY_BACKUP_CONFIRMATION} to delete the backup.",
             })
-        from src.financials.financial_tables import new_tables_enabled  # noqa: PLC0415
-        from src.financials.legacy_upgrade import LegacyUpgradeError, delete_legacy_backup  # noqa: PLC0415
+        from src.financials.legacy_upgrade import delete_legacy_backup  # noqa: PLC0415
 
         try:
-            if not new_tables_enabled():
-                raise LegacyUpgradeError("The database upgrade is not available in this version.")
             svc = self._svc()
-            paths = svc.settings.paths
-            result = delete_legacy_backup(svc.engine, paths.db_path,
-                                          self._local_state_jobs(paths.data_dir / "refresh_jobs.json"))
+            result = delete_legacy_backup(svc.engine, svc.settings.paths.db_path, self._local_state_jobs())
         except Exception as exc:
             return self._sanitize_for_json({"ok": False, "error": str(exc)})
         self._append_runtime_log(f"delete_legacy_database_backup: deleted {result['deleted']}")
@@ -793,63 +766,20 @@ class RefreshBridgeMixin:
     @staticmethod
     def _read_ignored_companies(engine) -> list[dict[str, Any]]:
         """The analyst's ignore flags are curation, not data: a rebuild keeps them."""
-        from sqlalchemy import text  # noqa: PLC0415
-        from src.refresh.jobs import ensure_refresh_runtime_tables_for_connection  # noqa: PLC0415
+        from src.refresh.data_update_store import read_ignored  # noqa: PLC0415
 
-        from src.financials.financial_tables import new_tables_enabled  # noqa: PLC0415
-
-        if new_tables_enabled():
-            from src.refresh.data_update_store import read_ignored  # noqa: PLC0415
-
-            with engine.connect() as conn:
-                return read_ignored(conn)
-        with engine.begin() as conn:
-            ensure_refresh_runtime_tables_for_connection(conn)
-            rows = conn.execute(
-                text(
-                    """
-                    SELECT cd_cvm, company_name, ignored_at, ignored_reason
-                    FROM company_refresh_status
-                    WHERE ignored = 1
-                    """
-                )
-            ).mappings().all()
-        return [dict(row) for row in rows]
+        with engine.connect() as conn:
+            return read_ignored(conn)
 
     @staticmethod
     def _restore_ignored_companies(engine, rows: list[dict[str, Any]]) -> None:
-        if not rows:
-            return
-        from sqlalchemy import text  # noqa: PLC0415
-        from src.refresh.jobs import ensure_refresh_runtime_tables_for_connection  # noqa: PLC0415
-
-        from src.financials.financial_tables import new_tables_enabled  # noqa: PLC0415
+        from src.refresh.data_update_store import set_ignored  # noqa: PLC0415
 
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        if new_tables_enabled():
-            from src.refresh.data_update_store import set_ignored  # noqa: PLC0415
-
-            with engine.begin() as conn:
-                for row in rows:
-                    set_ignored(conn, cd_cvm=row["cd_cvm"], ignored=True, ignored_at=row["ignored_at"],
-                                reason=row["ignored_reason"], updated_at=now)
-            return
         with engine.begin() as conn:
-            ensure_refresh_runtime_tables_for_connection(conn)
-            conn.execute(
-                text(
-                    """
-                    INSERT INTO company_refresh_status (
-                        cd_cvm, company_name, source_scope, updated_at,
-                        ignored, ignored_at, ignored_reason
-                    ) VALUES (
-                        :cd_cvm, :company_name, 'local', :updated_at,
-                        1, :ignored_at, :ignored_reason
-                    )
-                    """
-                ),
-                [{**row, "updated_at": now} for row in rows],
-            )
+            for row in rows:
+                set_ignored(conn, cd_cvm=row["cd_cvm"], ignored=True, ignored_at=row["ignored_at"],
+                            reason=row["ignored_reason"], updated_at=now)
 
     def _backup_database_artifacts(self, db_path: Path, backup_dir: Path) -> list[str]:
         copied: list[str] = []
@@ -883,7 +813,7 @@ class RefreshBridgeMixin:
     def _remove_runtime_state_files(self, removed: list[str]) -> None:
         svc = self._svc()
         for path in (
-            Path(svc.settings.paths.data_dir) / "refresh_jobs.json",
+            Path(svc.settings.paths.data_dir) / "refresh_jobs.json",  # batch runs of versions before #728
             Path(svc.settings.paths.onboarding_state_path),
             Path(svc.settings.paths.base_health_snapshot_path),
         ):
@@ -892,13 +822,22 @@ class RefreshBridgeMixin:
                 removed.append(str(path))
 
     def _reset_bridge_runtime(self) -> None:
-        # The refresh worker keeps the engine of the service it started with; closing it too frees the file.
-        for engine in (getattr(self._service, "engine", None), getattr(self, "_refresh_worker_engine", None)):
+        from src.platform.db import get_engine  # noqa: PLC0415
+
+        # Every engine that keeps the file open: the service's, the refresh worker's (the service it started
+        # with), the batch run store's and the process-wide one (identity resolver). Windows cannot rename an
+        # open file, so the legacy upgrade's swap and a rebuild need them all closed.
+        run_store = getattr(getattr(self, "_refresh_manager", None), "_run_store", None)
+        cached = get_engine() if get_engine.cache_info().currsize else None
+        get_engine.cache_clear()
+        for engine in (getattr(self._service, "engine", None), getattr(self, "_refresh_worker_engine", None),
+                       getattr(run_store, "engine", None), cached):
             try:
                 if engine is not None:
                     engine.dispose()
             except Exception:
                 pass
+        gc.collect()  # a connection dropped in a reference cycle stays open until collected
         self._service = None
         self._refresh_manager = None
         self._onboarding_service = None
@@ -921,12 +860,8 @@ class RefreshBridgeMixin:
             return self._sanitize_for_json(self._write_blocked_response("dev_reset_jobs"))
         try:
             from sqlalchemy import text  # noqa: PLC0415
-            from src.financials.financial_tables import new_tables_enabled  # noqa: PLC0415
-
-            tables = ("data_update_jobs", "company_data_status") if new_tables_enabled() else (
-                "refresh_jobs", "company_refresh_status")
             with self._svc().engine.begin() as conn:
-                for table in tables:
+                for table in ("data_update_jobs", "company_data_status"):
                     conn.execute(text(f"DELETE FROM {table}"))
             return self._sanitize_for_json({"ok": True})
         except Exception as exc:
@@ -940,25 +875,16 @@ class RefreshBridgeMixin:
         import uuid  # noqa: PLC0415
         from datetime import datetime  # noqa: PLC0415
         from sqlalchemy import text  # noqa: PLC0415
-        from src.financials.financial_tables import new_tables_enabled  # noqa: PLC0415
-        from src.refresh.jobs import ensure_refresh_runtime_tables  # noqa: PLC0415
-
         mode = str((params or {}).get("mode") or "success").lower()
         engine = self._svc().engine
-        # Dev flag (#726): the job store is data_update_jobs, and a job id is its run id.
-        new_store = new_tables_enabled()
-        if not new_store:
-            ensure_refresh_runtime_tables(engine)
-
+        # The job store is data_update_jobs, and a job id is its run id (#726).
         _MOCK_CVM = 99999999
-        _MOCK_NAME = "DEV_MOCK_COMPANY"
         now = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S")
 
         def _update(job_id: str, assignments: str, values: dict) -> None:
-            table, key = ("data_update_jobs", "run_id") if new_store else ("refresh_jobs", "id")
             with engine.begin() as conn:
-                conn.execute(text(f"UPDATE {table} SET {assignments} WHERE {key} = :id"),
-                             {**values, "id": int(job_id) if new_store else job_id})
+                conn.execute(text(f"UPDATE data_update_jobs SET {assignments} WHERE run_id = :id"),
+                             {**values, "id": int(job_id)})
 
         def _upsert(job_id: str, state: str, stage: str | None = None,
                     cur: int = 0, tot: int = 10, err: str | None = None,
@@ -966,37 +892,18 @@ class RefreshBridgeMixin:
             fin = now if finished else None
             values = {"cvm": _MOCK_CVM, "state": state, "stage": stage, "now": now, "fin": fin,
                       "cur": cur, "tot": tot, "err": err}
-            if new_store:
-                with engine.begin() as conn:
-                    run_id = conn.execute(text(
-                        "INSERT INTO data_update_runs (kind, source_scope, start_year, end_year, state, "
-                        "requested_at, started_at, finished_at, updated_at) VALUES ('company', 'dev_mock', 2024, "
-                        "2024, :state, :now, :now, :fin, :now)"
-                    ), values).lastrowid
-                    conn.execute(text(
-                        "INSERT INTO data_update_jobs (run_id, cd_cvm, state, stage, started_at, finished_at, "
-                        "progress_current, progress_total, error_message) VALUES (:run_id, :cvm, :state, :stage, "
-                        ":now, :fin, :cur, :tot, :err)"
-                    ), {**values, "run_id": run_id})
-                return str(run_id)
             with engine.begin() as conn:
-                conn.execute(text("DELETE FROM refresh_jobs WHERE id = :id"), {"id": job_id})
-                conn.execute(
-                    text(
-                        "INSERT INTO refresh_jobs "
-                        "(id, cd_cvm, company_name, source_scope, start_year, end_year, "
-                        " state, stage, requested_at, started_at, finished_at, "
-                        " progress_current, progress_total, error_message) "
-                        "VALUES (:id, :cvm, :name, 'dev_mock', 2024, 2024, "
-                        ":state, :stage, :now, :now, :fin, :cur, :tot, :err)"
-                    ),
-                    {
-                        "id": job_id, "cvm": _MOCK_CVM, "name": _MOCK_NAME,
-                        "state": state, "stage": stage, "now": now, "fin": fin,
-                        "cur": cur, "tot": tot, "err": err,
-                    },
-                )
-            return job_id
+                run_id = conn.execute(text(
+                    "INSERT INTO data_update_runs (kind, source_scope, start_year, end_year, state, "
+                    "requested_at, started_at, finished_at, updated_at) VALUES ('company', 'dev_mock', 2024, "
+                    "2024, :state, :now, :now, :fin, :now)"
+                ), values).lastrowid
+                conn.execute(text(
+                    "INSERT INTO data_update_jobs (run_id, cd_cvm, state, stage, started_at, finished_at, "
+                    "progress_current, progress_total, error_message) VALUES (:run_id, :cvm, :state, :stage, "
+                    ":now, :fin, :cur, :tot, :err)"
+                ), {**values, "run_id": run_id})
+            return str(run_id)
 
         if mode in ("success", "partial", "fail"):
             jid = str(uuid.uuid4())
@@ -1056,10 +963,9 @@ class RefreshBridgeMixin:
             return self._sanitize_for_json({"status": "error", "message": str(exc)})
 
     def dev_get_raw_state(self, params=None) -> dict:
-        """Return raw app_settings and recent refresh_jobs for the dev inspector."""
+        """Return raw app_settings and recent worker jobs (compat_refresh_jobs) for the dev inspector."""
         try:
             from sqlalchemy import text  # noqa: PLC0415
-            from src.refresh.data_update_store import refresh_jobs_table  # noqa: PLC0415
 
             engine = self._svc().engine
             with engine.connect() as conn:
@@ -1084,7 +990,7 @@ class RefreshBridgeMixin:
                             "SELECT id, cd_cvm, company_name, state, stage, "
                             "progress_current, progress_total, error_message, "
                             "requested_at, started_at, finished_at "
-                            f"FROM {refresh_jobs_table()} ORDER BY requested_at DESC LIMIT 30"
+                            f"FROM compat_refresh_jobs ORDER BY requested_at DESC LIMIT 30"
                         )
                     )
                 ]
@@ -1098,9 +1004,9 @@ class RefreshBridgeMixin:
     def _start_refresh_worker(self) -> None:
         """Called from a daemon thread in app.py after window creation.
 
-        Jobs enfileirados via ``CVMReadService.request_company_refresh``
-        (caminho single-company com período) ficam pendentes na tabela
-        ``refresh_jobs``. Sem este worker, eles nunca rodam no .exe.
+        Jobs queued by ``CVMReadService.request_company_refresh`` (the
+        single-company path) wait in ``data_update_jobs``. Without this
+        worker they never run in the .exe.
         """
         try:
             from src.refresh.job_worker import (  # noqa: PLC0415

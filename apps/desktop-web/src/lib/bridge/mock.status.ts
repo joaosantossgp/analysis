@@ -685,7 +685,7 @@ export function createMockStatusMethods(): Partial<BridgeApi> {
       status: "ok",
       version: "0.29.1-mock",
       database_dialect: "sqlite",
-      required_tables: ["financial_reports", "companies", "refresh_jobs"],
+      required_tables: ["financial_values", "companies"],
       warnings: [],
       errors: [],
     }),

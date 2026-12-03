@@ -19,7 +19,6 @@ from src.companies.catalog import (
     CompanyCatalogService,
 )
 from src.companies.classification import curated_company_columns
-from src.financials.financial_tables import new_tables_enabled, reports_table
 from src.companies.gics_manual_mapping import (
     GICS_11_SECTORS,
     gics_sector_sort_key,
@@ -30,10 +29,7 @@ from src.platform.contracts import CompanyDirectoryAppliedFilters, CompanyDirect
 from src.refresh.jobs import (
     REFRESH_STAGE_ORDER,
     REFRESH_STAGE_WEIGHTS,
-    RefreshJobRepository,
-    ensure_refresh_runtime_tables_for_connection,
 )
-from src.refresh.data_update_store import refresh_jobs_table, refresh_status_table
 from src.refresh.service import HeadlessRefreshService
 from src.financials.statement_summary import build_general_summary_blocks
 from src.platform.db import build_engine
@@ -106,7 +102,7 @@ class ReadServiceCoverageMixin:
         self.refresh_job_repository.ensure_schema()
 
         query = text(
-            f"""
+            """
             SELECT
                 cd_cvm,
                 company_name,
@@ -129,7 +125,7 @@ class ReadServiceCoverageMixin:
                 finished_at,
                 read_model_updated_at,
                 updated_at
-            FROM {refresh_status_table()}
+            FROM compat_company_refresh_status
             WHERE (:cd_cvm IS NULL OR cd_cvm = :cd_cvm)
             ORDER BY company_name
             """
@@ -188,7 +184,7 @@ class ReadServiceCoverageMixin:
         company_updated_at: dict[int, str] = {}
 
         with self.engine.connect() as conn:
-            status_table = refresh_status_table()
+            status_table = "compat_company_refresh_status"
             if inspect(conn).has_table(status_table):
                 status_columns = {
                     str(column.get("name") or "").lower()
@@ -804,7 +800,7 @@ class ReadServiceCoverageMixin:
     @staticmethod
     def _coverage_rank_column() -> str:
         # ADR 0012 drops companies.coverage_rank: nothing writes it (null in every database checked, #724).
-        return "NULL" if new_tables_enabled() else "coverage_rank"
+        return "NULL"
 
     def _load_local_active_company_rows(self) -> list[dict[str, Any]]:
         rank = self._coverage_rank_column()
@@ -847,13 +843,13 @@ class ReadServiceCoverageMixin:
         start_year: int,
         end_year: int,
     ) -> dict[int, tuple[int, ...]]:
-        if not cd_cvms or not inspect(self.engine).has_table(reports_table()):
+        if not cd_cvms or not inspect(self.engine).has_table("compat_financial_reports"):
             return {}
 
         query = text(
-            f"""
+            """
             SELECT "CD_CVM" AS cd_cvm, "REPORT_YEAR" AS report_year
-            FROM {reports_table()}
+            FROM compat_financial_reports
             WHERE "CD_CVM" IN :cd_cvms
               AND "REPORT_YEAR" BETWEEN :start_year AND :end_year
               AND "STATEMENT_TYPE" IN :statement_types
@@ -886,16 +882,16 @@ class ReadServiceCoverageMixin:
         }
 
     def _cd_cvms_with_any_financial_report_row(self, cd_cvms: list[int]) -> set[int]:
-        """Companies with at least one row in financial_reports (any period / tipo)."""
+        """Companies with at least one financial value (any period / tipo)."""
         if not cd_cvms:
             return set()
-        if not inspect(self.engine).has_table(reports_table()):
+        if not inspect(self.engine).has_table("compat_financial_reports"):
             return set()
         unique_ids = sorted({int(cd_cvm) for cd_cvm in cd_cvms})
         query = text(
-            f"""
+            """
             SELECT DISTINCT "CD_CVM" AS cd_cvm
-            FROM {reports_table()}
+            FROM compat_financial_reports
             WHERE "CD_CVM" IN :cd_cvms
             """
         ).bindparams(bindparam("cd_cvms", expanding=True))
@@ -1380,7 +1376,7 @@ class ReadServiceCoverageMixin:
         self,
         cd_cvms: list[int] | None = None,
     ) -> dict[int, dict[str, Any]]:
-        status_table = refresh_status_table()
+        status_table = "compat_company_refresh_status"
         if not inspect(self.engine).has_table(status_table):
             return {}
 
@@ -1405,7 +1401,7 @@ class ReadServiceCoverageMixin:
         self,
         cd_cvms: list[int] | None = None,
     ) -> dict[int, dict[str, Any]]:
-        jobs_table = refresh_jobs_table()
+        jobs_table = "compat_refresh_jobs"
         if not inspect(self.engine).has_table(jobs_table):
             return {}
 
@@ -1469,11 +1465,11 @@ class ReadServiceCoverageMixin:
         typical_year_span = float(self._default_refresh_year_span())
         year_span_samples = 0
 
-        if inspect(self.engine).has_table(refresh_status_table()):
+        if inspect(self.engine).has_table("compat_company_refresh_status"):
             query = text(
-                f"""
+                """
                 SELECT last_start_year, last_end_year
-                FROM {refresh_status_table()}
+                FROM compat_company_refresh_status
                 WHERE last_status = 'success'
                   AND last_start_year IS NOT NULL
                   AND last_end_year IS NOT NULL
@@ -1730,13 +1726,13 @@ class ReadServiceCoverageMixin:
         }
 
     def _estimate_refresh_throughput(self) -> dict[str, Any]:
-        if not inspect(self.engine).has_table(refresh_status_table()):
+        if not inspect(self.engine).has_table("compat_company_refresh_status"):
             return {"per_hour": None, "sample_size": 0, "confidence": "low"}
 
         query = text(
-            f"""
+            """
             SELECT last_success_at
-            FROM {refresh_status_table()}
+            FROM compat_company_refresh_status
             WHERE last_status = 'success'
               AND last_success_at IS NOT NULL
             ORDER BY last_success_at DESC
@@ -1773,9 +1769,6 @@ class ReadServiceCoverageMixin:
             "sample_size": len(recent),
             "confidence": confidence if per_hour > 0 else "low",
         }
-
-    def _ensure_refresh_status_table(self, conn) -> None:
-        ensure_refresh_runtime_tables_for_connection(conn)
 
     @staticmethod
     def _parse_timestamp(value: Any) -> datetime | None:
@@ -2156,44 +2149,31 @@ class ReadServiceCoverageMixin:
                 return {
                     "database": str(db_path.resolve()),
                     "exists": True,
-                    # Dev flag (#724): fingerprint the table reads use; the source name keeps caches apart.
+                    # The table compat_financial_reports reads (#724); the source name keeps caches apart.
                     "financial_reports": {
-                        "source": reports_table(),
-                        **self._table_cache_fingerprint(
-                            conn,
-                            "financial_values" if new_tables_enabled() else "financial_reports",
-                            max_columns=("fiscal_year",) if new_tables_enabled() else ("REPORT_YEAR",),
-                        ),
+                        "source": "compat_financial_reports",
+                        **self._table_cache_fingerprint(conn, "financial_values", max_columns=("fiscal_year",)),
                     },
                     "companies": self._table_cache_fingerprint(
                         conn,
                         "companies",
                         include_count=True,
                     ),
-                    "company_refresh_status": (
-                        {
-                            # Dev flag (#726): the status view reads both tables.
-                            "status": self._table_cache_fingerprint(
-                                conn,
-                                "company_data_status",
-                                max_columns=("updated_at", "last_success_at", "last_attempt_at"),
-                                include_count=True,
-                            ),
-                            "jobs": self._table_cache_fingerprint(
-                                conn,
-                                "data_update_jobs",
-                                max_columns=("heartbeat_at", "started_at", "finished_at"),
-                                include_count=True,
-                            ),
-                        }
-                        if new_tables_enabled()
-                        else self._table_cache_fingerprint(
+                    # compat_company_refresh_status reads both tables (#726).
+                    "company_refresh_status": {
+                        "status": self._table_cache_fingerprint(
                             conn,
-                            "company_refresh_status",
+                            "company_data_status",
                             max_columns=("updated_at", "last_success_at", "last_attempt_at"),
                             include_count=True,
-                        )
-                    ),
+                        ),
+                        "jobs": self._table_cache_fingerprint(
+                            conn,
+                            "data_update_jobs",
+                            max_columns=("heartbeat_at", "started_at", "finished_at"),
+                            include_count=True,
+                        ),
+                    },
                 }
         except Exception:
             return {"database": str(db_path), "exists": None}

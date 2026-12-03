@@ -1,16 +1,18 @@
 from __future__ import annotations
 
-import json
 import sqlite3
 from datetime import date, datetime, timezone
 from types import SimpleNamespace
 
 from desktop.bridge import CVMBridge
+from src.platform.db import create_sqlite_engine
 from src.platform.settings import build_settings
+from src.refresh.data_update_store import BatchRunStore
 from src.refresh.local_database_state import (
     derive_local_database_state,
     latest_passed_deadline,
 )
+from tests.financial_rows import insert_companies, insert_financial_rows, insert_status_rows, seed_database
 
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=timezone.utc)
 
@@ -164,13 +166,16 @@ def _bridge(tmp_path):
 
 
 def _schema_only_db(db_path):
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(str(db_path)) as conn:
-        conn.execute("CREATE TABLE companies (cd_cvm INTEGER PRIMARY KEY, company_name TEXT)")
-        conn.execute('CREATE TABLE financial_reports ("CD_CVM" INTEGER, "REPORT_YEAR" INTEGER)')
-        conn.execute(
-            "CREATE TABLE company_refresh_status (cd_cvm INTEGER PRIMARY KEY, last_success_at TEXT, last_attempt_at TEXT, last_error TEXT)"
-        )
+    seed_database(db_path)
+
+
+def _stored_run(db_path, job) -> str:
+    """A batch run as the desktop job manager stores it (data_update_runs, #726)."""
+    engine = create_sqlite_engine(f"sqlite:///{db_path}")
+    try:
+        return BatchRunStore(engine).insert({"accepted_at": "2026-11-20T09:59:00+00:00", **job})
+    finally:
+        engine.dispose()
 
 
 def test_bridge_reports_empty_for_schema_only_database(tmp_path):
@@ -184,14 +189,14 @@ def test_bridge_reports_empty_for_schema_only_database(tmp_path):
 def test_bridge_reports_failures_with_company_names(tmp_path):
     bridge, settings = _bridge(tmp_path)
     _schema_only_db(settings.paths.db_path)
-    with sqlite3.connect(str(settings.paths.db_path)) as conn:
-        conn.execute("INSERT INTO companies VALUES (4170, 'OI SA')")
-        conn.execute("INSERT INTO financial_reports VALUES (4170, 2025)")
-        conn.execute(
-            "INSERT INTO company_refresh_status VALUES (4170, NULL, '2026-11-20T10:30:00+00:00', 'DFP 2024 rows rejected')"
-        )
-    jobs_path = settings.paths.data_dir / "refresh_jobs.json"
-    jobs_path.write_text(json.dumps({"jobs": [_job(state="error", failures=1)]}), encoding="utf-8")
+    engine = create_sqlite_engine(f"sqlite:///{settings.paths.db_path}")
+    with engine.begin() as conn:
+        insert_companies(conn, [dict(cd_cvm=4170, company_name="OI SA")])
+        insert_financial_rows(conn, [dict(CD_CVM=4170, REPORT_YEAR=2025, PERIOD_LABEL="2025", VL_CONTA=1.0)])
+        insert_status_rows(conn, [dict(cd_cvm=4170, last_attempt_at="2026-11-20T10:30:00+00:00", last_status="error",
+                                       last_error="DFP 2024 rows rejected")])
+    engine.dispose()
+    _stored_run(settings.paths.db_path, _job(state="error", failures=1))
     state = bridge.get_local_database_state()
     assert state["state"] == "partial"
     assert state["failures"] == [{"cd_cvm": 4170, "company_name": "OI SA", "error": "DFP 2024 rows rejected"}]
@@ -200,11 +205,11 @@ def test_bridge_reports_failures_with_company_names(tmp_path):
 def test_bridge_state_read_does_not_rewrite_running_jobs(tmp_path):
     bridge, settings = _bridge(tmp_path)
     _schema_only_db(settings.paths.db_path)
-    jobs_path = settings.paths.data_dir / "refresh_jobs.json"
-    original = json.dumps({"jobs": [_job(state="running", stage="download_extract", finished_at=None)]})
-    jobs_path.write_text(original, encoding="utf-8")
-    bridge.get_local_database_state()
-    assert jobs_path.read_text(encoding="utf-8") == original
+    run_id = _stored_run(settings.paths.db_path, _job(state="running", stage="download_extract", finished_at=None))
+    state = bridge.get_local_database_state()
+    assert state["last_run"]["state"] == "interrupted"  # no job manager here: a run left running reads as interrupted
+    with sqlite3.connect(str(settings.paths.db_path)) as conn:  # ... without rewriting the store
+        assert conn.execute("SELECT state FROM data_update_runs WHERE id = ?", (int(run_id),)).fetchone() == ("running",)
 
 
 def test_summary_diagnostics_report_schema_only_database_as_empty(tmp_path):

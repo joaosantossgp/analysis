@@ -47,7 +47,7 @@ FUEL_DISTRIBUTION_INTAKE_CONTRACT = ManagedDatasetContract(
 _CORE_SQLITE_TABLES: tuple[ManagedSqliteTable, ...] = (
     ManagedSqliteTable(
         database="cvm_financials.db",
-        table_name="financial_reports",
+        table_name="financial_values",
         classification="accepted_row_store",
         notes="Core CVM financial statement row store; not a high-frequency sector feed.",
     ),

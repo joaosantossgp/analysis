@@ -26,33 +26,34 @@ def test_src_has_no_desktop_imports() -> None:
 
 
 def test_build_local_data_coverage_report_classifies_rows_and_counts(tmp_path: Path) -> None:
+    # Tables named like the read views (compat_*, ADR 0012): the readers under test only select from them.
     from src.financials.local_data_coverage import build_local_data_coverage_report
 
     db_path = tmp_path / "test.db"
     with sqlite3.connect(str(db_path)) as conn:
         conn.execute(
-            'CREATE TABLE "financial_reports" ("CD_CVM" INTEGER, "REPORT_YEAR" INTEGER, "PERIOD_LABEL" TEXT)'
+            'CREATE TABLE "compat_financial_reports" ("CD_CVM" INTEGER, "REPORT_YEAR" INTEGER, "PERIOD_LABEL" TEXT)'
         )
         conn.execute('CREATE TABLE "companies" (cd_cvm INTEGER, company_name TEXT, updated_at TEXT)')
         conn.execute(
-            'CREATE TABLE "company_refresh_status" '
+            'CREATE TABLE "compat_company_refresh_status" '
             "(cd_cvm INTEGER, last_status TEXT, last_attempt_at TEXT, last_success_at TEXT, "
             "last_error TEXT, ignored INTEGER, ignored_reason TEXT)"
         )
         # 1: failed
         conn.execute(
-            'INSERT INTO "company_refresh_status" VALUES (1, "failed", "2026-01-01", NULL, "timeout", 0, NULL)'
+            'INSERT INTO "compat_company_refresh_status" VALUES (1, "failed", "2026-01-01", NULL, "timeout", 0, NULL)'
         )
         # 2: complete (recent DFP + ITR + registry + ticker)
         conn.execute('INSERT INTO "companies" VALUES (2, "Company Two", "2026-01-01")')
-        conn.execute('INSERT INTO "financial_reports" VALUES (2, 2025, "2025")')
-        conn.execute('INSERT INTO "financial_reports" VALUES (2, 2025, "3T2025")')
+        conn.execute('INSERT INTO "compat_financial_reports" VALUES (2, 2025, "2025")')
+        conn.execute('INSERT INTO "compat_financial_reports" VALUES (2, 2025, "3T2025")')
         # 3: stale partial (old DFP only)
         conn.execute('INSERT INTO "companies" VALUES (3, "Company Three", "2026-01-01")')
-        conn.execute('INSERT INTO "financial_reports" VALUES (3, 2021, "2021")')
+        conn.execute('INSERT INTO "compat_financial_reports" VALUES (3, 2021, "2021")')
         # 4: ignored
         conn.execute(
-            'INSERT INTO "company_refresh_status" VALUES (4, "failed", "2026-01-01", NULL, "err", 1, "delisted")'
+            'INSERT INTO "compat_company_refresh_status" VALUES (4, "failed", "2026-01-01", NULL, "err", 1, "delisted")'
         )
         # 5: no_financial
         conn.execute('INSERT INTO "companies" VALUES (5, "Company Five", "2026-01-01")')

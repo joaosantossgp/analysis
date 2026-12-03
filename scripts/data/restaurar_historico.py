@@ -52,7 +52,7 @@ def load_company_catalog(settings) -> list[tuple[int, str]]:
         SELECT DISTINCT
             fr."CD_CVM" AS cd_cvm,
             COALESCE(c.company_name, fr."COMPANY_NAME") AS company_name
-        FROM financial_reports fr
+        FROM compat_financial_reports fr
         LEFT JOIN companies c ON c.cd_cvm = fr."CD_CVM"
         ORDER BY fr."CD_CVM"
         """
@@ -170,7 +170,7 @@ def main() -> None:
     report = collect_startup_report(
         settings,
         require_database=True,
-        required_tables=("financial_reports",),
+        required_tables=("financial_values",),
         require_canonical_accounts=True,
     )
     if report.issues:

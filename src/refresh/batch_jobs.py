@@ -1,13 +1,11 @@
 """Unified in-process batch refresh job engine shared by Desktop and HTTP API.
 
-Jobs live in memory; with a ``jobs_path`` they persist to that JSON file, or with the
-dev flag on to ``data_update_runs`` (``BatchRunStore``, #726).
+Jobs live in memory; with ``persist_runs`` they persist to ``data_update_runs``
+(``BatchRunStore``, #726): the desktop does, the HTTP adapter does not.
 """
 from __future__ import annotations
 
 from dataclasses import replace
-import json
-from pathlib import Path
 import threading
 import time
 from typing import Any, Callable
@@ -15,7 +13,6 @@ from uuid import uuid4
 
 from src.financials.utils import now_iso_seconds
 from src.platform.contracts import RefreshPolicy, RefreshProgressUpdate, RefreshRequest
-from src.financials.financial_tables import new_tables_enabled
 from src.platform.db import build_engine
 from src.platform.settings import AppSettings, build_settings
 from src.refresh.data_update_store import BatchRunStore
@@ -25,7 +22,7 @@ from src.refresh.service import HeadlessRefreshService
 
 
 class BatchRefreshJobManager:
-    """Shared background batch-refresh queue with optional JSON persistence."""
+    """Shared background batch-refresh queue with optional persistence in ``data_update_runs``."""
 
     VALID_MODES = {"full", "missing", "outdated", "failed"}
     ACTIVE_STATES = {"queued", "running"}
@@ -46,7 +43,7 @@ class BatchRefreshJobManager:
         settings: AppSettings | None = None,
         read_service: Any | None = None,
         refresh_service: HeadlessRefreshService | None = None,
-        jobs_path: Path | None = None,
+        persist_runs: bool = False,
         autostart: bool = True,
         on_job_finished: Callable[[str], None] | None = None,
     ) -> None:
@@ -55,16 +52,13 @@ class BatchRefreshJobManager:
         self._last_save_monotonic = 0.0
         self.read_service = read_service
         self._refresh_service = refresh_service
-        self.jobs_path = jobs_path
         self.autostart = bool(autostart)
         self._lock = threading.RLock()
         self._threads: dict[str, threading.Thread] = {}
         self._cancel_events: dict[str, threading.Event] = {}
-        self._run_store = (
-            BatchRunStore(build_engine(self.settings)) if jobs_path is not None and new_tables_enabled() else None
-        )
-        self._jobs: dict[str, dict[str, Any]] = self._load_jobs() if self.jobs_path is not None else {}
-        if self.jobs_path is not None:
+        self._run_store = BatchRunStore(build_engine(self.settings)) if persist_runs else None
+        self._jobs: dict[str, dict[str, Any]] = self._load_jobs()
+        if self._run_store is not None:
             self._mark_unfinished_jobs_interrupted()
 
     @property
@@ -312,11 +306,11 @@ class BatchRefreshJobManager:
                 pass
 
     def _new_job_id(self, job: dict[str, Any]) -> str:
-        """A uuid, or with the dev flag on the id of the run recorded for the job."""
+        """The id of the run recorded for the job, or a uuid when runs are not persisted."""
         return self._run_store.insert(job) if self._run_store is not None else uuid4().hex
 
     def _run_kwargs(self, job_id: str) -> dict[str, Any]:
-        """Lets company results point at their run; empty without the run store, as before."""
+        """Lets company results point at their run; empty when runs are not persisted."""
         return {"run_id": int(job_id)} if self._run_store is not None else {}
 
     def _cleanup_job_runtime(self, job_id: str) -> None:
@@ -426,34 +420,11 @@ class BatchRefreshJobManager:
         job["log_lines"] = log_lines[-cls.MAX_LOG_LINES :]
 
     def _load_jobs(self) -> dict[str, dict[str, Any]]:
-        if self._run_store is not None:
-            return self._run_store.load(limit=self.MAX_STORED_JOBS)
-        if self.jobs_path is None or not self.jobs_path.exists():
-            return {}
-        try:
-            payload = json.loads(self.jobs_path.read_text(encoding="utf-8"))
-        except Exception:
-            return {}
-        if isinstance(payload, dict) and isinstance(payload.get("jobs"), list):
-            jobs: dict[str, dict[str, Any]] = {}
-            changed = False
-            for job in payload["jobs"]:
-                if not isinstance(job, dict) or not job.get("job_id"):
-                    continue
-                normalized = self._persistable_job(job)
-                if normalized != job:
-                    changed = True
-                jobs[str(normalized.get("job_id"))] = normalized
-            if changed:
-                self._jobs = jobs
-                self._save_jobs()
-            return jobs
-        return {}
+        return self._run_store.load(limit=self.MAX_STORED_JOBS) if self._run_store is not None else {}
 
     def _save_jobs(self) -> None:
-        if self.jobs_path is None:
+        if self._run_store is None:
             return
-        self.jobs_path.parent.mkdir(parents=True, exist_ok=True)
         ordered = sorted(
             self._jobs.values(),
             key=lambda row: str(row.get("created_at") or ""),
@@ -465,15 +436,8 @@ class BatchRefreshJobManager:
         for stale in ordered:
             if stale not in kept:
                 self._jobs.pop(str(stale.get("job_id")), None)
-        jobs = [self._persistable_job(job) for job in kept]
         self._last_save_monotonic = time.monotonic()
-        if self._run_store is not None:
-            self._run_store.save(jobs)
-            return
-        self.jobs_path.write_text(
-            json.dumps({"jobs": jobs}, ensure_ascii=True, indent=2, default=str),
-            encoding="utf-8",
-        )
+        self._run_store.save([self._persistable_job(job) for job in kept])
 
     def _persistable_job(self, job: dict[str, Any]) -> dict[str, Any]:
         return persistable_batch_job(job, max_log_lines=self.MAX_LOG_LINES)

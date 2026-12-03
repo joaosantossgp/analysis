@@ -10,7 +10,6 @@ from typing import Any
 from sqlalchemy import inspect, text
 
 from src.companies.sector_taxonomy import company_classification_sql
-from src.financials.financial_tables import reports_table
 
 MART_BUILD_VERSION = "cvm_financial_marts_v1"
 DIRECTORY_MART_NAME = "company_financial_directory_mart"
@@ -40,8 +39,8 @@ logger = logging.getLogger(__name__)
 def ensure_financial_mart_tables_for_connection(conn) -> None:
     """Create additive CVM financial mart tables.
 
-    These marts are rebuildable from financial_reports (or, with the dev flag,
-    financial_values) and should not be used as the audit source of truth.
+    These marts are rebuildable from financial_values and should not be used as
+    the audit source of truth.
     """
     conn.execute(text("""
         CREATE TABLE IF NOT EXISTS financial_mart_builds (
@@ -138,12 +137,12 @@ def rebuild_financial_marts(
     rebuild_periods: bool = True,
     rebuild_kpi_accounts: bool = True,
 ) -> dict[str, Any]:
-    """Rebuild selected CVM financial marts from local financial_reports.
+    """Rebuild selected CVM financial marts from ``compat_financial_reports`` (``financial_values``).
 
     The caller owns the transaction. Rebuilds are full-table: a data update runs
-    one at its end (``refresh_financial_marts``). With the dev flag on they read
-    ``compat_financial_reports`` and record it as ``source_table``; reads use a mart
-    only when its source matches theirs (#724).
+    one at its end (``refresh_financial_marts``). The source is recorded as
+    ``source_table``; reads use a mart only when it was built from the view, so a
+    build recorded before #728 (from ``financial_reports``) is not used (#724).
     """
     started = time.perf_counter()
     rebuilt_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -157,7 +156,7 @@ def rebuild_financial_marts(
     }
 
     ensure_financial_mart_tables_for_connection(conn)
-    source = reports_table()
+    source = "compat_financial_reports"
     source_stats = _source_stats(conn, source)
     try:
         if rebuild_periods:
@@ -240,7 +239,7 @@ def refresh_financial_marts(engine) -> dict[str, Any]:
                 ensure_financial_mart_tables_for_connection(conn)
                 for mart_name in MART_NAMES:
                     _record_mart_build(conn, mart_name=mart_name, rebuilt_at=rebuilt_at, row_count=0,
-                                       source_stats={}, source=reports_table(), status="failed",
+                                       source_stats={}, source="compat_financial_reports", status="failed",
                                        error_message=error)
         except Exception:
             logger.exception("Could not record the failed CVM financial mart rebuild")

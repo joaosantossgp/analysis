@@ -790,11 +790,8 @@ def _ensure_db_initialized() -> None:
 
 def _log_legacy_database(engine) -> None:
     """Record a legacy database at startup (ADR 0012, #727); the shell states it and waits for the analyst."""
-    from src.financials.financial_tables import new_tables_enabled  # noqa: PLC0415
     from src.financials.legacy_upgrade import is_legacy_database  # noqa: PLC0415
 
-    if not new_tables_enabled():
-        return
     with engine.connect() as conn:
         legacy = is_legacy_database(conn)
     if legacy:
@@ -1252,8 +1249,8 @@ def main() -> None:
         daemon=True,
     ).start()
 
-    # Drena jobs enfileirados em refresh_jobs (criados por
-    # request_company_refresh no caminho single-company com período).
+    # Drains jobs queued in data_update_jobs (created by
+    # request_company_refresh on the single-company path).
     threading.Thread(
         target=bridge._start_refresh_worker,
         name="desktop-refresh-worker",

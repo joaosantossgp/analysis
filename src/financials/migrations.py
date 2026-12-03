@@ -17,9 +17,8 @@ from sqlalchemy.engine import Engine
 from src.companies.coverage import ensure_coverage_tables_for_connection
 from src.companies.market_history import ensure_market_history_tables_for_connection
 from src.companies.universe import ensure_company_universe_tables_for_connection
-from src.financials.excel_mapping import ensure_excel_mapping_tables_for_connection
+from src.financials.excel_mapping import EXCEL_MAPPING_TABLES, copy_excel_mappings
 from src.financials.marts import ensure_financial_mart_tables_for_connection
-from src.refresh.jobs import ensure_refresh_runtime_tables_for_connection
 
 
 class SchemaVersionError(RuntimeError):
@@ -123,10 +122,11 @@ def _baseline(conn) -> None:
             last_viewed_at TEXT NOT NULL
         )
     """))
-    ensure_refresh_runtime_tables_for_connection(conn)
+    _ensure_refresh_status_schema(conn)
+    _ensure_refresh_jobs_schema(conn)
     ensure_company_universe_tables_for_connection(conn)
     ensure_coverage_tables_for_connection(conn)
-    ensure_excel_mapping_tables_for_connection(conn)
+    _baseline_excel_mapping_tables(conn)
     ensure_market_history_tables_for_connection(conn)
     ensure_financial_mart_tables_for_connection(conn)
     _ensure_company_columns(conn)
@@ -190,6 +190,313 @@ def _ensure_company_columns(conn) -> None:
     if "setor_analitico" in existing:
         conn.execute(text("DROP INDEX IF EXISTS idx_companies_setor"))
         conn.execute(text("ALTER TABLE companies DROP COLUMN setor_analitico"))
+
+
+# The baseline's tables of other modules, moved here unchanged when #728 removed them from those modules.
+
+def _get_table_columns(conn, table_name: str) -> set[str]:
+    inspector = inspect(conn, raiseerr=False)
+    if inspector is None:
+        bind = getattr(conn, "engine", None) or getattr(conn, "bind", None)
+        inspector = inspect(bind, raiseerr=False) if bind is not None else None
+    if inspector is None or not inspector.has_table(table_name):
+        return set()
+    return {
+        str(column.get("name") or "").lower()
+        for column in inspector.get_columns(table_name)
+    }
+
+
+def _ensure_refresh_status_schema(conn) -> None:
+    conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS company_refresh_status (
+                cd_cvm INTEGER PRIMARY KEY,
+                company_name TEXT,
+                source_scope TEXT NOT NULL DEFAULT 'local',
+                last_attempt_at TEXT,
+                last_success_at TEXT,
+                last_status TEXT,
+                last_error TEXT,
+                last_start_year INTEGER,
+                last_end_year INTEGER,
+                last_rows_inserted INTEGER,
+                updated_at TEXT,
+                job_id TEXT,
+                stage TEXT,
+                queue_position INTEGER,
+                progress_current INTEGER,
+                progress_total INTEGER,
+                progress_message TEXT,
+                started_at TEXT,
+                heartbeat_at TEXT,
+                finished_at TEXT,
+                read_model_updated_at TEXT
+            )
+            """
+        )
+    )
+
+    columns = _get_table_columns(conn, "company_refresh_status")
+    missing_columns = {
+        "job_id": "TEXT",
+        "stage": "TEXT",
+        "queue_position": "INTEGER",
+        "progress_current": "INTEGER",
+        "progress_total": "INTEGER",
+        "progress_message": "TEXT",
+        "started_at": "TEXT",
+        "heartbeat_at": "TEXT",
+        "finished_at": "TEXT",
+        "read_model_updated_at": "TEXT",
+        # `ignored` flips a company out of the active Data Coverage view.
+        # Additive non-null default — safe for existing rows.
+        "ignored": "INTEGER NOT NULL DEFAULT 0",
+        "ignored_at": "TEXT",
+        "ignored_reason": "TEXT",
+    }
+    for name, ddl in missing_columns.items():
+        if name not in columns:
+            conn.execute(text(f"ALTER TABLE company_refresh_status ADD COLUMN {name} {ddl}"))
+
+    conn.execute(
+        text(
+            """
+            CREATE INDEX IF NOT EXISTS idx_crs_status
+            ON company_refresh_status(last_status)
+            """
+        )
+    )
+    conn.execute(
+        text(
+            """
+            CREATE INDEX IF NOT EXISTS idx_crs_job_id
+            ON company_refresh_status(job_id)
+            """
+        )
+    )
+
+
+def _ensure_refresh_jobs_schema(conn) -> None:
+    conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS refresh_jobs (
+                id TEXT PRIMARY KEY,
+                cd_cvm INTEGER NOT NULL,
+                company_name TEXT,
+                source_scope TEXT NOT NULL DEFAULT 'on_demand',
+                start_year INTEGER NOT NULL,
+                end_year INTEGER NOT NULL,
+                state TEXT NOT NULL,
+                stage TEXT,
+                requested_at TEXT NOT NULL,
+                enqueue_sequence BIGINT NOT NULL DEFAULT 0,
+                started_at TEXT,
+                heartbeat_at TEXT,
+                finished_at TEXT,
+                attempt_count INTEGER NOT NULL DEFAULT 0,
+                worker_id TEXT,
+                error_message TEXT,
+                progress_current INTEGER,
+                progress_total INTEGER,
+                progress_message TEXT,
+                baseline_read_model_fingerprint TEXT,
+                baseline_readable_years_count INTEGER,
+                baseline_latest_readable_year INTEGER
+            )
+            """
+        )
+    )
+
+    columns = _get_table_columns(conn, "refresh_jobs")
+    missing_columns = {
+        "company_name": "TEXT",
+        "source_scope": "TEXT NOT NULL DEFAULT 'on_demand'",
+        "stage": "TEXT",
+        "enqueue_sequence": "BIGINT NOT NULL DEFAULT 0",
+        "started_at": "TEXT",
+        "heartbeat_at": "TEXT",
+        "finished_at": "TEXT",
+        "attempt_count": "INTEGER NOT NULL DEFAULT 0",
+        "worker_id": "TEXT",
+        "error_message": "TEXT",
+        "progress_current": "INTEGER",
+        "progress_total": "INTEGER",
+        "progress_message": "TEXT",
+        "baseline_read_model_fingerprint": "TEXT",
+        "baseline_readable_years_count": "INTEGER",
+        "baseline_latest_readable_year": "INTEGER",
+    }
+    for name, ddl in missing_columns.items():
+        if name not in columns:
+            conn.execute(text(f"ALTER TABLE refresh_jobs ADD COLUMN {name} {ddl}"))
+
+    conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS refresh_job_enqueue_counter (
+                counter_key TEXT PRIMARY KEY,
+                last_value BIGINT NOT NULL
+            )
+            """
+        )
+    )
+    conn.execute(
+        text(
+            """
+            CREATE INDEX IF NOT EXISTS idx_refresh_jobs_state_requested_at
+            ON refresh_jobs(state, requested_at)
+            """
+        )
+    )
+    conn.execute(
+        text(
+            """
+            CREATE INDEX IF NOT EXISTS idx_refresh_jobs_state_requested_at_sequence
+            ON refresh_jobs(state, requested_at, enqueue_sequence, id)
+            """
+        )
+    )
+    conn.execute(
+        text(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_refresh_jobs_active_cd_cvm
+            ON refresh_jobs(cd_cvm)
+            WHERE state IN ('queued', 'running')
+            """
+        )
+    )
+
+
+def _baseline_excel_mapping_tables(conn) -> None:
+    conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS excel_mapping_presets (
+                preset_id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                description TEXT,
+                origin TEXT NOT NULL,
+                default_mapping_version TEXT NOT NULL,
+                sector_tags TEXT NOT NULL DEFAULT '[]',
+                notes TEXT,
+                validation_status TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS excel_mapping_entries (
+                preset_id TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                target_label TEXT NOT NULL,
+                group_name TEXT NOT NULL,
+                statement_type TEXT NOT NULL,
+                display_order INTEGER NOT NULL,
+                indent_level INTEGER NOT NULL DEFAULT 0,
+                required INTEGER NOT NULL DEFAULT 0,
+                operation TEXT NOT NULL,
+                is_subtotal INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (preset_id, target_id)
+            )
+            """
+        )
+    )
+    conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS excel_mapping_sources (
+                preset_id TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                position INTEGER NOT NULL,
+                statement_type TEXT NOT NULL,
+                line_id_base TEXT NOT NULL,
+                cd_conta TEXT,
+                label_snapshot TEXT,
+                sign INTEGER NOT NULL DEFAULT 1,
+                PRIMARY KEY (preset_id, target_id, position)
+            )
+            """
+        )
+    )
+    conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS excel_mapping_company_defaults (
+                cd_cvm INTEGER PRIMARY KEY,
+                preset_id TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    conn.execute(
+        text(
+            """
+            CREATE INDEX IF NOT EXISTS idx_excel_mapping_presets_name
+            ON excel_mapping_presets(name)
+            """
+        )
+    )
+    conn.execute(
+        text(
+            """
+            CREATE INDEX IF NOT EXISTS idx_excel_mapping_sources_line
+            ON excel_mapping_sources(statement_type, line_id_base)
+            """
+        )
+    )
+    conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS excel_mapping_overrides (
+                company_id INTEGER NOT NULL,
+                target_id TEXT NOT NULL,
+                period_label TEXT NOT NULL,
+                source_code TEXT NOT NULL,
+                source_desc TEXT,
+                sign INTEGER NOT NULL DEFAULT 1,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (company_id, target_id, period_label)
+            )
+            """
+        )
+    )
+    conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS excel_mapping_aliases (
+                target_id TEXT NOT NULL,
+                normalized_phrase TEXT NOT NULL,
+                match_type TEXT NOT NULL,
+                scope TEXT NOT NULL DEFAULT 'global',
+                PRIMARY KEY (target_id, normalized_phrase)
+            )
+            """
+        )
+    )
+    conn.execute(
+        text(
+            """
+            CREATE INDEX IF NOT EXISTS idx_excel_mapping_overrides_company
+            ON excel_mapping_overrides(company_id)
+            """
+        )
+    )
+    conn.execute(
+        text(
+            """
+            CREATE INDEX IF NOT EXISTS idx_excel_mapping_aliases_target
+            ON excel_mapping_aliases(target_id)
+            """
+        )
+    )
 
 
 _CHECK_BASIS = "CHECK (basis IN ('consolidated', 'individual'))"
@@ -593,16 +900,143 @@ def _data_update_store(conn) -> None:
         conn.exec_driver_sql(ddl)
 
 
+# The Excel mapping tables (analyst work) in their ADR 0012 shape: STRICT, declared keys, overrides keyed by
+# cd_cvm with the period label split (a null year and period is GLOBAL: every period). Aliases and overrides
+# name a model target that may exist only in code (the system default mapping), so target_id has no key.
+_EXCEL_MAPPING_DDL = (
+    """CREATE TABLE excel_mapping_presets (
+        preset_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT,
+        origin TEXT NOT NULL,
+        default_mapping_version TEXT NOT NULL,
+        sector_tags TEXT NOT NULL DEFAULT '[]',
+        notes TEXT,
+        validation_status TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    ) STRICT""",
+    """CREATE TABLE excel_mapping_entries (
+        preset_id TEXT NOT NULL REFERENCES excel_mapping_presets (preset_id) ON DELETE CASCADE,
+        target_id TEXT NOT NULL,
+        target_label TEXT NOT NULL,
+        group_name TEXT NOT NULL,
+        statement_type TEXT NOT NULL,
+        display_order INTEGER NOT NULL,
+        indent_level INTEGER NOT NULL DEFAULT 0,
+        required INTEGER NOT NULL DEFAULT 0 CHECK (required IN (0, 1)),
+        operation TEXT NOT NULL,
+        is_subtotal INTEGER NOT NULL DEFAULT 0 CHECK (is_subtotal IN (0, 1)),
+        PRIMARY KEY (preset_id, target_id)
+    ) STRICT""",
+    """CREATE TABLE excel_mapping_sources (
+        preset_id TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        statement_type TEXT NOT NULL,
+        line_id_base TEXT NOT NULL,
+        cd_conta TEXT,
+        label_snapshot TEXT,
+        sign INTEGER NOT NULL DEFAULT 1 CHECK (sign IN (-1, 1)),
+        PRIMARY KEY (preset_id, target_id, position),
+        FOREIGN KEY (preset_id, target_id)
+            REFERENCES excel_mapping_entries (preset_id, target_id) ON DELETE CASCADE
+    ) STRICT""",
+    """CREATE TABLE excel_mapping_company_defaults (
+        cd_cvm INTEGER PRIMARY KEY REFERENCES companies (cd_cvm),
+        preset_id TEXT NOT NULL REFERENCES excel_mapping_presets (preset_id),
+        updated_at TEXT NOT NULL
+    ) STRICT""",
+    """CREATE TABLE excel_mapping_aliases (
+        target_id TEXT NOT NULL,
+        normalized_phrase TEXT NOT NULL,
+        match_type TEXT NOT NULL,
+        scope TEXT NOT NULL DEFAULT 'global',
+        PRIMARY KEY (target_id, normalized_phrase)
+    ) STRICT""",
+    """CREATE TABLE excel_mapping_overrides (
+        cd_cvm INTEGER NOT NULL REFERENCES companies (cd_cvm),
+        target_id TEXT NOT NULL,
+        fiscal_year INTEGER,
+        period TEXT CHECK (period IN ('Q1', 'Q2', 'Q3', 'Q4', 'FY')),
+        source_code TEXT NOT NULL,
+        source_desc TEXT,
+        sign INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL,
+        CHECK ((fiscal_year IS NULL) = (period IS NULL))
+    ) STRICT""",
+    # One override per company, target and period; STRICT keys cannot hold the null of GLOBAL.
+    """CREATE UNIQUE INDEX idx_excel_mapping_overrides_company
+        ON excel_mapping_overrides (cd_cvm, target_id, ifnull(fiscal_year, 0), ifnull(period, ''))""",
+    "CREATE INDEX idx_excel_mapping_presets_name ON excel_mapping_presets (name)",
+    "CREATE INDEX idx_excel_mapping_sources_line ON excel_mapping_sources (statement_type, line_id_base)",
+    "CREATE INDEX idx_excel_mapping_aliases_target ON excel_mapping_aliases (target_id)",
+)
+_OLD_MAPPING_INDEXES = ("idx_excel_mapping_presets_name", "idx_excel_mapping_sources_line",
+                        "idx_excel_mapping_overrides_company", "idx_excel_mapping_aliases_target")
+# Replaced by financial_values, source_observations and qa_events (#723), and by data_update_jobs and
+# company_data_status (#726). The compat_* views of migrations 3 and 4 stay: readers use them.
+_OLD_TABLES = ("financial_reports", "qa_logs", "financial_source_observations", "financial_value_lineage",
+               "refresh_jobs", "refresh_job_enqueue_counter", "company_refresh_status")
+# The analyst's ignore flags are the only analyst work in the dropped tables; an ignore flag already in
+# company_data_status (set by the new store) is kept as it is.
+_IGNORED_FROM_OLD_STATUS = """
+    INSERT INTO company_data_status (cd_cvm, ignored, ignored_at, ignored_reason, updated_at)
+    SELECT cd_cvm, 1, ignored_at, ignored_reason, COALESCE(updated_at, ignored_at, :now)
+    FROM company_refresh_status
+    WHERE ignored = 1 AND cd_cvm NOT IN (SELECT cd_cvm FROM company_data_status WHERE ignored = 1)
+    ON CONFLICT(cd_cvm) DO UPDATE SET
+        ignored = 1, ignored_at = excluded.ignored_at, ignored_reason = excluded.ignored_reason
+"""
+
+
+def _cutover(conn) -> None:
+    """Version 5: the new schema is the only one (#728).
+
+    Drops the old financial and job tables and gives the Excel mapping tables their ADR 0012 shape. The
+    analyst work they hold is kept: every mapping row (``copy_excel_mappings``, which raises for a row the
+    new tables cannot hold, so the migration rolls back) and the ignore flags. ``migrate_schema`` never
+    applies it to a legacy database (``is_legacy_database``): the upgrade copies that one into a new file.
+    """
+    conn.execute(text(_IGNORED_FROM_OLD_STATUS), {"now": datetime.now(timezone.utc).replace(microsecond=0).isoformat()})
+    for index in _OLD_MAPPING_INDEXES:
+        conn.exec_driver_sql(f"DROP INDEX IF EXISTS {index}")
+    for table in EXCEL_MAPPING_TABLES:
+        conn.exec_driver_sql(f"ALTER TABLE {table} RENAME TO old_{table}")
+    for ddl in _EXCEL_MAPPING_DDL:
+        conn.exec_driver_sql(ddl)
+    copy_excel_mappings(conn, "old_{}")
+    for table in (*(f"old_{table}" for table in EXCEL_MAPPING_TABLES), *_OLD_TABLES):
+        conn.exec_driver_sql(f"DROP TABLE {table}")
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "financial_tables", _financial_tables),
     (3, "read_views", _read_views),
     (4, "data_update_store", _data_update_store),
+    (5, "cutover", _cutover),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 # Versions that rebuild a table other tables reference: SQLite would delete the children's parent
 # rows on DROP TABLE, so they run with foreign keys off and these child tables are checked after.
 _REBUILT_PARENTS = {4: ("financial_values", "qa_events")}
+# Versions that drop the old financial tables: never applied to a legacy database (ADR 0012 upgrade path).
+_DROPS_OLD_TABLES = {5}
+
+
+def is_legacy_database(conn) -> bool:
+    """Financial data is only in the old tables, so it must be downloaded again into the new ones.
+
+    Reads only table names and two ``EXISTS``, on any schema version.
+    """
+    tables = {row[0] for row in conn.exec_driver_sql("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    if "financial_reports" not in tables:
+        return False
+    old = conn.exec_driver_sql("SELECT EXISTS (SELECT 1 FROM financial_reports)").scalar()
+    new = "financial_values" in tables and conn.exec_driver_sql(
+        "SELECT EXISTS (SELECT 1 FROM financial_values)").scalar()
+    return bool(old) and not new
 
 
 def schema_version(conn) -> int:
@@ -634,7 +1068,11 @@ def _transaction(conn, *, foreign_keys: bool):
 
 
 def migrate_schema(engine: Engine) -> None:
-    """Apply pending migrations in order, each in its own transaction."""
+    """Apply pending migrations in order, each in its own transaction.
+
+    A legacy database (``is_legacy_database``) stops before the version that drops the old tables: the
+    additive versions apply, its data stays, and the app states the upgrade (``legacy_upgrade.py``).
+    """
     with engine.connect() as conn:
         if schema_version(conn) == LATEST_VERSION:
             return
@@ -645,6 +1083,9 @@ def migrate_schema(engine: Engine) -> None:
             conn.exec_driver_sql("BEGIN IMMEDIATE")
             if schema_version(conn) >= version:
                 continue
+            if version in _DROPS_OLD_TABLES and is_legacy_database(conn):
+                # Same transaction as the drop would be: the file keeps every row until the analyst upgrades it.
+                return
             conn.exec_driver_sql(
                 "CREATE TABLE IF NOT EXISTS schema_migrations "
                 "(version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)"

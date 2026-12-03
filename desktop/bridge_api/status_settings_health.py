@@ -103,7 +103,7 @@ class StatusSettingsHealthMixin:
                 "active_jobs",
                 "get_refresh_status light path",
                 "Active CVM refresh jobs without instantiating the full refresh manager.",
-                "JSON status file plus indexed recent refresh_jobs rows",
+                "data_update_runs plus indexed recent data_update_jobs rows",
             )
 
             segments: list[dict[str, Any]] = []
@@ -322,7 +322,6 @@ class StatusSettingsHealthMixin:
         }
         if not Path(db_path).exists():
             return result
-        from src.financials.financial_tables import reports_table  # noqa: PLC0415
 
         try:
             with sqlite3.connect(str(db_path)) as conn:
@@ -333,7 +332,7 @@ class StatusSettingsHealthMixin:
                 }
                 for table, key in (
                     ("companies", "companies"),
-                    (reports_table(), "financial_reports"),
+                    ("compat_financial_reports", "financial_reports"),
                 ):
                     if table not in present:
                         continue

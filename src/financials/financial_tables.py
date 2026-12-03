@@ -1,41 +1,24 @@
-"""ADR 0012 financial tables, written beside the current ones behind a dev flag (#723).
+"""The ADR 0012 financial tables: the import's writer and the readers of QA and provenance.
 
-``CVMDatabase.insert_company_data`` calls ``write_financial_tables`` in its own
-transaction when ``new_tables_enabled()``, so the current and the new tables
-commit or roll back together. With the flag on, readers use them too (#724):
-``financial_reports`` reads go through ``reports_table()``; QA and provenance
-reads rebuild the current payloads with the ``read_*`` functions below.
-``scripts/diagnostics/compare_financial_tables.py`` checks the tables against
-the current ones.
+``CVMDatabase.insert_company_data`` calls ``write_financial_tables`` in its transaction (#723, the only
+writer since #728). Statement reads go through the view ``compat_financial_reports`` (migration 3), which
+presents ``financial_values`` in the columns readers name; QA and provenance reads rebuild their payloads
+with the ``read_*`` functions below (#724).
 """
 from __future__ import annotations
 
 import math
-import os
 import re
-import sys
 from datetime import datetime, timezone
 
 from sqlalchemy import bindparam, text
 
-# periodization imports pandas; the dev flag and reports_table() are read on light paths.
+# periodization imports pandas; it is imported inside the functions that need it.
 
-NEW_TABLES_FLAG = "CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES"
 _CHUNK = 900  # SQLite bound-parameter budget used elsewhere in this package
 _FIXED = {"S": 1, "N": 0, None: None}
 _QA_FIELDS = {"type", "statement", "cd_cvm", "line_id_base", "cd_conta", "description", "year", "period", "unit",
               "source_ids", "action", "missing_inputs", "expected", "actual", "diff"}
-
-
-def new_tables_enabled() -> bool:
-    """Dev flag: honored only when run from source, so the packaged (frozen) app never uses the new tables."""
-    return os.environ.get(NEW_TABLES_FLAG) == "1" and not getattr(sys, "frozen", False)
-
-
-def reports_table() -> str:
-    """The one switch for ``financial_reports`` reads: with the dev flag on, the migration-3 view
-    ``compat_financial_reports`` over ``financial_values`` (#724). Writers keep naming the table."""
-    return "compat_financial_reports" if new_tables_enabled() else "financial_reports"
 
 
 def period_code(label: str) -> str:
@@ -49,13 +32,13 @@ def period_label(year: int, period: str) -> str:
 
 
 def label_year(label: str) -> int:
-    # The rule financial_reports.REPORT_YEAR uses.
+    # A quarter label's fiscal year: 3Q24 -> 2024.
     return int(label) if label.isdigit() else 2000 + int(label[2:])
 
 
 def write_financial_tables(conn, cd_cvm: int, reports: dict, qa_events: list[dict], *, scopes, source_files: dict,
                            imported_at: str) -> int:
-    """Write one company import into the new tables; returns its ``data_update_runs`` id.
+    """Write one company import into the new tables; returns the number of ``financial_values`` cells written.
 
     ``scopes`` are the (statement, year) pairs this import replaces; ``source_files``
     maps each CSV member name to its ZIP provenance (``CVMScraper._source_file_records``).
@@ -79,9 +62,9 @@ def write_financial_tables(conn, cd_cvm: int, reports: dict, qa_events: list[dic
                      params)
         conn.execute(text("DELETE FROM qa_events WHERE cd_cvm = :cvm AND basis = :basis AND statement = :stmt "
                           "AND NOT EXISTS (SELECT 1 FROM qa_event_periods p WHERE p.event_id = qa_events.id)"), params)
-    _write_values(conn, cd_cvm, frames, basis, account_ids, observation_ids, run_id)
+    cells = _write_values(conn, cd_cvm, frames, basis, account_ids, observation_ids, run_id)
     _write_qa_events(conn, cd_cvm, qa_events, basis, account_ids, observation_ids, run_id)
-    return run_id
+    return cells
 
 
 def _insert_import_run(conn, cd_cvm: int, scopes, at: str, *, error: str | None) -> int:
@@ -161,7 +144,7 @@ def _observation_ids(conn, cd_cvm, observations, file_ids, account_ids, imported
     """Append-only by content identity: an observation already stored keeps its first row."""
     rows = []
     for obs in observations:
-        end = obs.get("DT_FIM_EXERC") or obs.get("DT_REFER")  # the year rule of financial_source_observations
+        end = obs.get("DT_FIM_EXERC") or obs.get("DT_REFER")  # an observation's fiscal year: its end date's
         rows.append({
             "hash": bytes.fromhex(obs["observation_id"]), "cvm": cd_cvm, "file": file_ids[obs["SOURCE_FILE"]],
             "account": account_ids[(obs["STATEMENT_TYPE"], obs["CD_CONTA"], obs["DS_CONTA"])],
@@ -217,8 +200,8 @@ def _clean(value):
     return None if value is None or (isinstance(value, float) and math.isnan(value)) else value
 
 
-def _write_values(conn, cd_cvm, frames, basis, account_ids, observation_ids, run_id) -> None:
-    """One row per cell the current writer puts in financial_reports, lineage as typed columns."""
+def _write_values(conn, cd_cvm, frames, basis, account_ids, observation_ids, run_id) -> int:
+    """One row per cell of the imported statement frames (period columns), lineage as typed columns."""
     next_id = conn.execute(text("SELECT COALESCE(MAX(id), 0) + 1 FROM financial_values")).scalar()
     values, inputs = [], []
     for statement, frame in frames.items():
@@ -228,8 +211,8 @@ def _write_values(conn, cd_cvm, frames, basis, account_ids, observation_ids, run
         names = columns.get("STANDARD_NAME", [None] * len(columns["LINE_ID_BASE"]))
         for i, line in enumerate(columns["LINE_ID_BASE"]):
             for label in labels:
-                # A line with no observation in a year still gets that year's cells in
-                # financial_reports (null, QA_CONFLICT) but no lineage: stored with no unit.
+                # A line with no observation in a year still gets that year's cells
+                # (null, unavailable) but no lineage: stored with no unit.
                 cell = cells.get((line, label), {})
                 status = cell.get("status", "unavailable")
                 source_ids = [observation_ids[source_id] for source_id in cell.get("source_ids", [])]
@@ -255,6 +238,7 @@ def _write_values(conn, cd_cvm, frames, basis, account_ids, observation_ids, run
     if inputs:
         conn.execute(text("INSERT INTO financial_value_inputs (value_id, position, observation_id) "
                           "VALUES (:value, :position, :observation)"), inputs)
+    return len(values)
 
 
 def _write_qa_events(conn, cd_cvm, qa_events, basis, account_ids, observation_ids, run_id) -> None:
@@ -281,7 +265,7 @@ def _write_qa_events(conn, cd_cvm, qa_events, basis, account_ids, observation_id
             "line": line, "account": account_ids[(statement, code, description)] if code is not None else None,
             "unit": unit, "expected": expected, "actual": actual, "difference": diff, "run": run_id,
         })
-        # import_position keeps the order qa_logs rows had (their id), which reads return (#724).
+        # import_position keeps the import's event order, which reads return (#724).
         periods += [{"event": next_id, "year": y, "period": p, "missing": m, "position": i}
                     for y, p, m, i in event_periods]
         inputs += [{"event": next_id, "position": p, "observation": observation_ids[source_id]}
@@ -299,7 +283,7 @@ def _write_qa_events(conn, cd_cvm, qa_events, basis, account_ids, observation_id
                           "VALUES (:event, :position, :observation)"), inputs)
 
 
-# Reads (#724): the same payloads the current tables return, rebuilt from typed columns.
+# Reads (#724): the payloads of the read contracts (as the pre-#728 tables returned them), from typed columns.
 
 _EVENT_DETAILS = (("expected", "expected"), ("actual", "actual"), ("diff", "difference"))
 _OBSERVATION_SQL = (
@@ -320,7 +304,7 @@ def _cnpj_as_published(cnpj):
 
 
 def observation_payload(row) -> dict:
-    """A ``financial_source_observations.payload_json`` rebuilt from ``source_observations``, in its key order.
+    """An observation payload (the CSV row as published) rebuilt from ``source_observations``, in a fixed key order.
 
     ``CNPJ_CIA`` and ``COMPANY_TYPE`` are not stored per observation (#723): they come from ``companies``.
     """
@@ -362,7 +346,7 @@ def read_observation_payloads(conn, hashes) -> dict[str, dict]:
 
 
 def read_qa_events(conn, cd_cvm: int, statement: str, years) -> list[dict]:
-    """``qa_logs`` events of one statement and these years, as ``DETAILS_JSON`` held them, in qa_logs order."""
+    """QA events of one statement and these years, one per period, in import order."""
     from src.financials.periodization import QA_ACTION
     rows = conn.execute(text(
         "SELECT e.id, e.cd_cvm, e.statement, e.type, e.line_id, e.unit, e.expected, e.actual, e.difference, "
@@ -397,8 +381,8 @@ def read_qa_events(conn, cd_cvm: int, statement: str, years) -> list[dict]:
 
 
 def read_statement_provenance(conn, cd_cvm: int, statement: str, years) -> dict:
-    """``financial_source_observations`` payloads and ``financial_value_lineage`` records, in the order
-    the current tables return them. A cell with no observation in its year has no lineage record (#723)."""
+    """Observation payloads and value lineage records of one statement and these years, in the read
+    contract's order. A cell with no observation in its year has no lineage record (#723)."""
     params = {"cvm": int(cd_cvm), "stmt": statement, "years": [int(y) for y in years]}
     observations = [
         dict(observation_payload(row), imported_at=row["first_imported_at"])
@@ -428,7 +412,7 @@ def read_statement_provenance(conn, cd_cvm: int, statement: str, years) -> dict:
             "status": cell["status"], "formula": cell["formula"], "description": cell["description"],
             "source_ids": inputs.get(cell["id"]) or ([hashes[source]] if source is not None else []),
         })
-    # financial_value_lineage is read through its key (cd_cvm, statement_type, period_label, line_id_base).
+    # The order of the lineage contract: period label, then line.
     lineage.sort(key=lambda record: (record["period"], record["line_id_base"]))
     return {"source_observations": observations, "value_lineage": lineage}
 

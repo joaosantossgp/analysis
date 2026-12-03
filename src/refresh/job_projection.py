@@ -1,8 +1,8 @@
 """Shared refresh job projection and payload shaping helpers.
 
 Single source of truth for reading single-company DB worker rows from the
-``refresh_jobs`` table, or its migration-4 view over ``data_update_jobs`` with
-the dev flag on (both SQLAlchemy and lightweight read-only SQLite), and
+migration-4 view ``compat_refresh_jobs`` over ``data_update_jobs`` (both
+SQLAlchemy and lightweight read-only SQLite), and
 normalizing batch/DB-worker jobs into the public bridge payload shape.
 """
 from __future__ import annotations
@@ -12,9 +12,6 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import text
-
-from src.refresh.data_update_store import refresh_jobs_table
-from src.refresh.jobs import ensure_refresh_runtime_tables_for_connection
 
 DEFAULT_MAX_LOG_LINES = 200
 DEFAULT_DB_WORKER_HISTORY_LIMIT = 10
@@ -60,7 +57,7 @@ def public_batch_job(
 
 
 def db_worker_row_to_public(row: dict[str, Any]) -> dict[str, Any]:
-    """Normalize a ``refresh_jobs`` DB row to the public refresh-job shape."""
+    """Normalize a ``compat_refresh_jobs`` row to the public refresh-job shape."""
     state = str(row.get("state") or "").strip().lower()
     if state in {"no_data"}:
         state = "success"
@@ -106,12 +103,11 @@ def list_db_worker_jobs(
     """Query active plus recent terminal DB-worker jobs via SQLAlchemy engine."""
     try:
         with engine.connect() as conn:
-            ensure_refresh_runtime_tables_for_connection(conn)
             active_rows = conn.execute(
                 text(
-                    f"""
+                    """
                     SELECT *
-                    FROM {refresh_jobs_table()}
+                    FROM compat_refresh_jobs
                     WHERE state IN ('queued', 'running')
                     ORDER BY requested_at DESC, id ASC
                     """
@@ -119,9 +115,9 @@ def list_db_worker_jobs(
             ).mappings().all()
             terminal_rows = conn.execute(
                 text(
-                    f"""
+                    """
                     SELECT *
-                    FROM {refresh_jobs_table()}
+                    FROM compat_refresh_jobs
                     WHERE state NOT IN ('queued', 'running')
                     ORDER BY COALESCE(finished_at, requested_at) DESC, id DESC
                     LIMIT :limit
@@ -138,9 +134,8 @@ def lookup_db_worker_job(engine: Any, job_id: str) -> dict[str, Any] | None:
     """Look up a single DB-worker job row by id via SQLAlchemy engine."""
     try:
         with engine.connect() as conn:
-            ensure_refresh_runtime_tables_for_connection(conn)
             row = conn.execute(
-                text(f"SELECT * FROM {refresh_jobs_table()} WHERE id = :id"),
+                text("SELECT * FROM compat_refresh_jobs WHERE id = :id"),
                 {"id": str(job_id)},
             ).mappings().fetchone()
     except Exception:
@@ -159,7 +154,7 @@ def list_db_worker_jobs_sqlite(
     """Read-only SQLite lookup used by the lightweight bridge status path."""
     if not db_path.exists():
         return []
-    jobs_table = refresh_jobs_table()
+    jobs_table = "compat_refresh_jobs"
     try:
         with sqlite3.connect(str(db_path)) as conn:
             conn.row_factory = sqlite3.Row

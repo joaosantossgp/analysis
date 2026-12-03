@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import create_engine, text
 from src.companies.identity import CompanyIdentityResolver, CompanyIdentity
+from tests.financial_rows import classification_view_over_companies
 
 
 @pytest.fixture
@@ -38,6 +39,7 @@ def temp_db_engine():
                 'Petróleo e Gás', 'Energy', 'energy', '2026-06-16T20:00:00'
             )
         """))
+        classification_view_over_companies(conn)  # GICS labels given on companies (readers use the view, #728)
     return engine
 
 

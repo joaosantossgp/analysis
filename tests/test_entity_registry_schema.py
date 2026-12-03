@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 import src.companies.entity_registry_schema as entity_registry_schema
 from src.companies.entity_registry_schema import ensure_entity_registry_schema, validate_entity_registry_schema
 from src.financials.database import init_db_tables
+from tests.financial_rows import insert_financial_rows
 
 
 def _clone_registry_schema(source_engine, target_engine, replace_sql: str, replacement: str):
@@ -38,13 +39,8 @@ def test_registry_schema_is_idempotent_and_leaves_legacy_rows_untouched(tmp_path
                 "VALUES (9512, 'PETROBRAS', '2026-07-29T00:00:00+00:00')"
             )
         )
-        conn.execute(
-            text(
-                'INSERT INTO financial_reports ('
-                '"CD_CVM", "STATEMENT_TYPE", "PERIOD_LABEL", "LINE_ID_BASE") '
-                "VALUES (9512, 'BPA', 'FY2025', '1')"
-            )
-        )
+        insert_financial_rows(conn, [dict(CD_CVM=9512, STATEMENT_TYPE="BPA", PERIOD_LABEL="2025", LINE_ID_BASE="1",
+                                          VL_CONTA=1.0)])
 
     ensure_entity_registry_schema(engine)
     ensure_entity_registry_schema(engine)
@@ -58,7 +54,7 @@ def test_registry_schema_is_idempotent_and_leaves_legacy_rows_untouched(tmp_path
     }.issubset(set(inspector.get_table_names()))
     with engine.connect() as conn:
         assert conn.execute(text("SELECT COUNT(*) FROM companies")).scalar_one() == 1
-        assert conn.execute(text("SELECT COUNT(*) FROM financial_reports")).scalar_one() == 1
+        assert conn.execute(text("SELECT COUNT(*) FROM financial_values")).scalar_one() == 1
 
 
 def test_normal_startup_does_not_create_registry_tables(tmp_path):

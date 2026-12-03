@@ -6,8 +6,6 @@ from pathlib import Path
 from typing import Any, Callable
 
 from src.companies.identity import CompanyIdentityResolver
-from src.financials.financial_tables import reports_table
-from src.refresh.data_update_store import refresh_status_table
 
 
 _STATUS_SORT_ORDER = {
@@ -42,7 +40,7 @@ def build_local_data_coverage_report(
             cur = conn.cursor()
             cur.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")
             present = {row[0] for row in cur.fetchall()}
-            reports = reports_table()
+            reports = "compat_financial_reports"
 
             if reports in present:
                 try:
@@ -84,7 +82,7 @@ def build_local_data_coverage_report(
                 except Exception:
                     pass
 
-            status_table = refresh_status_table()
+            status_table = "compat_company_refresh_status"
             if status_table in present:
                 crs_cols: set[str] = set()
                 try:

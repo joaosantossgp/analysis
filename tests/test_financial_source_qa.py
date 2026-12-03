@@ -10,10 +10,22 @@ import pandas as pd
 import pytest
 from sqlalchemy import text
 
+from src.financials import financial_tables
 from src.financials.database import CVMDatabase
+from src.financials.financial_tables import read_observation_payloads, read_statement_provenance
 from src.financials.query_layer import CVMQueryLayer
 from src.financials.scraper import CVMScraper
 from src.financials.utils import normalize_account_names
+from tests.financial_rows import insert_financial_rows, source_files_for
+
+
+def insert(db, name, cd_cvm, company_type, reports, qa):
+    """``CVMDatabase.insert_company_data`` with the ZIP provenance the scraper passes (``source_files_for``)."""
+    return db.insert_company_data(name, cd_cvm, company_type, reports, qa, source_files=source_files_for(reports))
+
+
+def fail(*_args, **_kwargs):
+    raise RuntimeError("injected transaction failure")
 
 
 @pytest.fixture
@@ -147,31 +159,26 @@ def test_source_projection_keeps_version_currency_and_original_value(scraper, tm
 def test_source_qa_roundtrip_partial_year_retry_and_rollback(scraper, vale_sources, tmp_path, monkeypatch):
     db = CVMDatabase(str(tmp_path / "financials.db"))
     reports, qa = scraper.process_all_reports(vale_sources)
-    db.insert_company_data("VALE", 4170, "comercial", reports, qa)
+    insert(db, "VALE", 4170, "comercial", reports, qa)
     query = CVMQueryLayer(engine=db._engine)
     persisted = query.get_financial_qa(4170, [2024], "DRE")
     assert any(e["unit"] == "BRL/share" and e["year"] == 2024 and e["source_inputs"] for e in persisted)
     evidence = query.get_statement_provenance(4170, [2024], "DRE")
     assert evidence['source_observations'][0]['imported_at'].endswith('+00:00')
     with db._engine.connect() as conn:
-        count = conn.execute(text("SELECT count(*) FROM financial_source_observations")).scalar()
-        eps = conn.execute(text('SELECT "VL_CONTA" FROM financial_reports WHERE "CD_CONTA" = :code AND "PERIOD_LABEL" = :period'), {"code": "3.99.01.02", "period": "3Q24"}).scalar()
+        count = conn.execute(text("SELECT count(*) FROM source_observations")).scalar()
+        eps = conn.execute(text('SELECT "VL_CONTA" FROM compat_financial_reports WHERE "CD_CONTA" = :code AND "PERIOD_LABEL" = :period'), {"code": "3.99.01.02", "period": "3Q24"}).scalar()
         assert eps == 3.14
-    db.insert_company_data("VALE", 4170, "comercial", reports, qa)
+    insert(db, "VALE", 4170, "comercial", reports, qa)
     newer = source_frame([row("2025-03-31", 30, start="2025-01-01")])
     report25 = scraper.calculate_quarters(newer, "DFC")
-    db.insert_company_data("VALE", 4170, "comercial", {"DFC": report25}, [])
+    insert(db, "VALE", 4170, "comercial", {"DFC": report25}, [])
     assert query.get_financial_qa(4170, [2024], "DRE") == persisted
     with db._engine.connect() as conn:
-        assert conn.execute(text("SELECT count(*) FROM financial_source_observations")).scalar() == count + 1
-    original = db._to_sql_with_retry
-    def fail_financial(table, frame, conn):
-        if table == "financial_reports":
-            raise RuntimeError("injected transaction failure")
-        return original(table, frame, conn)
-    monkeypatch.setattr(db, "_to_sql_with_retry", fail_financial)
+        assert conn.execute(text("SELECT count(*) FROM source_observations")).scalar() == count + 1
+    monkeypatch.setattr(financial_tables, "_write_values", fail)
     with pytest.raises(RuntimeError, match="injected transaction"):
-        db.insert_company_data("VALE", 4170, "comercial", reports, qa)
+        insert(db, "VALE", 4170, "comercial", reports, qa)
     assert query.get_financial_qa(4170, [2024], "DRE") == persisted
     db._engine.dispose()
 
@@ -180,7 +187,7 @@ def test_reader_keeps_reported_zero_and_does_not_publish_unsafe_quarter(scraper,
     df = source_frame([row("2024-06-30", 250), row("2024-03-31", 0, code="6.02")])
     report = scraper.calculate_quarters(df, "DFC")
     db = CVMDatabase(str(tmp_path / "financials.db"))
-    db.insert_company_data("VALE", 4170, "comercial", {"DFC": report}, scraper._coalesce_errors)
+    insert(db, "VALE", 4170, "comercial", {"DFC": report}, scraper._coalesce_errors)
     query = CVMQueryLayer(engine=db._engine)
     result = query.get_statement(4170, [2024], "DFC").set_index("CD_CONTA")
     assert result.loc["6.02", "1Q24"] == 0
@@ -224,7 +231,7 @@ def test_public_matrix_exposes_qa_even_when_all_values_excluded(scraper, tmp_pat
     from src.financials.read_service import CVMReadService
     db = CVMDatabase(str(tmp_path / "financials.db"))
     report = scraper.calculate_quarters(source_frame([row("2024-06-30", 250)]), "DFC")
-    db.insert_company_data("VALE", 4170, "comercial", {"DFC": report}, scraper._coalesce_errors)
+    insert(db, "VALE", 4170, "comercial", {"DFC": report}, scraper._coalesce_errors)
     svc = CVMReadService.__new__(CVMReadService)
     svc.query_layer = CVMQueryLayer(engine=db._engine)
     matrix = svc.get_statement_matrix(4170, [2024], "DFC").to_dict()
@@ -234,68 +241,18 @@ def test_public_matrix_exposes_qa_even_when_all_values_excluded(scraper, tmp_pat
     db._engine.dispose()
 
 
-def test_legacy_matrix_reads_without_schema_repair_and_marks_unknown(tmp_path):
-    from sqlalchemy import create_engine, inspect
-    from src.financials.read_service import CVMReadService
-    engine = create_engine(f"sqlite:///{tmp_path / 'legacy.db'}")
-    pd.DataFrame([dict(CD_CVM=4170, STATEMENT_TYPE="DFC", REPORT_YEAR=year,
-                      PERIOD_LABEL=str(year), LINE_ID_BASE=code, CD_CONTA=code,
-                      DS_CONTA="Cash", STANDARD_NAME="", QA_CONFLICT=False, VL_CONTA=10)
-                  for year in (2022, 2023, 2024) for code in ("6.01", "6.02", "6.03")]).to_sql("financial_reports", engine, index=False)
-    svc = CVMReadService.__new__(CVMReadService)
-    svc.query_layer = CVMQueryLayer(engine=engine)
-    result = svc.get_statement_matrix(4170, [2024], "DFC").to_dict()
-    assert result["table"]["rows"][0]["2024"] == 10
-    assert result["quality_evidence"] == "legacy_unknown"
-    assert svc.get_statement_years(4170, 'DFC') == [2022, 2023, 2024]
-    assert inspect(engine).get_table_names() == ["financial_reports"]
-    engine.dispose()
-
-
-def test_batched_observation_insert_keeps_one_row_per_id(tmp_path):
-    db = CVMDatabase(str(tmp_path / "financials.db"))
-    frame = pd.DataFrame([{"LINE_ID_BASE": "3.01", "CD_CONTA": "3.01", "DS_CONTA": "Receita", "2024": 1.0}])
-    obs = {"observation_id": "same", "DT_FIM_EXERC": "2024-12-31", "VL_CONTA": 1.0}
-    frame.attrs["source_observations"] = [obs, dict(obs)]
-    frame.attrs["value_lineage"] = [dict(line_id_base="3.01", period="2024", year=2024, status="reported", source_ids=["same"])]
-    db.insert_company_data("X", 1, "comercial", {"DRE": frame}, [])
-    db.insert_company_data("X", 1, "comercial", {"DRE": frame}, [])
-    with db._engine.connect() as conn:
-        assert conn.execute(text("SELECT count(*) FROM financial_source_observations")).scalar() == 1
-        assert conn.execute(text("SELECT count(*) FROM financial_value_lineage")).scalar() == 1
-    db._engine.dispose()
-
-
 def test_qa_events_store_source_ids_and_reads_resolve_them(scraper, vale_sources, tmp_path):
     db = CVMDatabase(str(tmp_path / "financials.db"))
     reports, qa = scraper.process_all_reports(vale_sources)
-    db.insert_company_data("VALE", 4170, "comercial", reports, qa)
-    with db._engine.connect() as conn:
-        stored = [json.loads(r[0]) for r in conn.execute(text('SELECT "DETAILS_JSON" FROM qa_logs'))]
-        observations = {r[0]: json.loads(r[1]) for r in conn.execute(
-            text("SELECT observation_id, payload_json FROM financial_source_observations"))}
-    assert stored and all("source_inputs" not in e and e["source_ids"] for e in stored)
-
+    insert(db, "VALE", 4170, "comercial", reports, qa)
     events = CVMQueryLayer(engine=db._engine).get_financial_qa(4170, [2024], "DRE")
-    assert events
+    with db._engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM qa_event_inputs")).scalar() > 0  # ids, not payload copies
+        observations = read_observation_payloads(conn, [i for e in events for i in e["source_ids"]])
+    assert events and all(e["source_ids"] for e in events)
     for event in events:
         assert event["source_inputs"] == [observations[i] for i in event["source_ids"]]
         assert all(source["SOURCE_FILE"] and source["RAW_VL_CONTA"] for source in event["source_inputs"])
-    db._engine.dispose()
-
-
-def test_qa_reads_keep_legacy_embedded_sources_and_flag_missing_ids(tmp_path):
-    db = CVMDatabase(str(tmp_path / "financials.db"))
-    legacy = dict(type="MISSING_OBSERVATION", statement="DRE", year=2024, period="2024",
-                  source_inputs=[{"observation_id": "a", "SOURCE_FILE": "dfp.csv", "RAW_VL_CONTA": "1"}])
-    slim = dict(type="MISSING_OBSERVATION", statement="DRE", year=2024, period="2024", source_ids=["gone"])
-    with db._engine.begin() as conn:
-        for event in (legacy, slim):
-            conn.execute(text('INSERT INTO qa_logs ("CD_CVM", "STATEMENT_TYPE", "REPORT_YEAR", "DETAILS_JSON") '
-                              "VALUES (4170, 'DRE', 2024, :details)"), {"details": json.dumps(event)})
-    events = CVMQueryLayer(engine=db._engine).get_financial_qa(4170, [2024], "DRE")
-    assert events[0] == legacy
-    assert events[1]["source_inputs"] == [{"observation_id": "gone", "evidence_status": "missing"}]
     db._engine.dispose()
 
 
@@ -304,7 +261,7 @@ def test_workbook_keeps_qa_sources_and_per_share_units(scraper, vale_sources, tm
     from src.financials.excel_exporter import ExcelExporter
     db = CVMDatabase(str(tmp_path / "financials.db"))
     reports, qa = scraper.process_all_reports(vale_sources)
-    db.insert_company_data("VALE", 4170, "comercial", reports, qa)
+    insert(db, "VALE", 4170, "comercial", reports, qa)
     query = CVMQueryLayer(engine=db._engine)
     evidence = query.get_statement_provenance(4170, [2024], "DRE")
     evidence["qa_events"] = query.get_financial_qa(4170, [2024], "DRE")
@@ -332,10 +289,11 @@ def test_workbook_keeps_qa_sources_and_per_share_units(scraper, vale_sources, tm
 def test_mixed_year_matrix_does_not_imply_legacy_year_has_evidence(scraper, tmp_path):
     from src.financials.read_service import CVMReadService
     db = CVMDatabase(str(tmp_path / "mixed.db"))
-    legacy = pd.DataFrame([dict(LINE_ID_BASE="6.01", CD_CONTA="6.01", DS_CONTA="Cash", **{"2023": 10})])
-    db.insert_company_data("VALE", 4170, "comercial", {"DFC": legacy}, [])
+    with db._engine.begin() as conn:  # a 2023 cell with no lineage record: unavailable, no unit
+        insert_financial_rows(conn, [dict(CD_CVM=4170, STATEMENT_TYPE="DFC", PERIOD_LABEL="2023", CD_CONTA="6.01",
+                                          DS_CONTA="Cash", QA_CONFLICT=True)])
     current = scraper.calculate_quarters(source_frame([row("2024-03-31", 10)]), "DFC")
-    db.insert_company_data("VALE", 4170, "comercial", {"DFC": current}, [])
+    insert(db, "VALE", 4170, "comercial", {"DFC": current}, [])
     svc = CVMReadService.__new__(CVMReadService)
     svc.query_layer = CVMQueryLayer(engine=db._engine)
     assert svc.get_statement_matrix(4170, [2023, 2024], "DFC").quality_evidence == "partial"
@@ -353,9 +311,12 @@ def test_missing_da_does_not_turn_ebit_into_ebitda():
 
 def test_da_aggregation_never_sums_only_available_components(tmp_path):
     db = CVMDatabase(str(tmp_path / "da.db"))
-    values = pd.DataFrame([dict(LINE_ID_BASE="6.01.01.01", CD_CONTA="6.01.01.01", DS_CONTA="Depreciacao", QA_CONFLICT=False, **{"2024": 10}),
-                           dict(LINE_ID_BASE="6.01.01.02", CD_CONTA="6.01.01.02", DS_CONTA="Depreciacao adicional", QA_CONFLICT=True, **{"2024": 20})])
-    db.insert_company_data("VALE", 4170, "comercial", {"DFC": values}, [])
+    with db._engine.begin() as conn:
+        insert_financial_rows(conn, [
+            dict(CD_CVM=4170, STATEMENT_TYPE="DFC", PERIOD_LABEL="2024", CD_CONTA="6.01.01.01", DS_CONTA="Depreciacao",
+                 QA_CONFLICT=False, VL_CONTA=10),
+            dict(CD_CVM=4170, STATEMENT_TYPE="DFC", PERIOD_LABEL="2024", CD_CONTA="6.01.01.02",
+                 DS_CONTA="Depreciacao adicional", QA_CONFLICT=True, VL_CONTA=20)])
     query = CVMQueryLayer(engine=db._engine)
     assert pd.isna(query.get_da_from_dfc(4170, [2024]).loc[2024])
     assert pd.isna(query.get_da_all_periods(4170, [2024]).iloc[0].da_value)
@@ -364,9 +325,11 @@ def test_da_aggregation_never_sums_only_available_components(tmp_path):
 
 def test_unavailable_statement_cannot_complete_a_period(scraper, tmp_path):
     db = CVMDatabase(str(tmp_path / "period.db"))
-    safe = pd.DataFrame([dict(LINE_ID_BASE="1", CD_CONTA="1", DS_CONTA="Total", QA_CONFLICT=False, **{"2Q24": 100})])
+    with db._engine.begin() as conn:
+        insert_financial_rows(conn, [dict(CD_CVM=4170, STATEMENT_TYPE=statement, PERIOD_LABEL="2Q24", CD_CONTA="1",
+                                          DS_CONTA="Total", VL_CONTA=100) for statement in ("BPA", "BPP", "DRE")])
     dfc = scraper.calculate_quarters(source_frame([row("2024-06-30", 250)]), "DFC")
-    db.insert_company_data("VALE", 4170, "comercial", {"BPA": safe, "BPP": safe, "DRE": safe, "DFC": dfc}, scraper._coalesce_errors)
+    insert(db, "VALE", 4170, "comercial", {"DFC": dfc}, scraper._coalesce_errors)
     assert CVMQueryLayer(engine=db._engine).get_company_complete_periods(4170) == []
     db._engine.dispose()
 
@@ -381,6 +344,7 @@ def test_refresh_persistence_writes_no_workbook(scraper, vale_sources, monkeypat
     monkeypatch.setattr(pd, "ExcelWriter", no_workbook)
     monkeypatch.setattr(pd.DataFrame, "to_excel", no_workbook)
     monkeypatch.setattr("src.companies.identity.CompanyIdentityResolver.resolve", lambda *_: None)
+    monkeypatch.setattr(scraper, "_source_file_records", source_files_for, raising=False)  # no ZIPs here
     scraper.db = MagicMock()
     scraper.db.insert_company_data.return_value = 7
     scraper.setores_map = {}
@@ -421,20 +385,30 @@ def _assert_reports_unchanged(reports, before):
 
 
 def _assert_persisted_audit(db, reports, qa):
+    """The stored evidence reads back as the reports' audit records. Not stored per observation (#723):
+    CNPJ_CIA and COMPANY_TYPE (from ``companies``), and the fixture's raw-row extras the CSV reader drops."""
+    query = CVMQueryLayer(engine=db._engine)
+    from_companies = {'CNPJ_CIA', 'COMPANY_TYPE', 'DENOM_CIA', 'SOURCE_CSV_LINE_END'}
     with db._engine.connect() as conn:
-        for table, key in [('financial_source_observations', 'source_observations'),
-                           ('financial_value_lineage', 'value_lineage')]:
-            actual = [json.loads(row[0]) for row in conn.execute(text(f'SELECT payload_json FROM {table}'))]
-            expected = [record for report in reports.values() for record in report.attrs[key]]
-            assert sorted(json.dumps(row, sort_keys=True) for row in actual) == sorted(
-                json.dumps(row, sort_keys=True) for row in expected)
-        actual_qa = [json.loads(row[0]) for row in conn.execute(text('SELECT "DETAILS_JSON" FROM qa_logs'))]
-        assert actual_qa == qa
+        observations = [obs for report in reports.values() for obs in report.attrs['source_observations']]
+        stored = read_observation_payloads(conn, [obs['observation_id'] for obs in observations])
+        for obs in observations:
+            payload = stored[obs['observation_id']]
+            assert {k: payload[k] for k in obs if k not in from_companies} == {  # the fixture keeps '004170'
+                k: int(v) if k == 'CD_CVM' else v for k, v in obs.items() if k not in from_companies}
+        lineage = [record for statement in reports
+                   for record in read_statement_provenance(conn, 4170, statement, [2024])['value_lineage']]
+        expected = [record for report in reports.values() for record in report.attrs['value_lineage']]
+        assert sorted(json.dumps(r, sort_keys=True) for r in lineage) == sorted(json.dumps(r, sort_keys=True) for r in expected)
         eps = conn.execute(text('SELECT "PERIOD_LABEL", "VL_CONTA", "QA_CONFLICT" '
-                                'FROM financial_reports WHERE "CD_CONTA" = \'3.99.01.02\''))
+                                'FROM compat_financial_reports WHERE "CD_CONTA" = \'3.99.01.02\''))
         values = {period: (value, bool(conflict)) for period, value, conflict in eps}
         assert values['3Q24'] == (3.14, False)
         assert values['4Q24'] == (None, True)
+    actual_qa = [{k: v for k, v in event.items() if k != 'source_inputs'}
+                 for statement in reports for event in query.get_financial_qa(4170, [2024], statement)]
+    expected_qa = [dict(event, cd_cvm=int(event['cd_cvm'])) for event in qa]  # the fixture keeps '004170'
+    assert sorted(json.dumps(e, sort_keys=True) for e in actual_qa) == sorted(json.dumps(e, sort_keys=True) for e in expected_qa)
 
 
 @pytest.mark.parametrize('fail_write', [False, True])
@@ -443,23 +417,17 @@ def test_persistence_does_not_copy_or_mutate_report_audit(scraper, vale_sources,
     before, copies = _track_report_audit(reports)
     qa_before = deepcopy(qa)
     db = CVMDatabase(str(tmp_path / 'financials.db'))
-    write = db._to_sql_with_retry
-
-    def fail_financial(table, frame, conn):
-        if table == 'financial_reports':
-            raise RuntimeError('injected financial write failure')
-        return write(table, frame, conn)
 
     try:
         if fail_write:
-            monkeypatch.setattr(db, '_to_sql_with_retry', fail_financial)
-            with pytest.raises(RuntimeError, match='injected financial write failure'):
-                db.insert_company_data('VALE', 4170, 'comercial', reports, qa)
+            monkeypatch.setattr(financial_tables, '_write_values', fail)
+            with pytest.raises(RuntimeError, match='injected transaction failure'):
+                insert(db, 'VALE', 4170, 'comercial', reports, qa)
             with db._engine.connect() as conn:
-                for table in ('financial_reports', 'financial_source_observations', 'financial_value_lineage', 'qa_logs'):
+                for table in ('financial_values', 'source_observations', 'qa_events'):
                     assert conn.execute(text(f'SELECT count(*) FROM {table}')).scalar() == 0
         else:
-            assert db.insert_company_data('VALE', 4170, 'comercial', reports, qa) > 0
+            assert insert(db, 'VALE', 4170, 'comercial', reports, qa) > 0
             _assert_persisted_audit(db, reports, qa)
         operation_copies = list(copies)
         _assert_reports_unchanged(reports, before)
@@ -483,18 +451,12 @@ def test_ingestion_keeps_audit_without_tabular_deepcopies(scraper, vale_sources,
     scraper.standardizer = AccountStandardizer(str(Path(__file__).parents[1] / 'data/import/canonical_accounts.csv')) if standardize else None
     # Identity resolution otherwise uses the default runtime database/catalog.
     monkeypatch.setattr('src.companies.identity.CompanyIdentityResolver.resolve', lambda *_: None)
-    write = scraper.db._to_sql_with_retry
-
-    def fail_financial(table, frame, conn):
-        if table == 'financial_reports':
-            raise RuntimeError('injected database failure')
-        return write(table, frame, conn)
-
+    monkeypatch.setattr(scraper, '_source_file_records', source_files_for, raising=False)  # no ZIPs here
     try:
         if failure == 'database':
-            monkeypatch.setattr(scraper.db, '_to_sql_with_retry', fail_financial)
+            monkeypatch.setattr(financial_tables, '_write_values', fail)
         if failure:
-            with pytest.raises(RuntimeError, match=f'injected {failure} failure'):
+            with pytest.raises(RuntimeError, match='injected transaction failure'):
                 scraper.persist_reports('VALE', 4170, reports, qa)
         else:
             assert scraper.persist_reports('VALE', 4170, reports, qa) > 0
@@ -518,7 +480,7 @@ def partial_statement_service(scraper, tmp_path):
     for statement, code in [('BPA', '1'), ('BPP', '2'), ('DRE', '3.01'), ('DFC', '6.01')]:
         start = '2024-04-01' if statement == 'DRE' else '2024-01-01'
         reports[statement] = scraper.calculate_quarters(source_frame([row('2024-06-30', 250, start=start, code=code)]), statement)
-    db.insert_company_data('VALE', 4170, 'comercial', reports, scraper._coalesce_errors)
+    insert(db, 'VALE', 4170, 'comercial', reports, scraper._coalesce_errors)
     return db, CVMReadService(settings=settings)
 
 
@@ -549,11 +511,12 @@ def test_public_export_retains_partial_only_financial_evidence(scraper, tmp_path
 def test_public_export_includes_latest_partial_year_within_bounded_scope(scraper, tmp_path, statement_type):
     from openpyxl import load_workbook
     db, svc = partial_statement_service(scraper, tmp_path)
-    for year in (2020, 2021, 2022, 2023):
-        safe = pd.DataFrame([dict(LINE_ID_BASE='1', CD_CONTA='1', DS_CONTA='Total', QA_CONFLICT=False, **{str(year): 100})])
-        db.insert_company_data('VALE', 4170, 'comercial', {statement: safe for statement in ('BPA', 'BPP', 'DRE', 'DFC')}, [])
+    with db._engine.begin() as conn:
+        insert_financial_rows(conn, [dict(CD_CVM=4170, STATEMENT_TYPE=statement, PERIOD_LABEL=str(year), CD_CONTA='1',
+                                          DS_CONTA='Total', VL_CONTA=100)
+                                     for year in (2020, 2021, 2022, 2023) for statement in ('BPA', 'BPP', 'DRE', 'DFC')])
     older = scraper.calculate_quarters(source_frame([row('2010-06-30', 25, start='2010-01-01')]), 'DFC')
-    db.insert_company_data('VALE', 4170, 'comercial', {'DFC': older}, [event for event in scraper._coalesce_errors if event['year'] == 2010])
+    insert(db, 'VALE', 4170, 'comercial', {'DFC': older}, [event for event in scraper._coalesce_errors if event['year'] == 2010])
     try:
         _, payload = svc.build_company_excel_export(4170, statement_type=statement_type, period_scope='last_3_years')
         workbook = load_workbook(io.BytesIO(payload), data_only=True)

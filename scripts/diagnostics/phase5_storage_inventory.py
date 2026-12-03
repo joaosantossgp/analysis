@@ -32,7 +32,7 @@ DEFAULT_MAX_FOLDER_DEPTH = 8
 SAFE_COUNT_TABLES_BY_DB: dict[str, set[str]] = {
     "cvm_financials": {
         "companies",
-        "company_refresh_status",
+        "company_data_status",
         "company_financial_directory_mart",
         "company_financial_period_mart",
         "company_kpi_account_mart",
@@ -51,7 +51,8 @@ SAFE_COUNT_TABLES_BY_DB: dict[str, set[str]] = {
 
 NEVER_DEFAULT_COUNT_TABLES = {
     "ccee_plant_parcel_hourly",
-    "financial_reports",
+    "financial_values",
+    "source_observations",
 }
 
 

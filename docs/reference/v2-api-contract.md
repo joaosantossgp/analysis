@@ -28,7 +28,7 @@ Resposta exemplo:
   "status": "ok",
   "version": "v2-phase1",
   "database_dialect": "sqlite",
-  "required_tables": ["financial_reports", "companies"],
+  "required_tables": ["financial_values", "companies"],
   "warnings": [],
   "errors": []
 }
@@ -650,10 +650,10 @@ Parametros:
 DTO de saida:
 - `src.contracts.HealthSnapshot`
 - extra aggregate fields at the JSON root (**Atualizar base** panel), always derived from the local SQLite database:
-  - `companies_with_any_local_financial_report`: empresas com pelo menos uma linha em `financial_reports`
+  - `companies_with_any_local_financial_report`: companies with at least one row in `financial_values` (read through `compat_financial_reports`, #728)
   - `companies_partial_local`: ha dados locais, mas nenhum ano fecha como DFP anual computavel (mesmo filtro de `get_company_years_map`)
-  - `companies_with_refresh_status_recorded`: empresas ativas que possuem linha em `company_refresh_status` (para contextualizar cobertura do historico de refresh)
-  - `companies_with_last_refresh_error`: empresas com `company_refresh_status.last_status` em estado terminal de falha operacional (`error`, `failed`, `dispatch_failed`, mesmo conjunto usado em refresh em lote)
+  - `companies_with_refresh_status_recorded`: active companies with a status row (`compat_company_refresh_status`, over `company_data_status`), to put the refresh history coverage in context
+  - `companies_with_last_refresh_error`: companies whose `last_status` is a terminal operational failure (`error`, `failed`, `dispatch_failed`, the set batch refresh uses)
   - clientes web podem tratar os quatro contadores acima como opcionais (omitidos => zero) ao parsear snapshots antigos
 
 Resposta exemplo:

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,7 +13,10 @@ from src.companies.universe import (
     CompanyUniverseUnavailableError,
 )
 from src.platform.contracts import CompanyRefreshResult, RefreshResult
+from src.platform.db import create_sqlite_engine
 from src.platform.settings import build_settings
+from src.refresh.data_update_store import BatchRunStore, load_batch_runs
+from tests.financial_rows import seed_database
 
 
 class FakeReadService:
@@ -54,6 +56,7 @@ class FakeRefreshService:
         stage_callback=None,
         should_cancel=None,
         persist_refresh_status=True,
+        run_id=None,
     ):
         self.requests.append(request)
         if stage_callback is not None:
@@ -87,13 +90,23 @@ class FakeRefreshService:
 
 def _make_manager(tmp_path: Path, *, read_service=None, refresh_service=None, autostart=True):
     settings = build_settings(project_root=tmp_path)
+    if not settings.paths.db_path.exists():
+        seed_database(settings.paths.db_path)  # the desktop job manager stores its runs there (#726)
     return DesktopRefreshJobManager(
         settings=settings,
         read_service=read_service or FakeReadService(),
         refresh_service=refresh_service or FakeRefreshService(),
-        jobs_path=tmp_path / "data" / "refresh_jobs.json",
         autostart=autostart,
     )
+
+
+def _stored(tmp_path: Path) -> dict[str, dict]:
+    """The batch runs data_update_runs holds, as job dicts by job id."""
+    engine = create_sqlite_engine(f"sqlite:///{build_settings(project_root=tmp_path).paths.db_path}")
+    try:
+        return load_batch_runs(engine, limit=DesktopRefreshJobManager.MAX_STORED_JOBS)
+    finally:
+        engine.dispose()
 
 
 def _wait_for_terminal(manager: DesktopRefreshJobManager, job_id: str):
@@ -123,9 +136,9 @@ def test_request_refresh_dispatches_background_job_and_persists_status(tmp_path:
     assert status["log_lines"]
     assert refresh_service.requests[0].companies == ("9512",)
 
-    saved = json.loads((tmp_path / "data" / "refresh_jobs.json").read_text(encoding="utf-8"))
-    assert saved["jobs"][0]["job_id"] == dispatch["job_id"]
-    assert saved["jobs"][0]["state"] == "success"
+    saved = _stored(tmp_path)
+    assert list(saved) == [dispatch["job_id"]]
+    assert saved[dispatch["job_id"]]["state"] == "success"
 
 
 def test_request_refresh_applies_sector_status_and_cvm_range_filters(tmp_path: Path):
@@ -158,12 +171,14 @@ def test_request_refresh_applies_sector_status_and_cvm_range_filters(tmp_path: P
     assert dispatch["queued"] == 1
     assert read_service.calls[0]["sector_slug"] == "varejo"
 
-    saved = json.loads((tmp_path / "data" / "refresh_jobs.json").read_text(encoding="utf-8"))
-    assert saved["jobs"][0]["request"] == {
+    assert manager._jobs[dispatch["job_id"]]["request"] == {
         "companies": ["150"],
         "start_year": 2023,
         "end_year": 2024,
     }
+    saved = _stored(tmp_path)[dispatch["job_id"]]  # the run keeps its range; not the company list (#726)
+    assert (saved["state"], saved["queued"], saved["request"]["start_year"], saved["request"]["end_year"]) == (
+        "queued", 1, 2023, 2024)
 
 
 def test_api_and_desktop_batch_refresh_resolve_same_companies(tmp_path: Path):
@@ -229,8 +244,7 @@ def test_api_and_desktop_batch_refresh_resolve_same_companies(tmp_path: Path):
     desktop_dispatch = desktop_manager.request_refresh(params)
 
     api_job = api_manager._jobs[str(api_dispatch["job_id"])]
-    saved = json.loads((tmp_path / "data" / "refresh_jobs.json").read_text(encoding="utf-8"))
-    desktop_job = saved["jobs"][0]
+    desktop_job = desktop_manager._jobs[str(desktop_dispatch["job_id"])]
     assert api_dispatch["queued"] == desktop_dispatch["queued"] == 1
     assert api_job["request"] == desktop_job["request"] == {
         "companies": ["150"],
@@ -255,31 +269,18 @@ def test_desktop_refresh_rejects_invalid_batch_range(tmp_path: Path):
 
 
 def test_running_jobs_are_marked_interrupted_after_restart(tmp_path: Path):
-    jobs_path = tmp_path / "data" / "refresh_jobs.json"
-    jobs_path.parent.mkdir(parents=True)
-    jobs_path.write_text(
-        json.dumps(
-            {
-                "jobs": [
-                    {
-                        "job_id": "job-1",
-                        "state": "running",
-                        "queued": 1,
-                        "processed": 0,
-                        "failures": 0,
-                        "log_lines": [],
-                        "created_at": "2026-05-03T12:00:00",
-                        "updated_at": "2026-05-03T12:00:00",
-                    }
-                ]
-            }
-        ),
-        encoding="utf-8",
-    )
+    settings = build_settings(project_root=tmp_path)
+    seed_database(settings.paths.db_path)
+    engine = create_sqlite_engine(f"sqlite:///{settings.paths.db_path}")
+    job_id = BatchRunStore(engine).insert({
+        "state": "running", "queued": 1, "processed": 0, "failures": 0, "log_lines": [],
+        "created_at": "2026-05-03T12:00:00", "updated_at": "2026-05-03T12:00:00",
+    })
+    engine.dispose()
 
     manager = _make_manager(tmp_path, autostart=False)
 
-    status = manager.get_refresh_status({"job_id": "job-1"})
+    status = manager.get_refresh_status({"job_id": job_id})
     assert status["state"] == "interrupted"
     assert "app closed" in status["error"]
 
@@ -379,6 +380,7 @@ def test_start_data_update_returns_blocked_without_dispatching_when_universe_una
 
 def test_start_data_update_blocked_writes_packaged_runtime_log(tmp_path, monkeypatch):
     monkeypatch.setenv("CVM_DATA_DIR", str(tmp_path))
+    seed_database(build_settings().paths.db_path)  # start-up created it; the failed start is a run there
 
     class FakeOnboarding:
         def get_company_universe_by_preset(self, preset, *, refresh_catalog=False):

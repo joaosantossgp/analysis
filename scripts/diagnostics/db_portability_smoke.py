@@ -25,7 +25,7 @@ from src.platform.settings import build_settings
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="SQLite database smoke check")
-    parser.add_argument("--table", action="append", default=["financial_reports", "companies"], help="Tabela obrigatoria")
+    parser.add_argument("--table", action="append", default=["financial_values", "companies"], help="Tabela obrigatoria")
     parser.add_argument("--write-check", action="store_true", help="Executa escrita temporaria")
     return parser.parse_args()
 

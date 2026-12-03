@@ -15,10 +15,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 from src.companies.identity import CompanyIdentityResolver
-from src.financials.financial_tables import reports_table
 from src.platform.settings import AppSettings, build_settings
 from src.refresh.batch_jobs import BatchRefreshJobManager
-from src.refresh.data_update_store import refresh_status_table
 from src.refresh.service import HeadlessRefreshService
 
 
@@ -150,14 +148,14 @@ class IntelligentSelectorService:
         if not self.db_path.exists():
             return []
 
-        query = f"""
+        query = """
             SELECT
                 CD_CVM AS cd_cvm,
                 COMPANY_NAME AS company_name,
                 COUNT(DISTINCT CASE WHEN REPORT_YEAR IS NOT NULL THEN REPORT_YEAR END) AS report_years_count,
                 MIN(REPORT_YEAR) AS min_report_year,
                 MAX(REPORT_YEAR) AS last_report_year
-            FROM {reports_table()}
+            FROM compat_financial_reports
             WHERE CD_CVM IS NOT NULL
               AND COMPANY_NAME IS NOT NULL
             GROUP BY CD_CVM, COMPANY_NAME
@@ -276,7 +274,7 @@ class IntelligentSelectorService:
     def _load_refresh_status_map(self) -> dict[int, dict[str, Any]]:
         if not self.db_path.exists():
             return {}
-        query = f"""
+        query = """
             SELECT
                 cd_cvm,
                 company_name,
@@ -285,7 +283,7 @@ class IntelligentSelectorService:
                 last_status,
                 last_error,
                 last_rows_inserted
-            FROM {refresh_status_table()}
+            FROM compat_company_refresh_status
         """
         try:
             with sqlite3.connect(str(self.db_path)) as conn:
@@ -323,9 +321,9 @@ class IntelligentSelectorService:
     def _latest_refresh_success_marker(self) -> str:
         if not self.db_path.exists():
             return ""
-        query = f"""
+        query = """
             SELECT MAX(last_success_at) AS last_success_at
-            FROM {refresh_status_table()}
+            FROM compat_company_refresh_status
             WHERE last_success_at IS NOT NULL
         """
         try:
@@ -380,7 +378,7 @@ class IntelligentSelectorService:
                 "CD_CVM" AS cd_cvm,
                 "REPORT_YEAR" AS report_year,
                 "STATEMENT_TYPE" AS statement_type
-            FROM {reports_table()}
+            FROM compat_financial_reports
             WHERE "CD_CVM" IS NOT NULL
               AND "REPORT_YEAR" BETWEEN ? AND ?
               AND "STATEMENT_TYPE" IN ({placeholders})
@@ -405,7 +403,7 @@ class IntelligentSelectorService:
             return {}
 
         with sqlite3.connect(str(self.db_path)) as conn:
-            cursor = conn.execute(f"PRAGMA table_info({reports_table()})")
+            cursor = conn.execute("PRAGMA table_info(compat_financial_reports)")
             columns = {str(row[1]).upper() for row in cursor.fetchall()}
             if "PERIOD_LABEL" not in columns:
                 return self._load_statement_presence(start_year, end_year)
@@ -416,7 +414,7 @@ class IntelligentSelectorService:
                     "CD_CVM" AS cd_cvm,
                     "REPORT_YEAR" AS report_year,
                     "STATEMENT_TYPE" AS statement_type
-                FROM {reports_table()}
+                FROM compat_financial_reports
                 WHERE "CD_CVM" IS NOT NULL
                   AND "REPORT_YEAR" BETWEEN ? AND ?
                   AND "STATEMENT_TYPE" IN ({placeholders})
@@ -440,12 +438,12 @@ class IntelligentSelectorService:
     def _load_local_year_span(self) -> dict[int, tuple[int | None, int | None]]:
         if not self.db_path.exists():
             return {}
-        query = f"""
+        query = """
             SELECT
                 "CD_CVM" AS cd_cvm,
                 MIN("REPORT_YEAR") AS min_year,
                 MAX("REPORT_YEAR") AS max_year
-            FROM {reports_table()}
+            FROM compat_financial_reports
             WHERE "CD_CVM" IS NOT NULL
               AND "REPORT_YEAR" IS NOT NULL
             GROUP BY "CD_CVM"
@@ -471,9 +469,9 @@ class IntelligentSelectorService:
     def _estimate_throughput_per_hour(self) -> dict[str, Any]:
         if not self.db_path.exists():
             return {"per_hour": None, "sample_size": 0, "confidence": "low"}
-        query = f"""
+        query = """
             SELECT last_success_at
-            FROM {refresh_status_table()}
+            FROM compat_company_refresh_status
             WHERE last_status = 'success'
               AND last_success_at IS NOT NULL
             ORDER BY last_success_at DESC
@@ -1007,7 +1005,6 @@ class DesktopRefreshJobManager(BatchRefreshJobManager):
         settings: AppSettings | None = None,
         read_service: Any | None = None,
         refresh_service: HeadlessRefreshService | None = None,
-        jobs_path: Path | None = None,
         autostart: bool = True,
         on_job_finished: Callable[[str], None] | None = None,
     ) -> None:
@@ -1016,7 +1013,7 @@ class DesktopRefreshJobManager(BatchRefreshJobManager):
             settings=resolved_settings,
             read_service=read_service,
             refresh_service=refresh_service,
-            jobs_path=jobs_path or (resolved_settings.paths.data_dir / "refresh_jobs.json"),
+            persist_runs=True,
             autostart=autostart,
             on_job_finished=on_job_finished,
         )
@@ -1086,8 +1083,8 @@ class DesktopRefreshJobManager(BatchRefreshJobManager):
                 }
 
             jobs = [self._public_job(job, include_result=include_result) for job in self._jobs.values()]
-        # Single-company refresh jobs live in the refresh_jobs table (drained
-        # by RefreshJobWorker), not in DesktopRefreshJobManager's JSON store.
+        # Single-company refresh jobs live in data_update_jobs (drained by
+        # RefreshJobWorker), not among DesktopRefreshJobManager's batch runs.
         jobs.extend(self._synthesize_db_worker_jobs())
         jobs.sort(key=lambda row: str(row.get("updated_at") or ""), reverse=True)
         return {"items": jobs}

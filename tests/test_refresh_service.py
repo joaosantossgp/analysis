@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
-import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -9,36 +8,23 @@ from src.platform.contracts import RefreshPolicy, RefreshRequest
 from src.refresh.service import HeadlessRefreshService
 from src.platform.settings import build_settings
 from src.financials.utils import current_reporting_year_cap
+from src.platform.db import create_sqlite_engine
+from tests.financial_rows import insert_financial_rows, seed_database
 
 
-def _create_financial_reports_table(path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(str(path)) as conn:
-        conn.execute(
-            """
-            CREATE TABLE financial_reports (
-                CD_CVM INTEGER,
-                COMPANY_NAME TEXT,
-                REPORT_YEAR INTEGER,
-                STATEMENT_TYPE TEXT,
-                PERIOD_LABEL TEXT
-            )
-            """
-        )
-        conn.commit()
+def _create_database(path: Path) -> None:
+    seed_database(path)
 
 
 def _insert_rows(path: Path, rows: list[tuple[int, str, int, str, str]]) -> None:
-    with sqlite3.connect(str(path)) as conn:
-        conn.executemany(
-            """
-            INSERT INTO financial_reports (
-                CD_CVM, COMPANY_NAME, REPORT_YEAR, STATEMENT_TYPE, PERIOD_LABEL
-            ) VALUES (?, ?, ?, ?, ?)
-            """,
-            rows,
-        )
-        conn.commit()
+    engine = create_sqlite_engine(f"sqlite:///{path}")
+    try:
+        with engine.begin() as conn:
+            insert_financial_rows(conn, [
+                dict(CD_CVM=cd, COMPANY_NAME=name, REPORT_YEAR=year, STATEMENT_TYPE=statement, PERIOD_LABEL=label,
+                     VL_CONTA=1.0) for cd, name, year, statement, label in rows])
+    finally:
+        engine.dispose()
 
 
 def _make_service(tmp_path: Path) -> HeadlessRefreshService:
@@ -48,7 +34,7 @@ def _make_service(tmp_path: Path) -> HeadlessRefreshService:
 
 def test_execute_does_not_refresh_market_cap(tmp_path, monkeypatch):
     db_path = tmp_path / "data" / "db" / "cvm_financials.db"
-    _create_financial_reports_table(db_path)
+    _create_database(db_path)
     service = _make_service(tmp_path)
     market_cap_calls = []
 
@@ -85,7 +71,7 @@ def test_execute_does_not_refresh_market_cap(tmp_path, monkeypatch):
 
 def test_build_company_year_plan_requires_annual_period_for_closed_years(tmp_path: Path):
     db_path = tmp_path / "data" / "db" / "cvm_financials.db"
-    _create_financial_reports_table(db_path)
+    _create_database(db_path)
     _insert_rows(
         db_path,
         [
@@ -122,7 +108,7 @@ def test_build_company_year_plan_requires_annual_period_for_closed_years(tmp_pat
 
 def test_build_company_year_plan_treats_closed_year_as_complete_after_annual_insert(tmp_path: Path):
     db_path = tmp_path / "data" / "db" / "cvm_financials.db"
-    _create_financial_reports_table(db_path)
+    _create_database(db_path)
     _insert_rows(
         db_path,
         [
@@ -161,7 +147,7 @@ def test_build_company_year_plan_keeps_current_year(tmp_path: Path):
     """Current-year ITR (e.g. 1T26) must stay in the plan, not be dropped as future."""
     current_year = current_reporting_year_cap()
     db_path = tmp_path / "data" / "db" / "cvm_financials.db"
-    _create_financial_reports_table(db_path)
+    _create_database(db_path)
     # Petrobras has full annual history through last closed year but no current year.
     _insert_rows(
         db_path,
@@ -197,7 +183,7 @@ def test_build_company_year_plan_drops_strictly_future_year(tmp_path: Path):
     current_year = current_reporting_year_cap()
     future_year = current_year + 1
     db_path = tmp_path / "data" / "db" / "cvm_financials.db"
-    _create_financial_reports_table(db_path)
+    _create_database(db_path)
 
     service = _make_service(tmp_path)
     request = RefreshRequest(
@@ -222,7 +208,7 @@ def test_build_company_year_plan_current_year_not_blocked_by_closed_history(tmp_
     """Complete annual history through last closed year must not mark current year complete."""
     current_year = current_reporting_year_cap()
     db_path = tmp_path / "data" / "db" / "cvm_financials.db"
-    _create_financial_reports_table(db_path)
+    _create_database(db_path)
     # Equatorial-style: full annual package for the closed year only.
     _insert_rows(
         db_path,

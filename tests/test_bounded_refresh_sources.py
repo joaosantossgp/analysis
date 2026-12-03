@@ -15,7 +15,8 @@ from src.financials.scraper import CVMScraper
 from src.platform.db import build_engine
 from src.platform.contracts import RefreshRequest
 from src.platform.settings import build_settings
-from src.refresh.jobs import RefreshJobRepository
+from src.financials.database import init_db_tables
+from src.refresh.jobs import open_job_repository
 from src.refresh.job_worker import RefreshJobWorker
 
 
@@ -51,15 +52,16 @@ def _queue(repository, code, *, start_year=2024, end_year=2024, scope="on_demand
 
 def _job(repository, job_id):
     with repository.engine.connect() as conn:
-        return dict(conn.execute(text("SELECT * FROM refresh_jobs WHERE id = :id"),
+        return dict(conn.execute(text("SELECT * FROM compat_refresh_jobs WHERE id = :id"),
                                  {"id": job_id}).mappings().one())
 
 
 def _worker(tmp_path, monkeypatch):
     settings = build_settings(project_root=tmp_path)
     settings.paths.db_path.parent.mkdir(parents=True, exist_ok=True)
-    repository = RefreshJobRepository(build_engine(settings))
-    repository.ensure_schema()
+    engine = build_engine(settings)
+    init_db_tables(engine)
+    repository = open_job_repository(engine)
     _write_sources(settings)
     counts = Counter()
     scrapers = []
@@ -81,7 +83,8 @@ def _worker(tmp_path, monkeypatch):
         scraper.companies_map = {f"Company {code}": code for code in (9512, 4170, 9999)}
 
     def persist(scraper, name, cvm, reports, qas=None):
-        return scraper.db.insert_company_data(name, cvm, "comercial", reports, qas)
+        return scraper.db.insert_company_data(name, cvm, "comercial", reports, qas,
+                                              source_files=scraper._source_file_records(reports))
 
     monkeypatch.setattr(pl, "read_csv", read)
     monkeypatch.setattr(zipfile.ZipFile, "open", unzip)
@@ -129,7 +132,7 @@ def test_standalone_jobs_retain_only_current_company_until_persistence_and_relea
     assert snapshots[0]["cache"] is not snapshots[1]["cache"]
     assert counts == {"parse": 4, "unzip": 8}
     with worker.engine.connect() as conn:
-        actual = conn.execute(text('SELECT "CD_CVM", "VL_CONTA" FROM financial_reports '
+        actual = conn.execute(text('SELECT "CD_CVM", "VL_CONTA" FROM compat_financial_reports '
                                    'WHERE "PERIOD_LABEL" = \'2024\' ORDER BY "CD_CVM"')).all()
     assert actual == [(4170, 200.0), (9512, 100.0)]
 
@@ -144,7 +147,7 @@ def test_excluded_next_job_remains_unclaimed_while_current_job_uses_a_singleton_
                     start_year=2023 if boundary == "years" else 2024)
     if boundary == "attempted":
         with worker.engine.begin() as conn:
-            conn.execute(text("UPDATE refresh_jobs SET attempt_count = 1 WHERE id = :id"), {"id": second.id})
+            conn.execute(text("UPDATE data_update_jobs SET attempt_count = 1 WHERE run_id = :id"), {"id": second.id})
     elif boundary == "years":
         _write_sources(worker.settings, year=2023)
 
@@ -177,7 +180,7 @@ def test_current_retry_and_forced_jobs_keep_the_existing_source_fallback(tmp_pat
     downloads = []
     if boundary == "retry":
         with worker.engine.begin() as conn:
-            conn.execute(text("UPDATE refresh_jobs SET attempt_count = 1 WHERE id = :id"), {"id": job.id})
+            conn.execute(text("UPDATE data_update_jobs SET attempt_count = 1 WHERE run_id = :id"), {"id": job.id})
     elif boundary == "request_force":
         build = worker._build_request
         monkeypatch.setattr(worker, "_build_request", lambda item: replace(
@@ -202,7 +205,7 @@ def test_current_retry_and_forced_jobs_keep_the_existing_source_fallback(tmp_pat
     if boundary == "environment_force":
         assert len(downloads) == 2
     with worker.engine.connect() as conn:
-        actual = conn.execute(text('SELECT "CD_CVM", "VL_CONTA" FROM financial_reports '
+        actual = conn.execute(text('SELECT "CD_CVM", "VL_CONTA" FROM compat_financial_reports '
                                    'WHERE "PERIOD_LABEL" = \'2024\'')).all()
     assert actual == [(9512, 100.0)]
 
@@ -229,7 +232,7 @@ def test_two_queued_companies_reuse_sources_without_claiming_or_mixing_them(tmp_
     assert counts == {"parse": 2, "unzip": 4}
     assert _job(worker.repository, second.id)["state"] == "success"
     with worker.engine.connect() as conn:
-        actual = conn.execute(text('SELECT "CD_CVM", "VL_CONTA" FROM financial_reports '
+        actual = conn.execute(text('SELECT "CD_CVM", "VL_CONTA" FROM compat_financial_reports '
                                    'WHERE "PERIOD_LABEL" = \'2024\' ORDER BY "CD_CVM"')).all()
     assert actual == [(4170, 200.0), (9512, 100.0)]
     assert all(not scraper._csv_cache for scraper in scrapers)
@@ -237,7 +240,7 @@ def test_two_queued_companies_reuse_sources_without_claiming_or_mixing_them(tmp_
     assert Counter(job_id for job_id, _ in stages) == {first.id: 10, second.id: 10}
     with worker.engine.connect() as conn:
         builds = conn.execute(text("SELECT status, source_table FROM financial_mart_builds")).all()
-    assert set(builds) == {("success", "financial_reports")} and len(builds) == 3
+    assert set(builds) == {("success", "compat_financial_reports")} and len(builds) == 3
     assert worker._source_cache is None
 
 
@@ -269,7 +272,7 @@ def test_changed_or_missing_source_is_not_reused(tmp_path, monkeypatch, change):
         # An unreadable source is a visible failure, never a reuse of old frames.
         assert counts["parse"] == 2
         with worker.engine.connect() as conn:
-            errors = conn.execute(text("SELECT last_error FROM company_refresh_status WHERE cd_cvm IN (9512, 4170)")).scalars().all()
+            errors = conn.execute(text("SELECT last_error FROM compat_company_refresh_status WHERE cd_cvm IN (9512, 4170)")).scalars().all()
         assert any("could not be downloaded" in str(error) for error in errors)
         return
     assert counts["parse"] > 2
@@ -277,7 +280,7 @@ def test_changed_or_missing_source_is_not_reused(tmp_path, monkeypatch, change):
         assert counts["unzip"] > 4
     if change == "zip":
         with worker.engine.connect() as conn:
-            value = conn.execute(text('SELECT "VL_CONTA" FROM financial_reports '
+            value = conn.execute(text('SELECT "VL_CONTA" FROM compat_financial_reports '
                                       'WHERE "CD_CVM" = 4170 AND "PERIOD_LABEL" = \'2024\'')).scalar_one()
         assert value == 300.0
 
@@ -350,7 +353,7 @@ def test_ineligible_jobs_do_not_reuse_a_previous_snapshot(tmp_path, monkeypatch,
         now[0] = 60.01
     elif boundary == "retry":
         with worker.engine.begin() as conn:
-            conn.execute(text("UPDATE refresh_jobs SET attempt_count = 1 WHERE id = :id"), {"id": second.id})
+            conn.execute(text("UPDATE data_update_jobs SET attempt_count = 1 WHERE run_id = :id"), {"id": second.id})
     elif boundary == "force":
         build = worker._build_request
         monkeypatch.setattr(worker, "_build_request", lambda job: replace(
@@ -358,7 +361,7 @@ def test_ineligible_jobs_do_not_reuse_a_previous_snapshot(tmp_path, monkeypatch,
         ))
     elif boundary == "years":
         with worker.engine.begin() as conn:
-            conn.execute(text("UPDATE refresh_jobs SET start_year = 2023 WHERE id = :id"), {"id": second.id})
+            conn.execute(text("UPDATE data_update_runs SET start_year = 2023 WHERE id = :id"), {"id": second.id})
         monkeypatch.setattr(CVMScraper, "_http_get", lambda *_a, **_k: type("Missing", (), {"status_code": 404})())
     worker.run_once()
     assert counts == {"parse": 4, "unzip": 8}
@@ -440,11 +443,8 @@ def test_skipped_company_year_does_not_skip_another_company_year(tmp_path, monke
     worker, counts, _ = _worker(tmp_path, monkeypatch)
     _write_sources(worker.settings, year=2023)
     for stmt in ("BPA", "BPP", "DRE", "DFC"):
-        _insert_financial_report_row(worker.repository, cd_cvm=9512, year=2023,
+        _insert_financial_report_row(worker.repository, cd_cvm=9512, year=2023, statement=stmt,
                                      period_label="2023", line_id_base=stmt, value=50.0)
-        with worker.engine.begin() as conn:
-            conn.execute(text('UPDATE financial_reports SET "STATEMENT_TYPE" = :stmt '
-                              'WHERE "LINE_ID_BASE" = :stmt'), {"stmt": stmt})
     _queue(worker.repository, 9512, start_year=2023)
     _queue(worker.repository, 4170, start_year=2023)
     worker.run_once()
@@ -452,7 +452,7 @@ def test_skipped_company_year_does_not_skip_another_company_year(tmp_path, monke
     worker.run_once()
     assert counts == {"parse": 4, "unzip": 8}
     with worker.engine.connect() as conn:
-        values = conn.execute(text('SELECT "CD_CVM", "VL_CONTA" FROM financial_reports '
+        values = conn.execute(text('SELECT "CD_CVM", "VL_CONTA" FROM compat_financial_reports '
                                    'WHERE "STATEMENT_TYPE" = \'DRE\' AND "PERIOD_LABEL" = \'2023\' '
                                    'ORDER BY "CD_CVM"')).all()
     assert values == [(4170, 200.0), (9512, 50.0)]
@@ -556,6 +556,6 @@ def test_empty_cohort_subset_keeps_columns_and_does_not_disable_reuse(tmp_path, 
     worker.run_once()
     assert counts == {"parse": 4, "unzip": 8}
     with worker.engine.connect() as conn:
-        actual = conn.execute(text('SELECT "CD_CVM", "VL_CONTA" FROM financial_reports '
+        actual = conn.execute(text('SELECT "CD_CVM", "VL_CONTA" FROM compat_financial_reports '
                                    'WHERE "PERIOD_LABEL" = \'2024\' ORDER BY "CD_CVM"')).all()
     assert actual == [(4170, 200.0), (9512, 100.0)]

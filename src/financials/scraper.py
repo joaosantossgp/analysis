@@ -72,7 +72,6 @@ from src.financials.utils import (
 )
 from src.financials.standardizer import AccountStandardizer
 from src.financials.database import CVMDatabase
-from src.financials.financial_tables import new_tables_enabled
 from src.financials.periodization import build_statement, is_per_share
 from src.financials.source_cache import AnnualSourceCache
 from src.platform.settings import AppSettings, get_settings
@@ -718,7 +717,7 @@ class CVMScraper:
             self.setores_map.get(str(cvm)),
             ticker_b3=ticker_b3,
             cnpj=self.cnpjs_map.get(str(cvm)),
-            source_files=self._source_file_records(final) if new_tables_enabled() else None,
+            source_files=self._source_file_records(final),
         )
         return int(rows_inserted or 0)
 

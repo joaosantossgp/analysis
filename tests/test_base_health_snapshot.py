@@ -7,55 +7,32 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from desktop.services import IntelligentSelectorService
+from src.platform.db import create_sqlite_engine
+from tests.financial_rows import insert_financial_rows, insert_status_rows, seed_database
 
 
 def _init_db(db_path: Path) -> None:
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(str(db_path)) as conn:
-        conn.execute(
-            """
-            CREATE TABLE financial_reports (
-                CD_CVM INTEGER,
-                COMPANY_NAME TEXT,
-                REPORT_YEAR INTEGER,
-                STATEMENT_TYPE TEXT
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE company_refresh_status (
-                cd_cvm INTEGER PRIMARY KEY,
-                company_name TEXT,
-                source_scope TEXT,
-                last_attempt_at TEXT,
-                last_success_at TEXT,
-                last_status TEXT,
-                last_error TEXT,
-                last_start_year INTEGER,
-                last_end_year INTEGER,
-                last_rows_inserted INTEGER,
-                updated_at TEXT
-            )
-            """
-        )
-        conn.commit()
+    seed_database(db_path)
 
 
-def _insert_complete_package(conn: sqlite3.Connection, cd_cvm: int, name: str, year: int) -> None:
-    rows = [
-        (cd_cvm, name, year, "BPA"),
-        (cd_cvm, name, year, "BPP"),
-        (cd_cvm, name, year, "DRE"),
-        (cd_cvm, name, year, "DFC"),
-    ]
-    conn.executemany(
-        """
-        INSERT INTO financial_reports (CD_CVM, COMPANY_NAME, REPORT_YEAR, STATEMENT_TYPE)
-        VALUES (?, ?, ?, ?)
-        """,
-        rows,
-    )
+def _seed(db_path: Path, *, financial_rows=(), status_rows=()) -> None:
+    engine = create_sqlite_engine(f"sqlite:///{db_path}")
+    try:
+        with engine.begin() as conn:
+            insert_financial_rows(conn, financial_rows)
+            insert_status_rows(conn, status_rows)
+    finally:
+        engine.dispose()
+
+
+def _package(cd_cvm: int, name: str, year: int, statements=("BPA", "BPP", "DRE", "DFC")) -> list[dict]:
+    return [dict(CD_CVM=cd_cvm, COMPANY_NAME=name, REPORT_YEAR=year, PERIOD_LABEL=str(year), STATEMENT_TYPE=statement,
+                 VL_CONTA=1.0) for statement in statements]
+
+
+def _status(cd_cvm: int, now: str, end_year: int) -> dict:
+    return dict(cd_cvm=cd_cvm, last_attempt_at=now, last_success_at=now, last_status="success",
+                last_start_year=2024, last_end_year=end_year, last_rows_inserted=1, updated_at=now)
 
 
 def _seed_active_universe_cache(project_root: Path) -> None:
@@ -83,34 +60,13 @@ def test_base_health_snapshot_requires_full_package_per_company_year(tmp_path):
     _seed_active_universe_cache(project_root)
 
     now = datetime.now().replace(microsecond=0).isoformat()
-    with sqlite3.connect(str(db_path)) as conn:
-        _insert_complete_package(conn, 9512, "PETROBRAS", 2024)
-        # 2025 da PETROBRAS parcial (sem DFC) => nao conta como coberto.
-        conn.executemany(
-            """
-            INSERT INTO financial_reports (CD_CVM, COMPANY_NAME, REPORT_YEAR, STATEMENT_TYPE)
-            VALUES (?, ?, ?, ?)
-            """,
-            [
-                (9512, "PETROBRAS", 2025, "BPA"),
-                (9512, "PETROBRAS", 2025, "BPP"),
-                (9512, "PETROBRAS", 2025, "DRE"),
-            ],
-        )
-        _insert_complete_package(conn, 4170, "VALE", 2024)
-        _insert_complete_package(conn, 4170, "VALE", 2025)
-        conn.execute(
-            """
-            INSERT INTO company_refresh_status (
-                cd_cvm, company_name, source_scope, last_attempt_at, last_success_at, last_status,
-                last_error, last_start_year, last_end_year, last_rows_inserted, updated_at
-            ) VALUES
-            (9512, 'PETROBRAS', 'local', ?, ?, 'success', NULL, 2024, 2025, 1, ?),
-            (4170, 'VALE', 'local', ?, ?, 'success', NULL, 2024, 2025, 1, ?)
-            """,
-            (now, now, now, now, now, now),
-        )
-        conn.commit()
+    _seed(db_path, financial_rows=[
+        *_package(9512, "PETROBRAS", 2024),
+        # PETROBRAS 2025 is partial (no DFC): not covered.
+        *_package(9512, "PETROBRAS", 2025, ("BPA", "BPP", "DRE")),
+        *_package(4170, "VALE", 2024),
+        *_package(4170, "VALE", 2025),
+    ], status_rows=[_status(9512, now, 2025), _status(4170, now, 2025)])
 
     service = IntelligentSelectorService(project_root)
     snapshot = service.build_base_health_snapshot(2024, 2025, force_refresh=True)
@@ -137,20 +93,9 @@ def test_base_health_snapshot_eta_unavailable_with_low_throughput_signal(tmp_pat
     _init_db(db_path)
     _seed_active_universe_cache(project_root)
 
-    with sqlite3.connect(str(db_path)) as conn:
-        _insert_complete_package(conn, 9512, "PETROBRAS", 2024)
-        # Apenas 1 sucesso recente => abaixo da confianca minima.
-        now = datetime.now().replace(microsecond=0).isoformat()
-        conn.execute(
-            """
-            INSERT INTO company_refresh_status (
-                cd_cvm, company_name, source_scope, last_attempt_at, last_success_at, last_status,
-                last_error, last_start_year, last_end_year, last_rows_inserted, updated_at
-            ) VALUES (?, ?, 'local', ?, ?, 'success', NULL, 2024, 2024, 1, ?)
-            """,
-            (9512, "PETROBRAS", now, now, now),
-        )
-        conn.commit()
+    # Only one recent success: below the minimum confidence.
+    now = datetime.now().replace(microsecond=0).isoformat()
+    _seed(db_path, financial_rows=_package(9512, "PETROBRAS", 2024), status_rows=[_status(9512, now, 2024)])
 
     service = IntelligentSelectorService(project_root)
     snapshot = service.build_base_health_snapshot(2024, 2025, force_refresh=True)
@@ -163,9 +108,7 @@ def test_base_health_snapshot_includes_progress_delta_when_previous_cache_exists
     _init_db(db_path)
     _seed_active_universe_cache(project_root)
 
-    with sqlite3.connect(str(db_path)) as conn:
-        _insert_complete_package(conn, 9512, "PETROBRAS", 2024)
-        conn.commit()
+    _seed(db_path, financial_rows=_package(9512, "PETROBRAS", 2024))
 
     cache_path = project_root / "data" / "cache" / "base_health_snapshot.json"
     cache_path.parent.mkdir(parents=True, exist_ok=True)
@@ -206,9 +149,7 @@ def test_coverage_and_health_do_not_depend_on_extracted_csvs(tmp_path):
     db_path = project_root / "data" / "db" / "cvm_financials.db"
     _init_db(db_path)
     _seed_active_universe_cache(project_root)
-    with sqlite3.connect(str(db_path)) as conn:
-        _insert_complete_package(conn, 9512, "PETROBRAS", 2024)
-        conn.commit()
+    _seed(db_path, financial_rows=_package(9512, "PETROBRAS", 2024))
 
     # Extracted CSVs left by an older version, including VALE rows that were never imported.
     processed = project_root / "data" / "input" / "processed"

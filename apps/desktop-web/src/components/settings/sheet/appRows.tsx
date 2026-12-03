@@ -399,7 +399,8 @@ function StorageMaintenance({ desktop }: { desktop: boolean }) {
 }
 
 /**
- * The old database a legacy upgrade keeps (ADR 0012, #727): kept until a full data update succeeds, then
+ * The old database a legacy upgrade keeps (ADR 0012, #727): kept until a data update brings back every company
+ * with statements in it, then
  * deleted only by the analyst. Renders nothing when there is no upgrade to run and no backup.
  */
 export function LegacyDatabaseBackup() {
@@ -440,7 +441,7 @@ export function LegacyDatabaseBackup() {
           {!backup.exists ? (
             <p style={{ color: "var(--color-state-err)" }}>The backup file is missing: {backup.path}</p>
           ) : !backup.deletable ? (
-            <Muted>Kept as the rollback copy until a full data update succeeds.</Muted>
+            <Muted>Kept as the rollback copy until a data update brings back every company it holds.</Muted>
           ) : confirming ? (
             <div className="space-y-1.5">
               <p style={{ color: "var(--color-text-secondary)" }}>Deletes {fileName} permanently. This cannot be undone.</p>

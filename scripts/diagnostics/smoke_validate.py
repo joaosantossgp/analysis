@@ -44,12 +44,12 @@ def check_database(errors: List[str]) -> None:
         errors.append(f"Banco SQLite ausente: {db_path}")
         return
 
-    required_tables = {"financial_reports", "qa_logs"}
+    required_tables = {"financial_values", "qa_events"}
     found_tables: Set[str] = set()
     try:
         with sqlite3.connect(db_path) as conn:
             rows = conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('financial_reports', 'qa_logs')"
+                "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('financial_values', 'qa_events')"
             ).fetchall()
         found_tables = {row[0] for row in rows}
     except sqlite3.Error as exc:
@@ -60,7 +60,7 @@ def check_database(errors: List[str]) -> None:
     if missing:
         errors.append(f"Tabelas ausentes no SQLite: {sorted(missing)}")
     else:
-        print("[OK] SQLite com tabelas financial_reports e qa_logs")
+        print("[OK] SQLite with tables financial_values and qa_events")
 
 
 def run_compileall(errors: List[str]) -> None:
