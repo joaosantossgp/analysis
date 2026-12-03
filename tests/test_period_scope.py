@@ -5,11 +5,10 @@ period resolution logic.
 Uses an in-memory SQLite database seeded with:
   - cd_cvm 9512 (PETROBRAS): annual DFPs 2021–2025 + ITR-only year 2026 (1Q26, 2Q26)
   - cd_cvm 11223 (ITR_ONLY): only quarterly ITR periods (1Q25, 2Q25) — no DFP
-  - cd_cvm 99999 (NO_DATA): company in catalog but no financial_reports rows
+  - cd_cvm 99999 (NO_DATA): company in catalog but no financial values
 """
 from __future__ import annotations
 
-import sqlite3
 import sys
 import io
 from pathlib import Path
@@ -22,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src.financials.query_layer import CVMQueryLayer
 from src.financials.read_service import CVMReadService
 from src.platform.settings import build_settings
+from tests.financial_rows import seed_database
 
 
 # ─── DB fixtures ──────────────────────────────────────────────────────────────
@@ -32,141 +32,77 @@ def _seed_db(tmp_path: Path) -> CVMReadService:
     db_path = settings.paths.db_path
     db_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with sqlite3.connect(str(db_path)) as conn:
-        conn.execute(
-            """
-            CREATE TABLE companies (
-                cd_cvm INTEGER PRIMARY KEY,
-                company_name TEXT NOT NULL,
-                nome_comercial TEXT,
-                cnpj TEXT,
-                setor_cvm TEXT,
-                gics_sector TEXT,
-                gics_sector_slug TEXT,
-                gics_industry_group TEXT,
-                gics_industry TEXT,
-                gics_sub_industry TEXT,
-                company_type TEXT,
-                ticker_b3 TEXT,
-                coverage_rank INTEGER,
-                is_active INTEGER,
-                updated_at TEXT
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE financial_reports (
-                COMPANY_NAME TEXT,
-                CD_CVM INTEGER,
-                STATEMENT_TYPE TEXT,
-                REPORT_YEAR INTEGER,
-                PERIOD_LABEL TEXT,
-                LINE_ID_BASE TEXT,
-                CD_CONTA TEXT,
-                DS_CONTA TEXT,
-                STANDARD_NAME TEXT,
-                QA_CONFLICT INTEGER,
-                VL_CONTA REAL
-            )
-            """
-        )
+    columns = ("cd_cvm", "company_name", "nome_comercial", "cnpj", "setor_cvm", "gics_sector", "gics_sector_slug",
+               "gics_industry_group", "gics_industry", "gics_sub_industry", "company_type", "ticker_b3",
+               "coverage_rank", "is_active", "updated_at")
+    companies = [dict(zip(columns, row)) for row in (
+        (9512,  "PETROBRAS", None, None, None, None, None, None, None, None, "comercial", "PETR4", 1, 1, "2026"),
+        (11223, "ITR_ONLY",  None, None, None, None, None, None, None, None, "comercial", None,    2, 1, "2026"),
+        (33445, "PARTIAL_ITR", None, None, None, None, None, None, None, None, "comercial", None, 3, 1, "2026"),
+        (44556, "CONFLICTED_ITR", None, None, None, None, None, None, None, None, "comercial", None, 4, 1, "2026"),
+        (99999, "NO_DATA",   None, None, None, None, None, None, None, None, "comercial", None,    5, 1, "2026"),
+    )]
+    # PETROBRAS: DFP years 2021–2025 + ITR-only 1Q26, 2Q26
+    petr_rows = []
+    core_lines = {
+        "BPA": [("1", "Ativo Total", "Ativo Total")],
+        "BPP": [("2", "Passivo Total", "Passivo Total")],
+        "DRE": [
+            ("3.01", "Receita", "Receita"),
+            ("3.05", "Resultado Operacional", "Resultado Operacional"),
+            ("3.11", "Lucro Liquido", "Lucro Liquido"),
+        ],
+        "DFC": [("6.01", "Fluxo de Caixa Operacional", "Fluxo de Caixa Operacional")],
+    }
 
-        # Companies
-        conn.executemany(
-            """
-            INSERT INTO companies (
-                cd_cvm, company_name, nome_comercial, cnpj,
-                setor_cvm, gics_sector, gics_sector_slug,
-                gics_industry_group, gics_industry, gics_sub_industry,
-                company_type, ticker_b3, coverage_rank, is_active, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            [
-                (9512,  "PETROBRAS", None, None, None, None, None, None, None, None, "comercial", "PETR4", 1, 1, "2026"),
-                (11223, "ITR_ONLY",  None, None, None, None, None, None, None, None, "comercial", None,    2, 1, "2026"),
-                (33445, "PARTIAL_ITR", None, None, None, None, None, None, None, None, "comercial", None, 3, 1, "2026"),
-                (44556, "CONFLICTED_ITR", None, None, None, None, None, None, None, None, "comercial", None, 4, 1, "2026"),
-                (99999, "NO_DATA",   None, None, None, None, None, None, None, None, "comercial", None,    5, 1, "2026"),
-            ],
-        )
-
-        # PETROBRAS: DFP years 2021–2025 + ITR-only 1Q26, 2Q26
-        petr_rows = []
-        core_lines = {
-            "BPA": [("1", "Ativo Total", "Ativo Total")],
-            "BPP": [("2", "Passivo Total", "Passivo Total")],
-            "DRE": [
-                ("3.01", "Receita", "Receita"),
-                ("3.05", "Resultado Operacional", "Resultado Operacional"),
-                ("3.11", "Lucro Liquido", "Lucro Liquido"),
-            ],
-            "DFC": [("6.01", "Fluxo de Caixa Operacional", "Fluxo de Caixa Operacional")],
-        }
-
-        def add_package(rows, company, cd_cvm, year, period, value, qa_conflict=0):
-            for stmt, lines in core_lines.items():
-                for cd_conta, ds_conta, standard_name in lines:
-                    rows.append(
-                        (
-                            company,
-                            cd_cvm,
-                            stmt,
-                            year,
-                            period,
-                            f"{stmt.lower()}-{cd_conta}",
-                            cd_conta,
-                            ds_conta,
-                            standard_name,
-                            qa_conflict,
-                            float(value),
-                        )
+    def add_package(rows, company, cd_cvm, year, period, value, qa_conflict=0):
+        for stmt, lines in core_lines.items():
+            for cd_conta, ds_conta, standard_name in lines:
+                rows.append(
+                    (
+                        company,
+                        cd_cvm,
+                        stmt,
+                        year,
+                        period,
+                        f"{stmt.lower()}-{cd_conta}",
+                        cd_conta,
+                        ds_conta,
+                        standard_name,
+                        qa_conflict,
+                        float(value),
                     )
+                )
 
-        for year in (2021, 2022, 2023, 2024, 2025):
-            # Annual DFP package
-            add_package(petr_rows, "PETROBRAS", 9512, year, str(year), year * 100)
-            # Quarterly ITR rows for same year
-            for q in (1, 2, 3, 4):
-                period = f"{q}Q{year - 2000}"
-                add_package(petr_rows, "PETROBRAS", 9512, year, period, year * 25)
-        # ITR-only year 2026 (no annual DFP row for 2026)
-        for q, val in ((1, 290_000.0), (2, 295_000.0)):
-            period = f"{q}Q26"
-            add_package(petr_rows, "PETROBRAS", 9512, 2026, period, val)
-        conn.executemany(
-            """
-            INSERT INTO financial_reports (
-                COMPANY_NAME, CD_CVM, STATEMENT_TYPE, REPORT_YEAR, PERIOD_LABEL,
-                LINE_ID_BASE, CD_CONTA, DS_CONTA, STANDARD_NAME, QA_CONFLICT, VL_CONTA
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            petr_rows,
-        )
+    for year in (2021, 2022, 2023, 2024, 2025):
+        # Annual DFP package
+        add_package(petr_rows, "PETROBRAS", 9512, year, str(year), year * 100)
+        # Quarterly ITR rows for same year
+        for q in (1, 2, 3, 4):
+            period = f"{q}Q{year - 2000}"
+            add_package(petr_rows, "PETROBRAS", 9512, year, period, year * 25)
+    # ITR-only year 2026 (no annual DFP row for 2026)
+    for q, val in ((1, 290_000.0), (2, 295_000.0)):
+        period = f"{q}Q26"
+        add_package(petr_rows, "PETROBRAS", 9512, 2026, period, val)
 
-        # ITR_ONLY company: only quarterly data, no DFP
-        itr_rows = []
-        add_package(itr_rows, "ITR_ONLY", 11223, 2025, "1Q25", 50_000.0)
-        add_package(itr_rows, "ITR_ONLY", 11223, 2025, "2Q25", 55_000.0)
-        # PARTIAL_ITR: latest 1Q26 has only DRE, so freshness must stay FY2025.
-        for year in (2024, 2025):
-            add_package(itr_rows, "PARTIAL_ITR", 33445, year, str(year), year * 10)
-        itr_rows.append(
-            ("PARTIAL_ITR", 33445, "DRE", 2026, "1Q26", "dre-3.01", "3.01", "Receita", "Receita", 0, 10_000.0)
-        )
-        # CONFLICTED_ITR: complete-looking 1Q26 rows are all conflicted, so they are ignored.
-        add_package(itr_rows, "CONFLICTED_ITR", 44556, 2025, "2025", 202_500.0)
-        add_package(itr_rows, "CONFLICTED_ITR", 44556, 2026, "1Q26", 20_260.0, qa_conflict=1)
-        conn.executemany(
-            """
-            INSERT INTO financial_reports (
-                COMPANY_NAME, CD_CVM, STATEMENT_TYPE, REPORT_YEAR, PERIOD_LABEL,
-                LINE_ID_BASE, CD_CONTA, DS_CONTA, STANDARD_NAME, QA_CONFLICT, VL_CONTA
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            itr_rows,
-        )
-        conn.commit()
+    # ITR_ONLY company: only quarterly data, no DFP
+    itr_rows = []
+    add_package(itr_rows, "ITR_ONLY", 11223, 2025, "1Q25", 50_000.0)
+    add_package(itr_rows, "ITR_ONLY", 11223, 2025, "2Q25", 55_000.0)
+    # PARTIAL_ITR: latest 1Q26 has only DRE, so freshness must stay FY2025.
+    for year in (2024, 2025):
+        add_package(itr_rows, "PARTIAL_ITR", 33445, year, str(year), year * 10)
+    itr_rows.append(
+        ("PARTIAL_ITR", 33445, "DRE", 2026, "1Q26", "dre-3.01", "3.01", "Receita", "Receita", 0, 10_000.0)
+    )
+    # CONFLICTED_ITR: complete-looking 1Q26 rows are all conflicted, so they are ignored.
+    add_package(itr_rows, "CONFLICTED_ITR", 44556, 2025, "2025", 202_500.0)
+    add_package(itr_rows, "CONFLICTED_ITR", 44556, 2026, "1Q26", 20_260.0, qa_conflict=1)
+    names = ("COMPANY_NAME", "CD_CVM", "STATEMENT_TYPE", "REPORT_YEAR", "PERIOD_LABEL", "LINE_ID_BASE",
+             "CD_CONTA", "DS_CONTA", "STANDARD_NAME", "QA_CONFLICT", "VL_CONTA")
+    seed_database(db_path, companies=companies,
+                  financial_rows=[dict(zip(names, row)) for row in (*petr_rows, *itr_rows)])
 
     class _EmptyCatalog:
         def lookup_company(self, cd_cvm):

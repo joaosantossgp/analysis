@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import sqlite3
 
 from src.companies.catalog import CompanyCatalogEntry
 from src.financials.read_service import CVMReadService
 from src.platform.settings import build_settings
+from tests.financial_rows import seed_database
 
 LOCAL_COUNT = 120  # above the old 100-company switch to local-only rows
 
@@ -30,22 +30,9 @@ def _entry(cd_cvm: int, name: str, active: bool = True) -> CompanyCatalogEntry:
 def _service(tmp_path, catalog_entries):
     settings = build_settings(project_root=tmp_path)
     settings.paths.db_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(str(settings.paths.db_path)) as conn:
-        conn.execute(
-            "CREATE TABLE companies (cd_cvm INTEGER PRIMARY KEY, company_name TEXT NOT NULL, nome_comercial TEXT,"
-            " cnpj TEXT, setor_cvm TEXT, gics_sector TEXT, gics_sector_slug TEXT, gics_industry_group TEXT,"
-            " gics_industry TEXT, gics_sub_industry TEXT, company_type TEXT, ticker_b3 TEXT, coverage_rank INTEGER,"
-            " is_active INTEGER, updated_at TEXT)"
-        )
-        conn.execute(
-            "CREATE TABLE financial_reports (COMPANY_NAME TEXT, CD_CVM INTEGER, STATEMENT_TYPE TEXT, REPORT_YEAR INTEGER,"
-            " PERIOD_LABEL TEXT, LINE_ID_BASE TEXT, CD_CONTA TEXT, DS_CONTA TEXT, STANDARD_NAME TEXT,"
-            " QA_CONFLICT INTEGER, VL_CONTA REAL)"
-        )
-        conn.executemany(
-            "INSERT INTO companies (cd_cvm, company_name, company_type, is_active, updated_at) VALUES (?, ?, 'comercial', 1, '2026')",
-            [(code, f"LOCAL {code}") for code in range(1, LOCAL_COUNT + 1)],
-        )
+    seed_database(settings.paths.db_path, companies=[
+        dict(cd_cvm=code, company_name=f"LOCAL {code}", is_active=1, updated_at="2026")
+        for code in range(1, LOCAL_COUNT + 1)])
     service = CVMReadService(settings=settings)
     service._company_catalog = _Catalog(catalog_entries)
     return service

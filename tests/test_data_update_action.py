@@ -9,6 +9,7 @@ from src.companies.universe import CompanyUniverseEntry, CompanyUniverseSelectio
 from src.financials.read_service import resolve_refresh_batch_selection
 from src.platform.contracts import RefreshResult
 from src.platform.settings import build_settings
+from tests.financial_rows import seed_database
 
 
 def _entry(cd_cvm, name, ticker):
@@ -103,6 +104,7 @@ class _CapturingRefresh:
 
 def _run_job_with_scope(tmp_path, scope):
     settings = build_settings(project_root=tmp_path)
+    seed_database(settings.paths.db_path)  # the job manager stores its runs there (#726)
     refresh = _CapturingRefresh()
 
     class _Read:
@@ -116,8 +118,7 @@ def _run_job_with_scope(tmp_path, scope):
             return {}
 
     manager = DesktopRefreshJobManager(
-        settings=settings, read_service=_Read(), refresh_service=refresh,
-        jobs_path=tmp_path / "jobs.json", autostart=False,
+        settings=settings, read_service=_Read(), refresh_service=refresh, autostart=False,
     )
     dispatch = manager.request_refresh({"mode": "missing", "scope": scope, "company_ids": [9512], "start_year": 2022, "end_year": 2026})
     manager._run_job(dispatch["job_id"], threading.Event())
@@ -171,9 +172,11 @@ def _manager(tmp_path, refresh, finished=None):
         def _load_complete_annual_years_map(self, cd_cvms, *, start_year, end_year):
             return {}
 
+    settings = build_settings(project_root=tmp_path)
+    if not settings.paths.db_path.exists():
+        seed_database(settings.paths.db_path)  # the job manager stores its runs there (#726)
     return DesktopRefreshJobManager(
-        settings=build_settings(project_root=tmp_path), read_service=_Read(), refresh_service=refresh,
-        jobs_path=tmp_path / "jobs.json", autostart=False, on_job_finished=finished,
+        settings=settings, read_service=_Read(), refresh_service=refresh, autostart=False, on_job_finished=finished,
     )
 
 
@@ -210,34 +213,34 @@ def test_the_job_refreshes_reads_when_it_finishes(tmp_path):
 
 
 def test_job_store_keeps_only_recent_finished_jobs(tmp_path):
-    import json as _json
-
     manager = _manager(tmp_path, _ScriptedRefresh(*([{}] * 60)))
     for _ in range(60):
         _run(manager, scope="retry")
-    stored = _json.loads((tmp_path / "jobs.json").read_text(encoding="utf-8"))["jobs"]
-    assert len(stored) <= DesktopRefreshJobManager.MAX_STORED_JOBS
+    assert len(manager.snapshot_jobs()) <= DesktopRefreshJobManager.MAX_STORED_JOBS
+    restarted = _manager(tmp_path, _ScriptedRefresh())  # loads the latest runs of data_update_runs (#726)
+    assert len(restarted.snapshot_jobs()) == DesktopRefreshJobManager.MAX_STORED_JOBS
 
 
-def test_light_job_reader_never_rewrites_the_store(tmp_path):
-    import json as _json
+def test_light_job_reader_never_rewrites_the_store(tmp_path, monkeypatch):
+    import sqlite3
+
+    from src.platform.db import create_sqlite_engine
+    from src.refresh.data_update_store import BatchRunStore
 
     bridge = CVMBridge()
     settings = build_settings(project_root=tmp_path)
     bridge._service = SimpleNamespace(settings=settings)
-    jobs_path = settings.paths.data_dir / "refresh_jobs.json"
-    jobs_path.parent.mkdir(parents=True, exist_ok=True)
-    original = _json.dumps({"jobs": [{"job_id": "a", "state": "running", "created_at": "2026"}]})
-    jobs_path.write_text(original, encoding="utf-8")
-    import desktop.bridge_api.refresh as refresh_module
+    seed_database(settings.paths.db_path)
+    engine = create_sqlite_engine(f"sqlite:///{settings.paths.db_path}")
+    run_id = BatchRunStore(engine).insert({"state": "running", "created_at": "2026", "scope": "data_update"})
+    engine.dispose()
+    monkeypatch.setattr("src.platform.settings.get_settings", lambda: settings)
 
-    original_path = refresh_module.RefreshBridgeMixin.__dict__["_refresh_jobs_path"]  # keep the staticmethod
-    refresh_module.RefreshBridgeMixin._refresh_jobs_path = staticmethod(lambda: jobs_path)
-    try:
-        bridge._load_refresh_jobs_light()
-    finally:
-        refresh_module.RefreshBridgeMixin._refresh_jobs_path = original_path
-    assert jobs_path.read_text(encoding="utf-8") == original
+    jobs = bridge._load_refresh_jobs_light()
+
+    assert jobs[run_id]["state"] == "interrupted"  # no job manager in this process: nothing runs here
+    with sqlite3.connect(settings.paths.db_path) as conn:
+        assert conn.execute("SELECT state FROM data_update_runs WHERE id = ?", (int(run_id),)).fetchone() == ("running",)
 
 
 def test_eta_uses_the_whole_company_phase_not_the_current_stage(tmp_path, monkeypatch):

@@ -104,7 +104,6 @@ RISK_AREAS: dict[str, tuple[str, ...]] = {
         "src/energy_kpi/fuel_distribution.py",
         "src/financials/excel_mapping.py",
         "src/financials/marts.py",
-        "scripts/setup/setup_db.py",
         "scripts/setup/setup_companies_table.py",
     ),
     "ingestion and refresh": (

@@ -1,4 +1,4 @@
-"""One data update job store behind the dev flag (#726): migration 4, the worker queue, batch runs, ignore flags."""
+"""One data update job store (#726; the only one since #728): migration 4, the worker queue, batch runs, ignore flags."""
 from __future__ import annotations
 
 import threading
@@ -10,18 +10,13 @@ from sqlalchemy import text
 from desktop.services import DesktopRefreshJobManager
 from src.financials import migrations
 from src.financials.database import init_db_tables
-from src.financials.financial_tables import NEW_TABLES_FLAG
 from src.platform.db import build_engine, create_sqlite_engine
 from src.platform.settings import build_settings
 from src.refresh.data_update_store import copy_ignored_from_legacy, set_ignored
-from src.refresh.jobs import ensure_refresh_runtime_tables, open_job_repository
+from src.refresh.jobs import open_job_repository
+from tests.financial_rows import load_v0_31_0_database
 
 NEW_STORE = ("data_update_runs", "data_update_jobs", "data_update_run_log", "company_data_status")
-
-
-@pytest.fixture
-def flag_on(monkeypatch):
-    monkeypatch.setenv(NEW_TABLES_FLAG, "1")
 
 
 @pytest.fixture
@@ -79,11 +74,11 @@ def test_migration_4_keeps_existing_runs_and_the_rows_that_reference_them(tmp_pa
     with engine.connect() as conn:
         assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
         assert conn.exec_driver_sql("PRAGMA foreign_keys").scalar() == 1  # turned back on
-        assert conn.exec_driver_sql("PRAGMA user_version").scalar() == 4
+        assert conn.exec_driver_sql("PRAGMA user_version").scalar() == migrations.LATEST_VERSION
     engine.dispose()
 
 
-def test_one_active_job_per_company_holds_across_connections(tmp_path, flag_on):
+def test_one_active_job_per_company_holds_across_connections(tmp_path):
     """Two processes enqueueing the same company at once: one job, and no orphan run."""
     path = tmp_path / "cvm.db"
     engines = [create_sqlite_engine(f"sqlite:///{path}") for _ in range(2)]
@@ -106,7 +101,7 @@ def test_one_active_job_per_company_holds_across_connections(tmp_path, flag_on):
     [engine.dispose() for engine in engines]
 
 
-def test_a_queued_job_is_claimed_once_by_concurrent_workers(tmp_path, flag_on):
+def test_a_queued_job_is_claimed_once_by_concurrent_workers(tmp_path):
     path = tmp_path / "cvm.db"
     engines = [create_sqlite_engine(f"sqlite:///{path}") for _ in range(4)]
     init_db_tables(engines[0])
@@ -130,7 +125,7 @@ def test_a_queued_job_is_claimed_once_by_concurrent_workers(tmp_path, flag_on):
     [engine.dispose() for engine in engines]
 
 
-def test_batch_runs_persist_in_the_database_and_a_restart_marks_them_interrupted(tmp_path, flag_on):
+def test_batch_runs_persist_in_the_database_and_a_restart_marks_them_interrupted(tmp_path):
     settings = build_settings(project_root=tmp_path)
     settings.paths.db_path.parent.mkdir(parents=True)
     engine = build_engine(settings)
@@ -147,8 +142,7 @@ def test_batch_runs_persist_in_the_database_and_a_restart_marks_them_interrupted
             return {}
 
     def manager():
-        return DesktopRefreshJobManager(settings=settings, read_service=_Read(), jobs_path=tmp_path / "jobs.json",
-                                        autostart=False)
+        return DesktopRefreshJobManager(settings=settings, read_service=_Read(), autostart=False)
 
     first = manager()
     dispatch = first.request_refresh({"mode": "missing", "scope": "data_update", "company_ids": [4170, 9512],
@@ -168,15 +162,15 @@ def test_batch_runs_persist_in_the_database_and_a_restart_marks_them_interrupted
         ("interrupted",)]
     assert _rows(engine, "SELECT message FROM data_update_run_log WHERE run_id = :id ORDER BY position",
                  id=int(dispatch["job_id"]))[-1] == ("The app closed before the data update finished.",)
-    assert not (tmp_path / "jobs.json").exists()
+    assert not list(tmp_path.rglob("refresh_jobs.json"))  # no file store since #728
     engine.dispose()
 
 
 def test_the_ignore_flags_the_upgrade_copies(tmp_path, engine):
     """#727 attaches the legacy database and runs IGNORED_FROM_LEGACY_SQL: only the analyst's flags move."""
-    legacy_path = tmp_path / "legacy.db"
+    legacy_path = load_v0_31_0_database(tmp_path / "legacy.db")
     legacy = create_sqlite_engine(f"sqlite:///{legacy_path}")
-    ensure_refresh_runtime_tables(legacy)
+    init_db_tables(legacy)  # what start-up does to a legacy file: up to migration 4, the old tables kept
     with legacy.begin() as conn:
         conn.exec_driver_sql(
             "INSERT INTO company_refresh_status (cd_cvm, company_name, last_status, last_error, updated_at, ignored, "
@@ -184,6 +178,8 @@ def test_the_ignore_flags_the_upgrade_copies(tmp_path, engine):
             "(1, 'A', 'error', 'boom', '2026-01-02', 1, '2026-01-01', 'not covered', 'j1', 'old progress'), "
             "(2, 'B', 'success', NULL, '2026-01-02', 0, NULL, NULL, NULL, NULL), "
             "(3, 'C', NULL, NULL, NULL, 1, '2026-01-03', NULL, NULL, NULL)")
+        set_ignored(conn, cd_cvm=4, ignored=True, ignored_at="2026-01-04", reason="set before the upgrade",
+                    updated_at="2026-01-04")  # by this app, while the legacy file was open
     legacy.dispose()
     with engine.begin() as conn:  # a flag already set in the new database is updated, not duplicated
         set_ignored(conn, cd_cvm=3, ignored=False, ignored_at=None, reason=None, updated_at="2026-02-01")
@@ -191,18 +187,20 @@ def test_the_ignore_flags_the_upgrade_copies(tmp_path, engine):
     for _ in range(2):  # idempotent
         with engine.connect() as conn:
             conn.exec_driver_sql("ATTACH DATABASE ? AS legacy", (str(legacy_path),))
-            copied = copy_ignored_from_legacy(conn, converted_at="2026-03-01")
+            expected = copy_ignored_from_legacy(conn, converted_at="2026-03-01")
             conn.commit()
             conn.exec_driver_sql("DETACH DATABASE legacy")
 
-    assert copied == 2
+    assert expected == 4  # 9512 of the fixture, 1, 3 and 4
     assert _rows(engine, "SELECT cd_cvm, ignored, ignored_at, ignored_reason, last_status, last_error, last_run_id "
                          "FROM company_data_status ORDER BY cd_cvm") == [
         (1, 1, "2026-01-01", "not covered", None, None, None),
-        (3, 1, "2026-01-03", None, None, None, None)]
+        (3, 1, "2026-01-03", None, None, None, None),
+        (4, 1, "2026-01-04", "set before the upgrade", None, None, None),
+        (9512, 1, "2026-10-01", "Delisted", None, None, None)]
 
 
-def test_a_database_rebuild_restores_the_ignore_flags_it_read(tmp_path, flag_on):
+def test_a_database_rebuild_restores_the_ignore_flags_it_read(tmp_path):
     """``reset_local_database`` reads the flags, recreates the file, then writes them back (#726: company_data_status)."""
     from desktop.bridge import CVMBridge
 
@@ -219,12 +217,11 @@ def test_a_database_rebuild_restores_the_ignore_flags_it_read(tmp_path, flag_on)
     assert kept == [{"cd_cvm": 2437, "ignored_at": "2026-01-01", "ignored_reason": "Not covered"}]
     assert _rows(new, "SELECT cd_cvm, ignored, ignored_at, ignored_reason FROM company_data_status") == [
         (2437, 1, "2026-01-01", "Not covered")]
-    assert _rows(new, "SELECT count(*) FROM company_refresh_status") == [(0,)]
     old.dispose()
     new.dispose()
 
 
-def test_dev_job_tools_use_the_new_store(tmp_path, flag_on, monkeypatch):
+def test_dev_job_tools_use_the_new_store(tmp_path, monkeypatch):
     from desktop.bridge import CVMBridge
     from src.financials.read_service import CVMReadService
 
@@ -242,5 +239,5 @@ def test_dev_job_tools_use_the_new_store(tmp_path, flag_on, monkeypatch):
         (simulated["job_id"], 99999999, "error", "[dev_simulate] Simulated failure")]
     assert bridge.dev_reset_jobs({}) == {"ok": True}
     assert bridge.dev_get_raw_state({})["refresh_jobs"] == []
-    assert _rows(bridge._service.engine, "SELECT count(*) FROM refresh_jobs") == [(0,)]
+    assert _rows(bridge._service.engine, "SELECT count(*) FROM data_update_jobs") == [(0,)]
     bridge._service.engine.dispose()

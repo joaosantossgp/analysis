@@ -1,12 +1,15 @@
 # 0012: Financial database redesign
 
 Status: Accepted (2026-12-02). The owner approved the direction and told the
-agent to proceed to implementation in chat on 2026-12-02 (goal #717). Not yet
-implemented beyond the dev-flagged dual write of #723, the dev-flagged reads and
-the marts rebuilt by every data update of #724, the workbook equality and
-Excel mapping conversion of #725, the dev-flagged job store of #726, and the
-dev-flagged upgrade flow of #727 (see [Implementation notes](#implementation-notes)). The removal of the withdrawn
-entity-registry code is still open (see "Removed"). It complements
+agent to proceed to implementation in chat on 2026-12-02 (goal #717).
+Implemented in code by #720-#728 (2026-12-03; the cutover is #728, see
+[Implementation notes](#implementation-notes)), **but not yet validated in the
+packaged app**: a full first data update in the packaged app and a packaged
+upgrade from the current release (v0.31.x) are pending and owned by the owner.
+Until both pass, the [validation required before the cutover](#validation-required-before-the-cutover)
+is not complete. Not done by these slices: the `companies` reshape and the
+market table renames of the target schema, dropping `companies.coverage_rank`,
+and the removal of the withdrawn entity-registry code (see "Removed"). It complements
 [ADR 0007](0007-local-analytical-storage.md) and
 [ADR 0008](0008-database-alignment-before-app-development.md); it does not
 replace them.
@@ -770,6 +773,93 @@ is shared by both. The store keeps them apart:
   dev-flag run stored in the old database's `company_data_status` are not copied
   (#726 converts `company_refresh_status` only). Validated with fixtures only, not
   on a packaged database.
+
+**2026-12-03, #728.** The cutover: the new schema is the only one. Decisions:
+
+- **Removed.** The dev flag `CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES` and every old
+  path: the importer's writes to `financial_reports`, `qa_logs`,
+  `financial_source_observations` and `financial_value_lineage` (and its retry
+  helpers), the read switches `reports_table()`, `refresh_status_table()` and
+  `refresh_jobs_table()` (readers name the views), the old job store
+  (`RefreshJobRepository`, `refresh_jobs`, `refresh_job_enqueue_counter`,
+  `company_refresh_status` writers, the lazy DDL in `src/refresh/jobs.py` and
+  `src/financials/excel_mapping.py`), `refresh_jobs.json` (the desktop job manager
+  persists to `data_update_runs` only; a rebuild still deletes a file older
+  versions left), `scripts/setup/setup_db.py` (it created and filled old tables;
+  the schema comes from the migrations) and the old-vs-new comparisons
+  (`compare_financial_tables.py`, `compare_financial_reads.py`, the flag on/off
+  equality tests). The baseline DDL of the old tables moved, unchanged, into
+  `migrations.py`, which migration 1 still runs.
+- **The views stay.** `compat_financial_reports`, `compat_refresh_jobs` and
+  `compat_company_refresh_status` are the read path; they are not inlined. Readers
+  keep the SQL and contracts the #724-#726 equality runs proved, at the read cost
+  measured in the #724 note (directory 8.1 s instead of 1.0 s on 500 companies
+  without marts). Marts are stale while a data update imports (each company
+  marks them), so the first full data update is the case to watch.
+- **Migration 5 (`cutover`).** Copies the ignore flags of `company_refresh_status`
+  to `company_data_status` (a flag already set there wins), renames the six Excel
+  mapping tables, creates them in the shape of the #725 note (the DDL that was
+  `ADR_0012_DDL` in the test, now in `migrations.py`), copies every row with
+  `copy_excel_mappings(conn, "old_{}")` (overrides keyed by `cd_cvm`, period
+  split; a row the new keys reject fails the migration, which rolls back and
+  leaves the file at version 4), then drops the old tables. It applies to a new
+  install (the baseline creates the old tables, version 5 drops them) and to a
+  database already on the new tables (a dev-flag database, or one upgraded before
+  #728). `ModelResolver` reads and writes overrides by `cd_cvm`, `fiscal_year`
+  and `period` (labels outside `GLOBAL`/`2024`/`3Q24` are refused).
+  `copy_excel_mappings(conn, source)` now reads the old tables through `source`
+  (`"legacy.{}"` in the upgrade, `"old_{}"` here), and is the upgrade's only
+  mapping copy.
+- **A legacy database never loses data.** `migrate_schema` checks
+  `is_legacy_database` (moved to `migrations.py`) inside the `BEGIN IMMEDIATE`
+  transaction that would apply migration 5 (`_DROPS_OLD_TABLES`) and stops there,
+  so the drop and the check cannot interleave with another process. The
+  additive migrations 3 and 4 still apply. The upgrade builds the new file with
+  every migration (version 5) and copies from the old one attached read-only.
+- **While a legacy file is open** (decided here): the app reads the new tables,
+  so financial screens show the empty state, never the old data; the company
+  registry, coverage, classification and market data read normally; the pill,
+  Home and Settings -> Storage state the upgrade and offer it (local, works
+  offline); `HeadlessRefreshService` refuses every data update, retry and company
+  update. Analyst work saved meanwhile goes to the legacy file and is converted.
+  Ignore flags this app stored in its `company_data_status` are now copied too
+  (either table ignored wins; a company un-ignored in that time comes back
+  ignored). Excel mapping overrides cannot be read or saved until the upgrade (the
+  table keeps its old shape there); the per-company mapping workspace reports
+  that error instead of crashing. A database rebuild keeps the ignore flags of
+  both tables.
+- **Rollback.** A legacy file opened by this version is at schema version 4
+  (migrations 3 and 4 only add tables, views and a column). Checked once with the
+  v0.31.0 tag's code: v0.31.0 refuses it (`SchemaVersionError`); after
+  `PRAGMA user_version = 2` it opens it and reads its statements. So rolling back
+  means restoring the backup, setting `user_version = 2`, and reinstalling
+  v0.31.x. Not automated; the owner decides whether the app should offer it.
+- **Kept on purpose.** `companies.gics_*` are still written by the import and the
+  curated sync (the view is what reads use); `companies.coverage_rank` stays a
+  column but reads it as null (nothing writes it), so the base-health ranked
+  backlog is empty. `scripts/diagnostics/benchmark_read_paths.py` still benchmarks
+  old-table SQL on its own synthetic table (historical, `docs/perf/`).
+- **Contract changes.** `/health` reports `required_tables:
+  ["financial_values", "companies"]`. Worker and desktop batch job ids are run ids
+  (numeric strings) for everyone, as they were with the flag.
+- **Tests.** `tests/fixtures/legacy_v0_31_0_database.sql` is a database written by
+  the v0.31.0 tag's own code (schema version 2, old tables filled, analyst work):
+  the start-up path keeps it whole (desktop start-up twice, every old row equal,
+  version 4, recovery log and startup warning), the upgrade copies every
+  analyst-work table with verified counts and splits the four overrides, forced
+  failures (including an override the new keys reject) leave the file as it was
+  and the next start-up still holds the cutover back, and the bridge serves the
+  legacy state without errors. A new install and a database already on the new
+  tables (migration 5 in place, and a rejected mapping row rolling it back) are
+  covered in `tests/test_schema_migrations.py`. The Vale 2024 and financial QA
+  tests pass against the new tables; their assertions are unchanged, except
+  three tests of old-table-only behavior that were removed (a database with only
+  `financial_reports`, QA rows with embedded legacy sources, the old observation
+  table). Tests that seeded the old tables seed the new ones
+  (`tests/financial_rows.py`).
+- **Not validated:** a full first data update in the packaged app, and a
+  packaged upgrade from v0.31.x on a real analyst database (owner). Validated
+  with fixtures only.
 
 ## Alternatives considered
 

@@ -968,7 +968,7 @@ class DistributionBridgeMixin:
         """Return all active CVM companies with data-source connection flags.
 
         Flags per company:
-          has_financials  – company has at least one row in financial_reports
+          has_financials  – company has at least one financial value (compat_financial_reports)
           mapped_distributors – count of distribution assets mapped to this CVM code
           mapped_plants       – count of generation plant assets mapped to this CVM code
           total_capacity_mw   – sum of capacity for mapped plants
@@ -977,7 +977,6 @@ class DistributionBridgeMixin:
             from sqlalchemy import text  # noqa: PLC0415
 
             from src.companies.sector_taxonomy import company_classification_sql  # noqa: PLC0415
-            from src.financials.financial_tables import reports_table  # noqa: PLC0415
             cvm_engine = self._svc().engine
             energy_engine = self._dist_svc()._engine()
 
@@ -994,12 +993,12 @@ class DistributionBridgeMixin:
                 # 2. Which companies have financial report rows?
                 companies_with_reports = set()
                 try:
-                    rows = cvm_conn.execute(text(f"""
-                        SELECT DISTINCT "CD_CVM" FROM {reports_table()}
+                    rows = cvm_conn.execute(text("""
+                        SELECT DISTINCT "CD_CVM" FROM compat_financial_reports
                     """)).fetchall()
                     companies_with_reports = {r[0] for r in rows}
                 except Exception:
-                    pass  # financial_reports may not exist yet
+                    pass  # the view may not exist yet
 
             # 3. Count energy asset mappings per CVM code
             mapped_dists: dict[int, int] = {}
@@ -1077,7 +1076,6 @@ class DistributionBridgeMixin:
         try:
             from sqlalchemy import text  # noqa: PLC0415
 
-            from src.financials.financial_tables import reports_table  # noqa: PLC0415
             cvm_engine = self._svc().engine
             energy_engine = self._dist_svc()._engine()
 
@@ -1085,8 +1083,8 @@ class DistributionBridgeMixin:
             has_financials = False
             try:
                 with cvm_engine.connect() as cvm_conn:
-                    row = cvm_conn.execute(text(f"""
-                        SELECT 1 FROM {reports_table()} WHERE "CD_CVM" = :cd LIMIT 1
+                    row = cvm_conn.execute(text("""
+                        SELECT 1 FROM compat_financial_reports WHERE "CD_CVM" = :cd LIMIT 1
                     """), {"cd": int(cd_cvm)}).fetchone()
                     has_financials = row is not None
             except Exception:

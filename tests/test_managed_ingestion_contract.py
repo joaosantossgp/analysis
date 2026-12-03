@@ -159,9 +159,9 @@ def test_strict_sqlite_large_table_scan_accepts_registered_table(tmp_path: Path)
 
     db_path = tmp_path / "cvm_financials.db"
     with sqlite3.connect(db_path) as conn:
-        conn.execute("CREATE TABLE financial_reports (id INTEGER PRIMARY KEY, value TEXT)")
+        conn.execute("CREATE TABLE financial_values (id INTEGER PRIMARY KEY, value TEXT)")
         conn.executemany(
-            "INSERT INTO financial_reports (value) VALUES (?)",
+            "INSERT INTO financial_values (value) VALUES (?)",
             [("a",), ("b",), ("c",)],
         )
 

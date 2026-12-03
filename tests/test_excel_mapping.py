@@ -5,7 +5,6 @@ from pathlib import Path
 
 import openpyxl
 import pandas as pd
-from sqlalchemy import create_engine
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -17,6 +16,14 @@ from src.financials.excel_mapping import (
     SYSTEM_DEFAULT_PRESET_ID,
 )
 from src.financials.read_service import CVMReadService
+from src.platform.db import create_sqlite_engine
+from tests.financial_rows import seed_database
+
+
+def _mapping_engine(path):
+    """A database with every migration (the mapping tables, #728) and the company the mappings name."""
+    seed_database(path, companies=[dict(cd_cvm=1234, company_name="MAPPING CO")])
+    return create_sqlite_engine(f"sqlite:///{path}")
 
 
 def _company() -> dict[str, object]:
@@ -211,7 +218,7 @@ def test_mapping_formula_uses_period_specific_duplicate_source_row():
 
 
 def test_mapping_repository_persists_presets_and_company_defaults(tmp_path):
-    engine = create_engine(f"sqlite:///{tmp_path / 'mapping.db'}")
+    engine = _mapping_engine(tmp_path / "mapping.db")
     repository = ExcelMappingRepository(engine)
     mapping = _custom_revenue_mapping()
 
@@ -268,7 +275,7 @@ def test_mapping_preview_rows_and_raw_lines_include_scaled_values():
 def test_public_service_preserves_mapping_commands(tmp_path):
     from src.financials.resolver import ModelResolver
 
-    engine = create_engine(f"sqlite:///{tmp_path / 'facade-mapping.db'}")
+    engine = _mapping_engine(tmp_path / "facade-mapping.db")
     service = object.__new__(CVMReadService)
     service.engine = engine
     service.excel_mapping_repository = ExcelMappingRepository(engine)
@@ -293,12 +300,9 @@ def test_public_service_preserves_mapping_commands(tmp_path):
 
 
 def _override_engine(tmp_path, *overrides):
-    from src.financials.excel_mapping import ensure_excel_mapping_tables_for_connection
     from src.financials.resolver import ModelResolver
 
-    engine = create_engine(f"sqlite:///{tmp_path / 'overrides.db'}")
-    with engine.begin() as conn:
-        ensure_excel_mapping_tables_for_connection(conn)
+    engine = _mapping_engine(tmp_path / "overrides.db")
     for period, code, sign in overrides:
         ModelResolver(engine).save_override(1234, "DRE:3.01", period, code, source_desc=code, sign=sign)
     return engine

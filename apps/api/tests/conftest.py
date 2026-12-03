@@ -5,11 +5,9 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import text
-
 from apps.api.app.main import create_app
-from src.platform.db import build_engine
 from src.platform.settings import AppSettings, build_settings
+from tests.financial_rows import seed_database
 
 
 class _EmptyCompanyCatalog:
@@ -51,7 +49,6 @@ def _write_canonical_accounts(settings: AppSettings) -> None:
 def _seed_database(settings: AppSettings) -> None:
     settings.paths.db_path.parent.mkdir(parents=True, exist_ok=True)
     settings.paths.db_path.unlink(missing_ok=True)
-    engine = build_engine(settings)
 
     company_rows = [
         {
@@ -175,134 +172,21 @@ def _seed_database(settings: AppSettings) -> None:
         {"COMPANY_NAME": "PETROBRAS", "CD_CVM": 9512, "STATEMENT_TYPE": "DRE", "REPORT_YEAR": 2025, "PERIOD_LABEL": "1Q25", "LINE_ID_BASE": "itr-dre-1", "CD_CONTA": "3.01", "DS_CONTA": "Receita Liquida", "STANDARD_NAME": "Receita", "QA_CONFLICT": 0, "VL_CONTA": 280.0},
     ]
 
-    with engine.begin() as conn:
-        conn.execute(
-            text(
-                """
-                CREATE TABLE companies (
-                    cd_cvm INTEGER PRIMARY KEY,
-                    company_name TEXT NOT NULL,
-                    nome_comercial TEXT,
-                    cnpj TEXT,
-                    setor_cvm TEXT,
-                    gics_sector TEXT,
-                    gics_sector_slug TEXT,
-                    gics_industry_group TEXT,
-                    gics_industry TEXT,
-                    gics_sub_industry TEXT,
-                    company_type TEXT,
-                    ticker_b3 TEXT,
-                    coverage_rank INTEGER,
-                    is_active INTEGER,
-                    updated_at TEXT
-                )
-                """
-            )
-        )
-        conn.execute(
-            text(
-                """
-                CREATE TABLE financial_reports (
-                    COMPANY_NAME TEXT,
-                    CD_CVM INTEGER,
-                    STATEMENT_TYPE TEXT,
-                    REPORT_YEAR INTEGER,
-                    PERIOD_LABEL TEXT,
-                    LINE_ID_BASE TEXT,
-                    CD_CONTA TEXT,
-                    DS_CONTA TEXT,
-                    STANDARD_NAME TEXT,
-                    QA_CONFLICT INTEGER,
-                    VL_CONTA REAL
-                )
-                """
-            )
-        )
-        conn.execute(
-            text(
-                """
-                CREATE TABLE company_refresh_status (
-                    cd_cvm INTEGER PRIMARY KEY,
-                    company_name TEXT,
-                    source_scope TEXT,
-                    last_attempt_at TEXT,
-                    last_success_at TEXT,
-                    last_status TEXT,
-                    last_error TEXT,
-                    last_start_year INTEGER,
-                    last_end_year INTEGER,
-                    last_rows_inserted INTEGER,
-                    read_model_updated_at TEXT,
-                    updated_at TEXT
-                )
-                """
-            )
-        )
-        conn.execute(
-            text(
-                """
-                INSERT INTO companies (
-                    cd_cvm, company_name, nome_comercial, cnpj,
-                    setor_cvm, gics_sector, gics_sector_slug,
-                    gics_industry_group, gics_industry, gics_sub_industry,
-                    company_type, ticker_b3,
-                    coverage_rank, is_active, updated_at
-                ) VALUES (
-                    :cd_cvm, :company_name, :nome_comercial, :cnpj,
-                    :setor_cvm, :gics_sector, :gics_sector_slug,
-                    :gics_industry_group, :gics_industry, :gics_sub_industry,
-                    :company_type, :ticker_b3,
-                    :coverage_rank, :is_active, :updated_at
-                )
-                """
-            ),
-            company_rows,
-        )
-        conn.execute(
-            text(
-                """
-                INSERT INTO financial_reports (
-                    COMPANY_NAME, CD_CVM, STATEMENT_TYPE, REPORT_YEAR, PERIOD_LABEL,
-                    LINE_ID_BASE, CD_CONTA, DS_CONTA, STANDARD_NAME, QA_CONFLICT, VL_CONTA
-                ) VALUES (
-                    :COMPANY_NAME, :CD_CVM, :STATEMENT_TYPE, :REPORT_YEAR, :PERIOD_LABEL,
-                    :LINE_ID_BASE, :CD_CONTA, :DS_CONTA, :STANDARD_NAME, :QA_CONFLICT, :VL_CONTA
-                )
-                """
-            ),
-            financial_rows,
-        )
-        conn.execute(
-            text(
-                """
-                INSERT INTO company_refresh_status (
-                    cd_cvm, company_name, source_scope, last_attempt_at, last_success_at,
-                    last_status, last_error, last_start_year, last_end_year,
-                    last_rows_inserted, read_model_updated_at, updated_at
-                ) VALUES (
-                    :cd_cvm, :company_name, :source_scope, :last_attempt_at, :last_success_at,
-                    :last_status, :last_error, :last_start_year, :last_end_year,
-                    :last_rows_inserted, :read_model_updated_at, :updated_at
-                )
-                """
-            ),
-            [
-                {
-                    "cd_cvm": 9512,
-                    "company_name": "PETROBRAS",
-                    "source_scope": "local",
-                    "last_attempt_at": "2026-04-08T08:50:00",
-                    "last_success_at": "2026-04-08T08:55:00",
-                    "last_status": "success",
-                    "last_error": None,
-                    "last_start_year": 2023,
-                    "last_end_year": 2024,
-                    "last_rows_inserted": 30,
-                    "read_model_updated_at": "2026-04-08T08:55:00",
-                    "updated_at": "2026-04-08T08:55:00",
-                }
-            ],
-        )
+    status_rows = [{
+        "cd_cvm": 9512,
+        "last_attempt_at": "2026-04-08T08:50:00",
+        "last_success_at": "2026-04-08T08:55:00",
+        "last_status": "success",
+        "last_error": None,
+        "last_start_year": 2023,
+        "last_end_year": 2024,
+        "last_rows_inserted": 30,
+        "read_model_updated_at": "2026-04-08T08:55:00",
+        "updated_at": "2026-04-08T08:55:00",
+    }]
+    # The real schema (every migration), seeded in the columns readers see (#728).
+    seed_database(settings.paths.db_path, companies=company_rows, financial_rows=financial_rows,
+                  status_rows=status_rows)
 
 
 @pytest.fixture

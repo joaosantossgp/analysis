@@ -1,7 +1,7 @@
 # Project Status
 
 Current snapshot, updated when active work or a major decision changes.
-Keep detail in the owning contract or dated evidence. Last updated: 2026-12-02.
+Keep detail in the owning contract or dated evidence. Last updated: 2026-12-03.
 
 ## Version and releases
 
@@ -57,7 +57,15 @@ Keep detail in the owning contract or dated evidence. Last updated: 2026-12-02.
   upgrade flow behind the same flag: a legacy database is stated and waits for
   the analyst, analyst work is converted with verified row counts, and the old
   file is kept as a backup until a full data update succeeds (Settings ->
-  Storage). The cutover is not yet implemented.
+  Storage). #728 cuts over: the dev flag and the old tables, job store and
+  `refresh_jobs.json` are gone (migration 5), the Excel mapping tables take
+  their ADR 0012 shape, and the upgrade flow is always on. A database of v0.31.x
+  or earlier that holds statements is kept whole at start-up (version 4, cutover
+  held back) and waits for the analyst's upgrade. Pending, owned by the owner:
+  the packaged validation (a full first data update in the packaged app, and a
+  packaged upgrade from v0.31.x), which ADR 0012 requires before it is
+  implemented. A legacy file opened by this version reads as schema version 4,
+  so v0.31.0 refuses it until `PRAGMA user_version = 2` (ADR 0012 #728 note).
 - The [maintenance audit](research/2026-11-16-documentation-architecture-governance-audit.md)
   records the first round (#509-#511). Later CI/refactoring recommendations remain proposals.
 - Canonical company classification delivered (#516, #517-#525): one curated GICS

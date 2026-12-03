@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
-import sqlite3
 
 from src.companies.gics_manual_mapping import GICS_11_SECTORS
 from src.financials.read_service import CVMReadService, resolve_refresh_year_range
 from src.platform.settings import build_settings
+from tests.financial_rows import seed_database
 from src.financials.utils import current_reporting_year_cap
 
 
@@ -43,41 +43,10 @@ class _EmptyCompanyCatalog:
 
 def test_list_refresh_status_returns_stable_dto_contract(tmp_path):
     settings = build_settings(project_root=tmp_path)
-    db_path = settings.paths.db_path
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-
-    with sqlite3.connect(str(db_path)) as conn:
-        conn.execute(
-            """
-            CREATE TABLE company_refresh_status (
-                cd_cvm INTEGER PRIMARY KEY,
-                company_name TEXT,
-                source_scope TEXT,
-                last_attempt_at TEXT,
-                last_success_at TEXT,
-                last_status TEXT,
-                last_error TEXT,
-                last_start_year INTEGER,
-                last_end_year INTEGER,
-                last_rows_inserted INTEGER,
-                updated_at TEXT
-            )
-            """
-        )
-        conn.execute(
-            """
-            INSERT INTO company_refresh_status (
-                cd_cvm, company_name, source_scope,
-                last_attempt_at, last_success_at, last_status, last_error,
-                last_start_year, last_end_year, last_rows_inserted, updated_at
-            ) VALUES (
-                9512, 'PETROBRAS', 'local',
-                '2026-04-07T10:00:00', '2026-04-07T10:01:00', 'success', NULL,
-                2024, 2025, 120, '2026-04-07T10:01:00'
-            )
-            """
-        )
-        conn.commit()
+    seed_database(settings.paths.db_path, companies=[dict(cd_cvm=9512, company_name="PETROBRAS")], status_rows=[dict(
+        cd_cvm=9512, last_attempt_at="2026-04-07T10:00:00", last_success_at="2026-04-07T10:01:00",
+        last_status="success", last_start_year=2024, last_end_year=2025, last_rows_inserted=120,
+        updated_at="2026-04-07T10:01:00")])
 
     service = CVMReadService(settings=settings)
     rows = service.list_refresh_status()
@@ -95,111 +64,60 @@ def _seed_sector_read_service(tmp_path):
     settings = build_settings(project_root=tmp_path)
     settings.paths.db_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with sqlite3.connect(str(settings.paths.db_path)) as conn:
-        conn.execute(
-            """
-            CREATE TABLE companies (
-                cd_cvm INTEGER PRIMARY KEY,
-                company_name TEXT NOT NULL,
-                nome_comercial TEXT,
-                cnpj TEXT,
-                setor_cvm TEXT,
-                gics_sector TEXT,
-                gics_sector_slug TEXT,
-                gics_industry_group TEXT,
-                gics_industry TEXT,
-                gics_sub_industry TEXT,
-                company_type TEXT,
-                ticker_b3 TEXT,
-                coverage_rank INTEGER,
-                is_active INTEGER,
-                updated_at TEXT
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE financial_reports (
-                COMPANY_NAME TEXT,
-                CD_CVM INTEGER,
-                STATEMENT_TYPE TEXT,
-                REPORT_YEAR INTEGER,
-                PERIOD_LABEL TEXT,
-                LINE_ID_BASE TEXT,
-                CD_CONTA TEXT,
-                DS_CONTA TEXT,
-                STANDARD_NAME TEXT,
-                QA_CONFLICT INTEGER,
-                VL_CONTA REAL
-            )
-            """
-        )
-        conn.executemany(
-            """
-            INSERT INTO companies (
-                cd_cvm, company_name, nome_comercial, cnpj,
-                setor_cvm, gics_sector, gics_sector_slug,
-                gics_industry_group, gics_industry, gics_sub_industry,
-                company_type, ticker_b3, coverage_rank, is_active, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            [
-                (
-                    9512,
-                    "PETROBRAS",
-                    "Petrobras",
-                    "33",
-                    "Energia",
-                    "Energy",
-                    "energy",
-                    "Energy",
-                    "Oil, Gas & Consumable Fuels",
-                    "Integrated Oil & Gas",
-                    "comercial",
-                    "PETR4",
-                    1,
-                    1,
-                    "2026",
-                ),
-                (
-                    11223,
-                    "SABESP",
-                    "Sabesp",
-                    "43",
-                    "Saneamento",
-                    "Utilities",
-                    "utilities",
-                    "Utilities",
-                    "Water Utilities",
-                    "Water Utilities",
-                    "comercial",
-                    "SBSP3",
-                    3,
-                    1,
-                    "2026",
-                ),
-            ],
-        )
-        conn.executemany(
-            """
-            INSERT INTO financial_reports (
-                COMPANY_NAME, CD_CVM, STATEMENT_TYPE, REPORT_YEAR, PERIOD_LABEL,
-                LINE_ID_BASE, CD_CONTA, DS_CONTA, STANDARD_NAME, QA_CONFLICT, VL_CONTA
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            [
-                ("PETROBRAS", 9512, "BPP", 2023, "2023", "bpp-1", "2.03", "Patrimonio Liquido", "Patrimonio Liquido", 0, 300.0),
-                ("PETROBRAS", 9512, "DRE", 2023, "2023", "dre-1", "3.01", "Receita", "Receita", 0, 1000.0),
-                ("PETROBRAS", 9512, "DRE", 2023, "2023", "dre-2", "3.05", "EBIT", "EBIT", 0, 200.0),
-                ("PETROBRAS", 9512, "DRE", 2023, "2023", "dre-3", "3.11", "Lucro", "Lucro_Liq", 0, 150.0),
-                ("PETROBRAS", 9512, "BPP", 2024, "2024", "bpp-2", "2.03", "Patrimonio Liquido", "Patrimonio Liquido", 0, 380.0),
-                ("PETROBRAS", 9512, "DRE", 2024, "2024", "dre-4", "3.01", "Receita", "Receita", 0, 1100.0),
-                ("PETROBRAS", 9512, "DRE", 2024, "2024", "dre-5", "3.05", "EBIT", "EBIT", 0, 240.0),
-                ("PETROBRAS", 9512, "DRE", 2024, "2024", "dre-6", "3.11", "Lucro", "Lucro_Liq", 0, 180.0),
-                ("SABESP", 11223, "DRE", 2024, "2024", "dre-7", "3.01", "Receita", "Receita", 0, 420.0),
-            ],
-        )
-        conn.commit()
+    company_columns = ("cd_cvm", "company_name", "nome_comercial", "cnpj", "setor_cvm", "gics_sector",
+                       "gics_sector_slug", "gics_industry_group", "gics_industry", "gics_sub_industry",
+                       "company_type", "ticker_b3", "coverage_rank", "is_active", "updated_at")
+    financial_columns = ("COMPANY_NAME", "CD_CVM", "STATEMENT_TYPE", "REPORT_YEAR", "PERIOD_LABEL", "LINE_ID_BASE",
+                         "CD_CONTA", "DS_CONTA", "STANDARD_NAME", "QA_CONFLICT", "VL_CONTA")
+    companies = [
+        (
+            9512,
+            "PETROBRAS",
+            "Petrobras",
+            "33",
+            "Energia",
+            "Energy",
+            "energy",
+            "Energy",
+            "Oil, Gas & Consumable Fuels",
+            "Integrated Oil & Gas",
+            "comercial",
+            "PETR4",
+            1,
+            1,
+            "2026",
+        ),
+        (
+            11223,
+            "SABESP",
+            "Sabesp",
+            "43",
+            "Saneamento",
+            "Utilities",
+            "utilities",
+            "Utilities",
+            "Water Utilities",
+            "Water Utilities",
+            "comercial",
+            "SBSP3",
+            3,
+            1,
+            "2026",
+        ),
+    ]
+    financial_rows = [
+        ("PETROBRAS", 9512, "BPP", 2023, "2023", "bpp-1", "2.03", "Patrimonio Liquido", "Patrimonio Liquido", 0, 300.0),
+        ("PETROBRAS", 9512, "DRE", 2023, "2023", "dre-1", "3.01", "Receita", "Receita", 0, 1000.0),
+        ("PETROBRAS", 9512, "DRE", 2023, "2023", "dre-2", "3.05", "EBIT", "EBIT", 0, 200.0),
+        ("PETROBRAS", 9512, "DRE", 2023, "2023", "dre-3", "3.11", "Lucro", "Lucro_Liq", 0, 150.0),
+        ("PETROBRAS", 9512, "BPP", 2024, "2024", "bpp-2", "2.03", "Patrimonio Liquido", "Patrimonio Liquido", 0, 380.0),
+        ("PETROBRAS", 9512, "DRE", 2024, "2024", "dre-4", "3.01", "Receita", "Receita", 0, 1100.0),
+        ("PETROBRAS", 9512, "DRE", 2024, "2024", "dre-5", "3.05", "EBIT", "EBIT", 0, 240.0),
+        ("PETROBRAS", 9512, "DRE", 2024, "2024", "dre-6", "3.11", "Lucro", "Lucro_Liq", 0, 180.0),
+        ("SABESP", 11223, "DRE", 2024, "2024", "dre-7", "3.01", "Receita", "Receita", 0, 420.0),
+    ]
+    seed_database(settings.paths.db_path, companies=[dict(zip(company_columns, row)) for row in companies],
+                  financial_rows=[dict(zip(financial_columns, row)) for row in financial_rows])
 
     service = CVMReadService(settings=settings)
     service._company_catalog = _EmptyCompanyCatalog()

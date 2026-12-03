@@ -257,10 +257,12 @@ Swagger is at `http://127.0.0.1:8000/docs` and OpenAPI at
 
 ## Database Setup
 
-On a new machine or after a migration:
+The schema comes from `src/financials/migrations.py`: every app, API or importer
+start runs `init_db_tables`, which applies the pending migrations
+([Schema Versioning](architecture.md#schema-versioning)). After the first data
+update, the company table can be completed from the imported statements:
 
 ```powershell
-.\.venv\Scripts\python.exe scripts/setup/setup_db.py
 .\.venv\Scripts\python.exe scripts/setup/setup_companies_table.py
 ```
 
@@ -330,7 +332,7 @@ Runtime diagnostics:
 .\.venv\Scripts\python.exe scripts/diagnostics/runtime_doctor.py --require-canonical
 
 # full
-.\.venv\Scripts\python.exe scripts/diagnostics/runtime_doctor.py --require-db --table financial_reports --table companies --require-canonical
+.\.venv\Scripts\python.exe scripts/diagnostics/runtime_doctor.py --require-db --table financial_values --table companies --require-canonical
 .\.venv\Scripts\python.exe scripts/data/canonicalize_data_layout.py
 .\.venv\Scripts\python.exe scripts/diagnostics/db_portability_smoke.py --write-check
 ```
@@ -409,7 +411,7 @@ lock/write-mode behavior.
 | `ModuleNotFoundError` when opening the desktop app | Run `python -m desktop.app --repair-dev-environment --dev`; do not install modules individually. |
 | `python` is not recognized | Install Python 3.11+ and enable adding it to `PATH`. |
 | `runtime_doctor.py` fails with `venv-broken` | Run `python -m desktop.app --rebuild-dev-environment --dev`. |
-| Desktop app opens with no companies | Run `setup_db.py` and `setup_companies_table.py`, then refresh data. |
+| Desktop app opens with no companies | Download CVM data from Home (the schema is created at start); then `setup_companies_table.py` if needed. |
 | API returns `503` | Check the database, required tables, and `runtime_doctor.py`. |
 | PowerShell permission error | Run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`. |
 | Vite UI did not open in the desktop app | Run `npm --prefix apps/desktop-web run build` or use `python -m desktop.app --dev`. |

@@ -10,6 +10,7 @@ import pytest
 import src.financials.read_service as read_service_module
 from desktop.bridge import CVMBridge
 from src.companies.universe import CompanyUniverseEntry, CompanyUniverseSelection
+from src.financials.database import init_db_tables
 from src.platform.settings import build_settings
 
 
@@ -26,6 +27,7 @@ def sandbox_bridge(tmp_path, monkeypatch):
     monkeypatch.setattr(read_service_module, "CVMReadService", lambda: real_service(settings=settings))
     bridge = CVMBridge()
     bridge._service = real_service(settings=settings)
+    init_db_tables(bridge._service.engine)  # what start-up does
     bridge._refresh_manager = SimpleNamespace(get_refresh_status=lambda _params: {"items": []})
     return bridge, settings
 
@@ -33,7 +35,7 @@ def sandbox_bridge(tmp_path, monkeypatch):
 def _ignored_rows(db_path):
     with sqlite3.connect(str(db_path)) as conn:
         return conn.execute(
-            "SELECT cd_cvm, ignored, ignored_reason FROM company_refresh_status WHERE ignored = 1 ORDER BY cd_cvm"
+            "SELECT cd_cvm, ignored, ignored_reason FROM company_data_status WHERE ignored = 1 ORDER BY cd_cvm"
         ).fetchall()
 
 
@@ -53,7 +55,7 @@ def test_rebuild_backs_up_and_keeps_ignore_flags(sandbox_bridge):
     assert _ignored_rows(backup_db) == [(4170, 1, None), (9512, 1, "Delisted")]
     assert _ignored_rows(settings.paths.db_path) == [(4170, 1, None), (9512, 1, "Delisted")]
     with sqlite3.connect(str(settings.paths.db_path)) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM company_refresh_status").fetchone()[0] == 2
+        assert conn.execute("SELECT COUNT(*) FROM company_data_status").fetchone()[0] == 2
 
 
 def test_rebuild_requires_typed_confirmation(sandbox_bridge):

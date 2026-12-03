@@ -287,7 +287,7 @@ def main() -> None:
     engine = build_engine(settings)
     columns = {column["name"] for column in inspect(engine).get_columns("companies")}
     if "coverage_rank" not in columns:
-        raise SystemExit("Tabela companies sem coverage_rank. Execute: python scripts/setup_db.py --step 2")
+        raise SystemExit("Tabela companies sem coverage_rank. Start the app once (init_db_tables creates it)")
 
     catalog_df = fetch_cvm_catalog(settings.company_list_timeout)
     with engine.begin() as conn:

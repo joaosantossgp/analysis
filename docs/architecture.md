@@ -56,37 +56,42 @@ remain in `read_service_query.py`, `read_service_coverage.py` and
 `mapping_commands.py`. The facade is not a read-only capability boundary:
 repositories and query-cache initialization may still write local metadata.
 
-Financial reads have one switch for the ADR 0012 tables (#724):
-`reports_table()` in `src/financials/financial_tables.py` names the source of
-every `financial_reports` read (`financial_reports`, or the migration-3 view
-`compat_financial_reports` when the Python dev flag
-`CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES=1` is set). QA, provenance and
-statement-year reads branch on the same flag and rebuild the current payloads
-from the typed tables; GICS reads use `company_classification_sql()` in
-`src/companies/sector_taxonomy.py`. Writers keep naming the current tables.
+Financial data lives only in the ADR 0012 tables (#728). The importer writes
+them through `src/financials/financial_tables.py`. Statement reads select from
+the migration-3 view `compat_financial_reports`, which presents
+`financial_values` in the columns and `1Q25`/`2024` labels readers name; QA,
+provenance and statement-year reads rebuild their payloads from the typed tables
+(`read_*` in `financial_tables.py`); GICS reads use `company_classification_sql()`
+in `src/companies/sector_taxonomy.py` (the `company_classification` view). The
+view was kept, not inlined: readers keep their SQL and their read contracts, at
+the read cost measured in the ADR 0012 #724 note.
 
 The financial marts are rebuilt by `refresh_financial_marts` as the last step of
 `HeadlessRefreshService.execute`, so every data update, retry and single-company
 job ends with a full rebuild in one transaction; each company import marks them
 stale in its own transaction. `CVMQueryLayer` uses a mart only when `financial_mart_builds` says its
-last build succeeded from the current `reports_table()`; any other state reads
+last build succeeded from `compat_financial_reports`; any other state reads
 the raw tables. `invalidate_read_caches()` clears that check.
 
-Data update state has one store behind the same dev flag (#726,
-`src/refresh/data_update_store.py`). Two features share it. A batch run
-(`BatchRefreshJobManager`: one thread over many companies, cancellable) keeps
-its live state in memory and saves it to `data_update_runs` and
-`data_update_run_log` instead of `refresh_jobs.json`. The persistent worker
-queue is `data_update_jobs`: `open_job_repository()` returns
-`DataUpdateJobRepository` instead of `RefreshJobRepository`, with the same
-claim, FIFO, one-active-job and lease rules. Each single-company request is a
-`company` run with one job, and its public job id is the run id. Per-company
-results and ignore flags go to `company_data_status`. Readers name
-`refresh_status_table()` and `refresh_jobs_table()`: with the flag on, the
-migration-4 views `compat_company_refresh_status` and `compat_refresh_jobs`
-present the new tables in the old columns. The HTTP adapter's batch runs stay
-in that process's memory. The trace of the old stores is in the ADR 0012 #726
-note.
+Data update state has one store (#726, `src/refresh/data_update_store.py`). Two
+features share it. A batch run (`BatchRefreshJobManager`: one thread over many
+companies, cancellable) keeps its live state in memory; the desktop manager
+saves it to `data_update_runs` and `data_update_run_log` (`BatchRunStore`). The
+persistent worker queue is `data_update_jobs` (`DataUpdateJobRepository`, from
+`open_job_repository()`), with claim, FIFO, one-active-job and lease rules. Each
+single-company request is a `company` run with one job, and its public job id is
+the run id. Per-company results and ignore flags go to `company_data_status`.
+Readers use the migration-4 views `compat_company_refresh_status` and
+`compat_refresh_jobs`, which present the store in the columns of the status and
+job payloads. The HTTP adapter's batch runs stay in that process's memory. The
+trace of the stores this replaced is in the ADR 0012 #726 note.
+
+A legacy database (financial data only in the tables of earlier versions,
+`is_legacy_database`) is never migrated past version 4: `migrate_schema` checks
+it in the transaction that would drop those tables and stops, so the file keeps
+every row. The app then reads the new tables (empty), states the upgrade, and
+refuses data updates until the analyst runs it (`src/financials/legacy_upgrade.py`,
+the ADR 0012 #727 and #728 notes).
 
 `apps/desktop-web/src/routes/CoveragePage.tsx` owns universe selection,
 navigation and composition inside Companies at `/empresas/coverage` and its
@@ -222,16 +227,21 @@ instead of silently falling back to remote services.
   `init_db_tables` created before versioning; it is idempotent, so it adopts an
   existing database (`user_version = 0`) without changing data. Migration 2
   (`financial_tables`, #723) adds the ADR 0012 reference, evidence, analytical
-  and run tables as `STRICT` tables (SQLite 3.37+) and changes no existing
-  table; only a dev-flagged import writes them. Migration 3 (`read_views`, #724)
-  adds the views `compat_financial_reports` and `company_classification`, creates
-  the classification tables the view needs (`classification.py` still creates
-  them at first use too) and adds `qa_event_periods.import_position`;
-  dev-flagged reads use them. Migration 4 (`data_update_store`, #726) adds the
-  job store tables and their compatibility views and rebuilds
-  `data_update_runs`, because SQLite cannot alter a CHECK. A migration that
-  rebuilds a table other tables reference runs with foreign keys off and checks
-  those tables after (`_REBUILT_PARENTS`).
+  and run tables as `STRICT` tables (SQLite 3.37+). Migration 3 (`read_views`,
+  #724) adds the views `compat_financial_reports` and `company_classification`,
+  creates the classification tables the view needs (`classification.py` still
+  creates them at first use too) and adds `qa_event_periods.import_position`.
+  Migration 4 (`data_update_store`, #726) adds the job store tables and their
+  views and rebuilds `data_update_runs`, because SQLite cannot alter a CHECK. A
+  migration that rebuilds a table other tables reference runs with foreign keys
+  off and checks those tables after (`_REBUILT_PARENTS`). Migration 5 (`cutover`,
+  #728) drops the tables of the earlier schema (`financial_reports`, `qa_logs`,
+  `financial_source_observations`, `financial_value_lineage`, `refresh_jobs`,
+  `refresh_job_enqueue_counter`, `company_refresh_status`) after copying their
+  ignore flags to `company_data_status`, and rebuilds the Excel mapping tables
+  in their ADR 0012 shape with every row (`copy_excel_mappings`; a row the new
+  keys reject fails the migration, which rolls back). It is never applied to a
+  legacy database (`_DROPS_OLD_TABLES`, above).
   `init_db_tables` runs `migrate_schema`, which applies each pending migration
   in one transaction and records it in `schema_migrations` and
   `PRAGMA user_version`.

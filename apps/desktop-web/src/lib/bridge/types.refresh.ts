@@ -124,7 +124,7 @@ export type RefreshJobStatus = {
   updated_at?: string | null;
   error?: string | null;
   result?: Record<string, unknown> | null;
-  /** "batch" (DesktopRefreshJobManager) or "db_worker" (refresh_jobs table). */
+  /** "batch" (DesktopRefreshJobManager) or "db_worker" (data_update_jobs table). */
   source?: "batch" | "db_worker" | string | null;
   /** Present on synthesized db_worker jobs; absent on batch jobs. */
   progress_current?: number | null;

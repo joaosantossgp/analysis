@@ -424,7 +424,7 @@ def main() -> None:
     startup_report = collect_startup_report(
         settings,
         require_database=not args.yfinance_only,
-        required_tables=("financial_reports",) if not args.yfinance_only else (),
+        required_tables=("financial_values",) if not args.yfinance_only else (),
         require_canonical_accounts=not args.yfinance_only,
     )
     if startup_report.issues:

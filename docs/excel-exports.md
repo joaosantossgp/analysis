@@ -63,12 +63,10 @@ does not have is blank.
   first-seen field order; `financial_qa` lists source observation ids in
   `source_ids`.
 
-With the Python dev flag `CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES=1` (source runs
-only), every workbook is built from the [ADR 0012](decisions/0012-financial-database-redesign.md)
-tables through the same read layer, with the same sheets, columns and values
-(#725). `scripts/diagnostics/compare_financial_reads.py` builds each company's
-workbooks with the flag off and on and compares them cell by cell, except the
-export time.
+Every workbook is built from the [ADR 0012](decisions/0012-financial-database-redesign.md)
+tables through the read layer (the only financial tables since #728). Before the
+cutover, #725 proved the workbooks of the earlier tables and of these tables equal,
+sheet by sheet and cell by cell, except the export time (ADR 0012 #725 note).
 
 Single-statement scoped exports contain the relevant raw sheet plus metadata.
 They also include available source/lineage and QA evidence. Metadata marks
@@ -146,7 +144,7 @@ Use the narrowest relevant validation:
 pytest tests/test_excel_exporter.py -q
 pytest tests/test_excel_mapping.py -q
 pytest tests/test_period_scope.py -q
-pytest tests/test_financial_reads_new_tables.py -q  # workbooks equal with the dev flag off and on
+pytest tests/test_financial_reads_new_tables.py -q  # workbooks from the ADR 0012 tables
 ```
 
 For release candidates, also validate:

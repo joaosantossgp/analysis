@@ -596,9 +596,8 @@ script runs from source (`sys.frozen` is false), so the packaged app ignores
 it. Set it in the shell before starting dev mode or a script; the dev panel
 does not show or toggle it. The `ships:release` ticket removes it.
 
-| Variable | Gates | Issue |
-|---|---|---|
-| `CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES=1` | The CVM import also writes the [ADR 0012](decisions/0012-financial-database-redesign.md) tables in the same transaction (dual write), and every financial read uses them: statements, QA, KPIs, directory, sectors, coverage, health and refresh selection read `compat_financial_reports` and the typed tables, and GICS comes from the `company_classification` view; company workbooks are built from them through the same reads. Only companies imported with the flag on have rows there. Check the tables with `python scripts/diagnostics/compare_financial_tables.py <db>` and the reads and workbooks with `python scripts/diagnostics/compare_financial_reads.py <copy of a data root>` (rebuilds its marts). Data update runs, worker jobs and per-company status use `data_update_runs`, `data_update_jobs` and `company_data_status` instead of `refresh_jobs.json`, `refresh_jobs` and `company_refresh_status`; the dev panel's "Reset jobs" and "Simulate" use them too | #723, #724, #725, #726 |
+No Python dev flag is declared. The last one, `CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES`
+(ADR 0012, #723-#727), was removed by the cutover (#728).
 
 ### Dev data actions
 
@@ -848,16 +847,16 @@ a separate maintenance phase with rollback.
 
 ### Rebuild CVM financial marts
 
-CVM financial statement rows remain in `financial_reports` as the audit source
-of truth. Rebuildable query marts provide smaller read models for company
+CVM financial statement rows remain in `financial_values` (read through the view
+`compat_financial_reports`) as the audit source of truth. Rebuildable query marts provide smaller read models for company
 directory, period-completeness, and KPI-account paths.
 After a successful rebuild, Companies list metadata, available-year lookups,
 Company Detail latest-period metadata, KPI account reads, sector metric rows,
 and historical indicator metrics read these marts by default. Fresh or unbuilt
 profiles keep the canonical raw-query path until mart metadata reports a
-successful rebuild. Depreciation/amortization extraction still reads
-`financial_reports` because it depends on statement-line text matching that is
-not yet represented in the KPI account mart.
+successful rebuild. Depreciation/amortization extraction still reads the raw rows
+because it depends on statement-line text matching that is not yet represented
+in the KPI account mart.
 
 For a full maintenance rebuild:
 
@@ -873,20 +872,15 @@ python scripts/data/rebuild_cvm_financial_marts.py --directory-only
 python scripts/data/rebuild_cvm_financial_marts.py --kpi-accounts-only
 ```
 
-The rebuild is idempotent, preserves `financial_reports`, and records freshness
+The rebuild is idempotent, preserves `financial_values`, and records freshness
 and source coverage in `financial_mart_builds`. The marts are maintenance/read
 models only; Excel export and audit checks should still validate values against
 the canonical financial rows until each read path is explicitly cut over.
 
-Since #586, startup drops `idx_fr_cd_cvm`, `idx_fr_period_label`,
-`idx_fr_cd_conta`, `idx_fr_cd_cvm_period_label` and
-`idx_fr_cd_conta_period_label` (`DROP INDEX IF EXISTS`). `EXPLAIN QUERY PLAN` of
-every `financial_reports` reader on a 436-company database used none of them,
-and 126 read results were identical with and without them. `financial_reports`
-keeps its unique key, `idx_fr_cd_cvm_stmt_year`, `idx_fr_cvm_year` and
-`idx_fr_year_period` (sector reads use it when the marts are not built).
-Dropping an index does not change data; the freed pages are reused by later
-writes, and the file only shrinks after a `VACUUM`, which startup does not run.
+Since #728 the cutover migration drops `financial_reports` and the other tables
+of the earlier schema with their indexes (#586 had already dropped five unused
+`financial_reports` indexes). The freed pages are reused by later writes; the
+file only shrinks after a `VACUUM`, which startup does not run.
 
 ### Compact Energy KPI database copy
 

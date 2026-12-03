@@ -1,21 +1,25 @@
-"""Upgrade of a legacy financial database (ADR 0012 upgrade path, #727).
+"""A legacy financial database: kept whole at start-up, then upgraded by the analyst (ADR 0012, #727, #728).
 
-Every database here is a file under tmp_path; never the analyst's data root.
+The legacy file is a database CVMAnalytics v0.31.0 wrote (schema version 2, ``V0_31_0_DATABASE``): CVM data
+only in the old tables, plus analyst work. Every database here is a file under tmp_path; never the
+analyst's data root.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from os import environ
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import text
 
-from src.companies.b3_classification import _ensure_tables as ensure_b3_tables
 from src.financials import legacy_upgrade
-from src.financials.financial_tables import NEW_TABLES_FLAG
 from src.financials.legacy_upgrade import (
     BACKUP_SETTING,
     LegacyUpgradeError,
@@ -24,77 +28,47 @@ from src.financials.legacy_upgrade import (
     is_legacy_database,
     legacy_backup_status,
 )
+from src.financials.database import init_db_tables
 from src.financials.migrations import LATEST_VERSION, migrate_schema, schema_version
 from src.platform.db import create_sqlite_engine
-from test_excel_mapping_upgrade import ADR_0012_DDL, TABLES as MAPPING_TABLES, _legacy as save_mappings
+from tests.financial_rows import load_v0_31_0_database
 
 NOW = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
-
-# Reference, market and analyst-work rows of a legacy database, one statement per table.
-LEGACY_ROWS = {
-    "gics_sub_industries": "INSERT INTO gics_sub_industries VALUES ('55105010', 'Renewable Electricity', '551050', "
-                           "'Independent Power', '5510', 'Utilities', '55', 'Utilities', 'utilities', '2023')",
-    "company_classification_curated": "INSERT INTO company_classification_curated (cd_cvm, sub_industry_code, "
-                                      "dataset_sha256, loaded_at) VALUES (1234, '55105010', 'sha', '2026-11-01')",
-    "company_classification_user": "INSERT INTO company_classification_user VALUES (5678, '55105010', NULL, "
-                                   "'2026-11-02')",
-    "company_b3_classification": "INSERT INTO company_b3_classification VALUES (1234, 'Utilidade Pública', "
-                                 "'Energia Elétrica', 'Energia Elétrica', 'raw', 'https://b3', '2026-11-01')",
-    "b3_classification_refresh_log": "INSERT INTO b3_classification_refresh_log VALUES ('a', 'b', 2, 1, 0, 1, NULL)",
-    "company_universe": "INSERT INTO company_universe VALUES (1234, 'MAPP3', 'MAPPING CO', 1.5e9, 1, 'yahoo', "
-                        "'2026-11-01', 'all', 'x', 'x')",
-    "market_history": "INSERT INTO market_history (cd_cvm, ticker, date, close) VALUES (1234, 'MAPP3', "
-                      "'2026-11-01', 10.25)",
-    "company_views": "INSERT INTO company_views VALUES (1234, 7, '2026-11-02')",
-    "coverage_universes": "INSERT INTO coverage_universes VALUES ('u1', 'Utilities', 'Long book', 'fundamental', "
-                          "NULL, 'active', '{\"wacc\": 0.11}', 'x', 'x')",
-    "universe_companies": "INSERT INTO universe_companies VALUES ('u1', 1234, 'core', NULL, 'analyst', 0.0, 'x')",
-    "coverage_checklists": "INSERT INTO coverage_checklists VALUES ('u1', 1234, 'model', 1, 'x', 'done')",
-    "coverage_decision_history": "INSERT INTO coverage_decision_history (universe_id, cd_cvm, event_type, "
-                                 "new_value, rationale, timestamp) VALUES ('u1', 1234, 'tier', 'core', 'why', 'x')",
-    "coverage_capacity_scenarios": "INSERT INTO coverage_capacity_scenarios VALUES ('s1', 'u1', 'Base', 40.0, "
-                                   "'{}', 1)",
-}
-COPIED = ("companies", *LEGACY_ROWS, *MAPPING_TABLES)
-# CVM data and run state: downloaded or produced again, so they stay in the backup only.
-OLD_DATA = (
-    "INSERT INTO financial_reports (\"CD_CVM\", \"STATEMENT_TYPE\", \"REPORT_YEAR\", \"PERIOD_LABEL\", "
-    "\"LINE_ID_BASE\", \"VL_CONTA\") VALUES (1234, 'DRE', 2024, '2024', '3.01', 100.0)",
-    "INSERT INTO qa_logs (\"CD_CVM\", \"ERROR_TYPE\") VALUES (1234, 'MISSING_OBSERVATION')",
-    "INSERT INTO company_refresh_status (cd_cvm, company_name, source_scope, updated_at, ignored, ignored_at, "
-    "ignored_reason) VALUES (9512, 'DELISTED CO', 'local', 'x', 1, '2026-10-01', 'Delisted')",
-    "INSERT INTO company_refresh_status (cd_cvm, company_name, source_scope, updated_at, last_status) "
-    "VALUES (1234, 'MAPPING CO', 'local', 'x', 'success')",
-    "INSERT INTO app_settings VALUES ('data_update_start_year', '2018', 'x')",
-    "INSERT INTO app_settings VALUES ('refresh_worker_status', '\"idle\"', 'x')",
+OLD_TABLES = ("financial_reports", "qa_logs", "financial_source_observations", "financial_value_lineage",
+              "refresh_jobs", "refresh_job_enqueue_counter", "company_refresh_status")
+# Reference, market and analyst work: copied into the new database with the same rows.
+COPIED = (
+    "companies", "gics_sub_industries", "company_classification_curated", "company_b3_classification",
+    "b3_classification_refresh_log", "company_universe", "market_history", "company_classification_user",
+    "company_views", "coverage_universes", "universe_companies", "coverage_checklists", "coverage_decision_history",
+    "coverage_capacity_scenarios", "excel_mapping_presets", "excel_mapping_entries", "excel_mapping_sources",
+    "excel_mapping_company_defaults", "excel_mapping_aliases",
 )
+# The start-up classification sync refreshes these from the shipped dataset, as v0.31.0 did at every start;
+# schema_migrations records migrations 3 and 4.
+REFRESHED_AT_START = ("companies", "company_classification_curated", "gics_sub_industries", "schema_migrations")
 
 
-def _make_legacy(path: Path) -> None:
-    """A database of the current app: statements in the old tables only, plus analyst work."""
-    engine = create_sqlite_engine(f"sqlite:///{path}")
-    migrate_schema(engine)
-    with engine.begin() as conn:
-        ensure_b3_tables(conn)
-        conn.execute(text("INSERT INTO companies (cd_cvm, company_name, updated_at) "
-                          "VALUES (1234, 'MAPPING CO', 'x'), (5678, 'OTHER CO', 'x')"))
-        for statement in (*LEGACY_ROWS.values(), *OLD_DATA):
-            conn.execute(text(statement))
-    save_mappings(engine)
-    engine.dispose()
+def _engine(path: Path):
+    return create_sqlite_engine(f"sqlite:///{path}")
 
 
-def _rows(path: Path, sql: str) -> list[tuple]:
-    engine = create_sqlite_engine(f"sqlite:///{path}")
+def _start(path: Path) -> None:
+    """What every start-up does to the database: migrations (``init_db_tables``)."""
+    engine = _engine(path)
     try:
-        with engine.connect() as conn:
-            return sorted((tuple(row) for row in conn.execute(text(sql))), key=repr)
+        init_db_tables(engine)
     finally:
         engine.dispose()
 
 
+def _rows(path: Path, sql: str) -> list[tuple]:
+    with closing(sqlite3.connect(path)) as conn:
+        return sorted((tuple(row) for row in conn.execute(sql)), key=repr)
+
+
 def _table(path: Path, table: str) -> list[tuple]:
-    return _rows(path, f"SELECT * FROM {table}")
+    return _rows(path, f'SELECT * FROM "{table}"')
 
 
 def _snapshot(path: Path) -> dict[str, list[tuple]]:
@@ -103,12 +77,16 @@ def _snapshot(path: Path) -> dict[str, list[tuple]]:
     return {table: _table(path, table) for table in tables}
 
 
+def _version(path: Path) -> int:
+    return _rows(path, "PRAGMA user_version")[0][0]
+
+
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _is_legacy(path: Path) -> bool:
-    engine = create_sqlite_engine(f"sqlite:///{path}")
+    engine = _engine(path)
     try:
         with engine.connect() as conn:
             return is_legacy_database(conn)
@@ -118,33 +96,60 @@ def _is_legacy(path: Path) -> bool:
 
 @pytest.fixture
 def legacy(tmp_path) -> Path:
-    path = tmp_path / "db" / "cvm_financials.db"
-    path.parent.mkdir()
-    _make_legacy(path)
+    """The v0.31.0 database after this app's start-up: migrations 3 and 4 applied, the cutover held back."""
+    path = load_v0_31_0_database(tmp_path / "db" / "cvm_financials.db")
+    _start(path)
     return path
 
 
-def test_a_legacy_database_has_financial_data_only_in_the_old_tables(legacy, tmp_path):
+def test_a_legacy_database_has_financial_data_only_in_the_old_tables(tmp_path):
+    v031 = load_v0_31_0_database(tmp_path / "v031.db")
     fresh = tmp_path / "fresh.db"
-    engine = create_sqlite_engine(f"sqlite:///{fresh}")
-    migrate_schema(engine)
-    engine.dispose()
+    _start(fresh)
 
-    assert _is_legacy(legacy)
-    assert not _is_legacy(fresh)  # nothing downloaded yet
-    assert not _is_legacy(tmp_path / "unrelated.db")  # no financial tables at all
+    assert _is_legacy(v031)
+    assert not _is_legacy(fresh)  # nothing downloaded yet, and no old tables at all
+    assert not _is_legacy(tmp_path / "unrelated.db")
 
-    # The new tables hold data (a dev-flag dual write): nothing to download again.
-    engine = create_sqlite_engine(f"sqlite:///{legacy}")
-    with engine.begin() as conn:
-        conn.execute(text("INSERT INTO accounts VALUES (1, 'DRE', '3.01', 'Receita', 'receita')"))
-        conn.execute(text("INSERT INTO data_update_runs (id, kind, state, requested_at) "
-                          "VALUES (1, 'company_import', 'success', 'x')"))
-        conn.execute(text("INSERT INTO financial_values (cd_cvm, basis, statement, fiscal_year, period, line_id, "
-                          "account_id, status, import_run_id) "
-                          "VALUES (1234, 'consolidated', 'DRE', 2024, 'FY', '3.01', 1, 'unavailable', 1)"))
-    engine.dispose()
-    assert not _is_legacy(legacy)
+    # The new tables hold data (a dev-flag dual write before #728): nothing to download again.
+    with closing(sqlite3.connect(v031)) as conn, conn:
+        conn.execute("INSERT INTO accounts VALUES (1, 'DRE', '3.01', 'Receita', 'receita')")
+        conn.execute("INSERT INTO data_update_runs (id, kind, state, requested_at) "
+                     "VALUES (1, 'company_import', 'succeeded', 'x')")
+        conn.execute("INSERT INTO financial_values (cd_cvm, basis, statement, fiscal_year, period, line_id, "
+                     "account_id, status, import_run_id) "
+                     "VALUES (1234, 'consolidated', 'DRE', 2024, 'FY', '3.01', 1, 'unavailable', 1)")
+    assert not _is_legacy(v031)
+
+
+def test_start_up_keeps_a_v0_31_0_database_whole_and_states_the_upgrade(tmp_path, monkeypatch):
+    """The packaged start-up path on a v0.31.0 data folder: the cutover migration (#728) is held back, so not
+    one row of the old file is lost; only the additive migrations 3 and 4 apply."""
+    from desktop import app
+    from src.platform.settings import build_settings
+    from src.platform.startup import collect_startup_report
+
+    data = tmp_path / "data"
+    path = load_v0_31_0_database(data / "db" / "cvm_financials.db")
+    before = _snapshot(path)
+    assert _version(path) == 2 and all(before[table] for table in ("financial_reports", "qa_logs", "refresh_jobs"))
+    monkeypatch.setattr(app.sys, "frozen", False, raising=False)
+
+    for _ in range(2):  # every later start-up too
+        with patch.dict(environ, {"USERPROFILE": str(tmp_path), "CVM_DATA_DIR": str(data)}, clear=True):
+            app._configure_bundled_data_paths()
+            app._ensure_db_initialized()
+            app._ensure_classification_synced()
+            report = collect_startup_report(build_settings(), require_database=True, warn_on_legacy_data=False)
+
+        after = _snapshot(path)
+        assert {table: after[table] for table in before if table not in REFRESHED_AT_START} == {
+            table: rows for table, rows in before.items() if table not in REFRESHED_AT_START}
+        assert len(after["companies"]) == len(before["companies"])
+        assert _version(path) == 4 < LATEST_VERSION
+        assert _is_legacy(path)
+        assert "legacy-financial-database" in {issue.code for issue in report.warnings}
+        assert "legacy financial database" in (data / "recovery.log").read_text(encoding="utf-8")
 
 
 def test_conversion_copies_analyst_work_verifies_counts_and_keeps_the_old_file_as_backup(legacy):
@@ -158,15 +163,23 @@ def test_conversion_copies_analyst_work_verifies_counts_and_keeps_the_old_file_a
     assert _snapshot(backup) == before  # the old database, whole, as the rollback backup
     for table in COPIED:
         assert _table(legacy, table) == before[table], table
+    overrides = _rows(legacy, "SELECT cd_cvm, target_id, fiscal_year, period, source_code, sign "
+                              "FROM excel_mapping_overrides")
+    assert overrides == [(1234, "DRE:3.01", 2024, "FY", "3.03", 1), (1234, "DRE:3.01", 2024, "Q3", "3.05", -1),
+                         (1234, "DRE:3.01", None, None, "3.01", 1), (5678, "BPA:1", 2025, "Q1", "1.01", 1)]
     assert result["copied"] == {
         **{table: len(before[table]) for table in COPIED},
+        "excel_mapping_overrides": 4,
         "app_settings": 1,  # refresh_worker_* keys are worker runtime state, not settings
         "ignored_companies": 1,
     }
-    assert result["left_in_backup"] == {"financial_reports": 1, "qa_logs": 1, "company_refresh_status": 2}
+    assert result["left_in_backup"] == {"financial_reports": 3, "qa_logs": 1, "financial_source_observations": 1,
+                                        "financial_value_lineage": 1, "company_refresh_status": 2,
+                                        "refresh_jobs": 1, "refresh_job_enqueue_counter": 1}
     assert result["converted_at"] == "2026-12-03T12:00:00+00:00"
 
-    assert _table(legacy, "financial_reports") == [] and _table(legacy, "qa_logs") == []
+    assert _version(legacy) == LATEST_VERSION and not _is_legacy(legacy)
+    assert not set(OLD_TABLES) & set(_snapshot(legacy))  # the new file is on the new schema only
     assert _rows(legacy, "SELECT cd_cvm, ignored, ignored_at, ignored_reason FROM company_data_status") == [
         (9512, 1, "2026-10-01", "Delisted")]
     settings = dict(_rows(legacy, "SELECT key, value FROM app_settings"))
@@ -175,30 +188,20 @@ def test_conversion_copies_analyst_work_verifies_counts_and_keeps_the_old_file_a
         "file": backup.name, "converted_at": result["converted_at"], "copied": result["copied"],
         "left_in_backup": result["left_in_backup"], "deleted_at": None}
     assert _rows(legacy, "PRAGMA foreign_key_check") == []
-    engine = create_sqlite_engine(f"sqlite:///{legacy}")
-    with engine.connect() as conn:
-        assert schema_version(conn) == LATEST_VERSION
-        assert not is_legacy_database(conn)
-    engine.dispose()
+    _start(legacy)  # the next start-up has nothing to do
+    assert _version(legacy) == LATEST_VERSION and _table(legacy, "excel_mapping_overrides")
 
 
-def test_with_the_cutover_mapping_tables_the_override_periods_are_split(legacy, monkeypatch):
-    def cutover(engine):  # what #728's migration will do to a new database
-        migrate_schema(engine)
-        with engine.begin() as conn:
-            for table in MAPPING_TABLES:
-                conn.execute(text(f"DROP TABLE {table}"))
-            for statement in ADR_0012_DDL:
-                conn.execute(text(statement))
-
-    overrides = _table(legacy, "excel_mapping_overrides")
-    monkeypatch.setattr(legacy_upgrade, "migrate_schema", cutover)
+def test_an_ignore_flag_set_while_the_legacy_file_was_open_is_kept(legacy):
+    with closing(sqlite3.connect(legacy)) as conn, conn:  # set_ignored writes company_data_status (#726)
+        conn.execute("INSERT INTO company_data_status (cd_cvm, ignored, ignored_at, ignored_reason, updated_at) "
+                     "VALUES (5678, 1, '2026-12-02', 'Not covered', '2026-12-02')")
 
     result = convert_legacy_database(legacy, now=NOW)
 
-    assert result["copied"]["excel_mapping_overrides"] == len(overrides) == 4
-    assert _rows(legacy, "SELECT cd_cvm, fiscal_year, period FROM excel_mapping_overrides") == [
-        (1234, 2024, "FY"), (1234, 2024, "Q3"), (1234, None, None), (5678, 2025, "Q1")]
+    assert result["copied"]["ignored_companies"] == 2
+    assert _rows(legacy, "SELECT cd_cvm, ignored_reason FROM company_data_status WHERE ignored = 1") == [
+        (5678, "Not covered"), (9512, "Delisted")]
 
 
 def _fail_copy(monkeypatch):
@@ -227,10 +230,17 @@ def _fail_swap(monkeypatch):
     return "the file is in use"
 
 
-@pytest.mark.parametrize("fail", [_fail_copy, _drop_a_table, _fail_swap])
+def _orphan_override(monkeypatch):
+    with closing(sqlite3.connect(monkeypatch.legacy_path)) as conn, conn:  # a company the new keys reject
+        conn.execute("UPDATE excel_mapping_overrides SET company_id = 9999 WHERE company_id = 5678")
+    return "excel_mapping_overrides"
+
+
+@pytest.mark.parametrize("fail", [_fail_copy, _drop_a_table, _fail_swap, _orphan_override])
 def test_a_forced_failure_leaves_the_old_file_intact(legacy, monkeypatch, fail):
-    before, sha = _snapshot(legacy), _sha(legacy)
+    monkeypatch.legacy_path = legacy
     message = fail(monkeypatch)
+    before, sha = _snapshot(legacy), _sha(legacy)
 
     with pytest.raises(LegacyUpgradeError, match=message) as raised:
         convert_legacy_database(legacy, now=NOW)
@@ -242,6 +252,8 @@ def test_a_forced_failure_leaves_the_old_file_intact(legacy, monkeypatch, fail):
     if fail is not _fail_swap:  # the swap first folds the old file's WAL in: same rows, new header
         assert _sha(legacy) == sha
     assert _is_legacy(legacy)
+    _start(legacy)  # and the next start-up still holds the cutover back
+    assert _version(legacy) == 4 and _snapshot(legacy) == before
 
 
 def _job(scope: str, state: str, finished: datetime) -> dict:
@@ -249,7 +261,7 @@ def _job(scope: str, state: str, finished: datetime) -> dict:
 
 
 def _status(path: Path, jobs: list[dict]) -> dict | None:
-    engine = create_sqlite_engine(f"sqlite:///{path}")
+    engine = _engine(path)
     try:
         with engine.connect() as conn:
             return legacy_backup_status(conn, path, jobs)
@@ -271,7 +283,7 @@ def test_the_backup_is_offered_for_deletion_only_after_a_full_data_update_succee
     succeeded = [_job("data_update", "success", later)]
     assert _status(legacy, succeeded)["deletable"] is True
 
-    engine = create_sqlite_engine(f"sqlite:///{legacy}")
+    engine = _engine(legacy)
     with pytest.raises(LegacyUpgradeError, match="until a full data update succeeds"):
         delete_legacy_backup(engine, legacy, [], now=later)
     assert backup.exists()
@@ -302,9 +314,8 @@ def test_a_data_update_never_writes_into_a_legacy_database(tmp_path, monkeypatch
     from src.refresh.service import HeadlessRefreshService
 
     settings = build_settings(project_root=tmp_path)
-    settings.paths.db_path.parent.mkdir(parents=True)
-    _make_legacy(settings.paths.db_path)
-    monkeypatch.setenv(NEW_TABLES_FLAG, "1")
+    load_v0_31_0_database(settings.paths.db_path)
+    _start(settings.paths.db_path)
     monkeypatch.setattr(CVMScraper, "run", lambda *_args, **_kwargs: pytest.fail("the scraper ran"))
     request = RefreshRequest(companies=("1234",), start_year=2024, end_year=2024,
                              policy=RefreshPolicy(skip_complete_company_years=False, enable_fast_lane=False,
@@ -316,23 +327,24 @@ def test_a_data_update_never_writes_into_a_legacy_database(tmp_path, monkeypatch
 
 @pytest.fixture
 def sandbox_bridge(tmp_path, monkeypatch):
-    """Bridge on a legacy database inside tmp_path, with the dev flag on."""
+    """Bridge on the v0.31.0 database after start-up, inside tmp_path."""
     import src.financials.read_service as read_service_module
     from desktop.bridge import CVMBridge
     from src.platform.settings import build_settings
 
     monkeypatch.delenv("CVMANALYTICS_USE_RELEASE_DATA", raising=False)
     monkeypatch.delenv("DATABASE_URL", raising=False)
-    monkeypatch.setenv(NEW_TABLES_FLAG, "1")
     settings = build_settings(project_root=tmp_path)
     assert Path(settings.paths.db_path).is_relative_to(tmp_path)
-    settings.paths.db_path.parent.mkdir(parents=True)
-    _make_legacy(settings.paths.db_path)
+    load_v0_31_0_database(settings.paths.db_path)
+    _start(settings.paths.db_path)
     real_service = read_service_module.CVMReadService
     # The upgrade drops the bridge's service; the next one must stay in the sandbox.
     monkeypatch.setattr(read_service_module, "CVMReadService", lambda: real_service(settings=settings))
     bridge = CVMBridge()
     bridge._service = real_service(settings=settings)
+    bridge._service._company_catalog = SimpleNamespace(  # offline: no CVM catalog download
+        lookup_company=lambda _cd: None, list_entries=lambda: (), search_companies=lambda **_kw: ())
     jobs: list[dict] = []
     manager = SimpleNamespace(get_refresh_status=lambda _params: {"items": []}, snapshot_jobs=lambda: jobs)
     bridge._refresh_manager = manager
@@ -340,11 +352,40 @@ def sandbox_bridge(tmp_path, monkeypatch):
     bridge._reset_bridge_runtime()
 
 
+def test_while_the_legacy_file_is_open_the_app_shows_the_empty_state_and_never_the_old_data(sandbox_bridge):
+    """What the app allows before the upgrade: reads of the new tables (empty), the upgrade action, Settings ->
+    Storage and diagnostics. Nothing errors, and no read shows the old file's financial data."""
+    bridge, settings, _jobs, _manager = sandbox_bridge
+    before = _snapshot(settings.paths.db_path)
+
+    state = bridge.get_local_database_state({})
+    companies = bridge.get_companies({})
+    statement = bridge.get_company_statement({"cd_cvm": 1234, "stmt": "DRE", "years": [2024]})
+    diagnostics = bridge.get_database_diagnostics({})
+
+    assert state["state"] == "empty" and state["upgrade"] == {"required": True, "backup": None}
+    assert {item["cd_cvm"] for item in companies["items"]} == {1234, 5678}  # the registry, without statements
+    assert [item["has_financial_data"] for item in companies["items"]] == [False, False]  # the old rows are not read
+    assert "error" not in statement and statement["table"]["rows"] == []
+    assert diagnostics["row_counts"]["financial_reports"] == 0  # the view over financial_values
+    for result in (bridge.get_refresh_status({}), bridge.get_storage_inventory({}),
+                   bridge.get_settings_health_summary({}), bridge.get_data_update_settings({})):
+        assert "error" not in result, result
+    assert bridge.set_company_ignored({"cd_cvm": 5678, "ignored": True, "reason": "Not covered"})["ok"]
+    # A rebuild would keep the ignore flags of both status tables.
+    assert {row["cd_cvm"] for row in bridge._read_ignored_companies(bridge._svc().engine)} == {5678, 9512}
+    # Overrides keep their old shape until the upgrade: the mapping workspace reports it, it does not crash.
+    workspace = bridge.get_excel_mapping_workspace({"cd_cvm": 5678})
+    assert workspace["ok"] is False and "cd_cvm" in workspace["error"]
+    after = _snapshot(settings.paths.db_path)
+    assert {table: after[table] for table in OLD_TABLES} == {table: before[table] for table in OLD_TABLES}
+
+
 def test_the_app_states_the_upgrade_and_waits_for_the_analyst(sandbox_bridge, monkeypatch):
     bridge, settings, jobs, manager = sandbox_bridge
     # The desktop refresh worker polls the file every 2 s through its own engine, also while the new file is
     # built; its pooled connection would block the swap (Windows cannot rename an open file).
-    worker = bridge._refresh_worker_engine = create_sqlite_engine(f"sqlite:///{settings.paths.db_path}")
+    worker = bridge._refresh_worker_engine = _engine(settings.paths.db_path)
     real_build = legacy_upgrade._build
 
     def build_while_the_worker_polls(*args, **kwargs):
@@ -364,7 +405,7 @@ def test_the_app_states_the_upgrade_and_waits_for_the_analyst(sandbox_bridge, mo
 
     assert upgraded["ok"], upgraded
     assert upgraded["copied"]["coverage_universes"] == 1
-    assert upgraded["left_in_backup"]["financial_reports"] == 1
+    assert upgraded["left_in_backup"]["financial_reports"] == 3
     bridge._refresh_manager = manager  # the upgrade drops the bridge's runtime, as a rebuild does
     backup = bridge.get_local_database_state({})["upgrade"]
     assert backup["required"] is False and backup["backup"]["exists"] is True
@@ -383,31 +424,22 @@ def test_the_app_states_the_upgrade_and_waits_for_the_analyst(sandbox_bridge, mo
     assert bridge.get_local_database_state({})["upgrade"] == {"required": False, "backup": None}
 
 
-def test_without_the_dev_flag_there_is_no_upgrade(sandbox_bridge, monkeypatch):
-    bridge, settings, _jobs, _manager = sandbox_bridge
-    monkeypatch.delenv(NEW_TABLES_FLAG)
-    before = _snapshot(settings.paths.db_path)
-
-    assert bridge.get_local_database_state({})["upgrade"] == {"required": False, "backup": None}
-    refused = bridge.upgrade_legacy_database({})
-
-    assert refused["ok"] is False and "not available" in refused["error"]
-    assert _snapshot(settings.paths.db_path) == before
-
-
-def test_startup_report_states_the_upgrade(tmp_path, monkeypatch):
+def test_a_new_install_and_an_upgraded_database_need_no_upgrade(tmp_path):
     from src.platform.settings import build_settings
     from src.platform.startup import collect_startup_report
 
-    monkeypatch.delenv("DATABASE_URL", raising=False)
     settings = build_settings(project_root=tmp_path)
     settings.paths.db_path.parent.mkdir(parents=True)
-    _make_legacy(settings.paths.db_path)
+    _start(settings.paths.db_path)  # an empty data folder: the first start-up creates the new schema
 
-    def codes():
-        report = collect_startup_report(settings, require_database=True, warn_on_legacy_data=False)
-        return {issue.code for issue in report.warnings}
+    report = collect_startup_report(settings, require_database=True, warn_on_legacy_data=False)
 
-    assert "legacy-financial-database" not in codes()  # the flow is behind the dev flag (#728 ships it)
-    monkeypatch.setenv(NEW_TABLES_FLAG, "1")
-    assert "legacy-financial-database" in codes()
+    assert "legacy-financial-database" not in {issue.code for issue in report.warnings}
+    assert _version(settings.paths.db_path) == LATEST_VERSION
+    assert not set(OLD_TABLES) & set(_snapshot(settings.paths.db_path))
+    engine = _engine(settings.paths.db_path)
+    with engine.connect() as conn:
+        assert legacy_upgrade.upgrade_state(engine, settings.paths.db_path, []) == {"required": False, "backup": None}
+        assert schema_version(conn) == LATEST_VERSION
+    engine.dispose()
+    migrate_schema(_engine(settings.paths.db_path))  # idempotent

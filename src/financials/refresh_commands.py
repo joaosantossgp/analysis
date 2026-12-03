@@ -116,7 +116,7 @@ class RefreshCommandsMixin:
         historical default window (2010..current). When provided, the
         caller can narrow the ingest to a specific period — the dispatch
         still flows through ``refresh_job_repository`` so that
-        ``company_refresh_status`` reflects the running job for polling.
+        ``compat_company_refresh_status`` reflects the running job for polling.
         """
         from src.platform.api_errors import NotFoundError
 

@@ -22,11 +22,10 @@ from src.refresh.jobs import (
     JOB_STATE_NO_DATA,
     JOB_STATE_SUCCESS,
     RefreshJobRecord,
-    RefreshJobRepository,
     open_job_repository,
 )
+from src.refresh.data_update_store import DataUpdateJobRepository
 from src.refresh.service import HeadlessRefreshService
-from src.financials.financial_tables import reports_table
 from src.financials.source_cache import AnnualSourceCache
 from src.platform.settings import AppSettings, get_settings
 
@@ -48,7 +47,7 @@ class _HeartbeatLoop:
     def __init__(
         self,
         *,
-        repository: RefreshJobRepository,
+        repository: DataUpdateJobRepository,
         job_id: str,
         interval_seconds: float,
         logger: logging.Logger,
@@ -90,7 +89,7 @@ class RefreshJobWorker:
         self,
         *,
         settings: AppSettings | None = None,
-        repository: RefreshJobRepository | None = None,
+        repository: DataUpdateJobRepository | None = None,
         refresh_service: HeadlessRefreshService | None = None,
         logger: logging.Logger | None = None,
         config: RefreshWorkerConfig | None = None,
@@ -388,9 +387,9 @@ class RefreshJobWorker:
         with self.engine.connect() as conn:
             total = conn.execute(
                 text(
-                    f"""
+                    """
                     SELECT COUNT(*) AS total
-                    FROM {reports_table()}
+                    FROM compat_financial_reports
                     WHERE "CD_CVM" = :cd_cvm
                       AND "REPORT_YEAR" BETWEEN :start_year AND :end_year
                     """

@@ -1,20 +1,18 @@
-"""One store for data update runs, jobs and per-company status, behind the dev flag (#726, ADR 0012).
+"""One store for data update runs, jobs and per-company status (#726, ADR 0012; the only one since #728).
 
-With ``CVMANALYTICS_DEV_NEW_FINANCIAL_TABLES=1`` in a source run (``new_tables_enabled()``):
-
-- the persistent worker queue is ``data_update_jobs`` (``DataUpdateJobRepository``, the second
-  implementation of ``RefreshJobRepository``); each single-company request is a ``company`` run with
-  one job, and its public job id is the run id;
+- the persistent worker queue is ``data_update_jobs`` (``DataUpdateJobRepository``); each single-company
+  request is a ``company`` run with one job, and its public job id is the run id;
 - batch runs of ``BatchRefreshJobManager`` persist to ``data_update_runs`` and ``data_update_run_log``
-  (``BatchRunStore``) instead of ``refresh_jobs.json``;
-- per-company results and ignore flags go to ``company_data_status``.
+  (``BatchRunStore``);
+- per-company results and ignore flags are in ``company_data_status``.
 
-Readers name ``refresh_status_table()`` and ``refresh_jobs_table()``: the migration-4 views present the
-new tables in the columns of ``company_refresh_status`` and ``refresh_jobs``. With the flag off nothing
-here is called and the current tables and file are used as before.
+Readers use the migration-4 views ``compat_company_refresh_status`` and ``compat_refresh_jobs``, which
+present these tables in the columns of the per-company status and job payloads.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from datetime import timedelta
 from pathlib import Path
@@ -23,7 +21,6 @@ from typing import Any
 from sqlalchemy import bindparam, create_engine, text
 from sqlalchemy.exc import IntegrityError
 
-from src.financials.financial_tables import new_tables_enabled
 from src.refresh.jobs import (
     JOB_STAGE_PLANNING,
     JOB_STAGE_QUEUED,
@@ -33,8 +30,8 @@ from src.refresh.jobs import (
     QUEUED_MESSAGE,
     STALE_FAILED_MESSAGE,
     STALE_REQUEUED_MESSAGE,
+    CompanyReadModelSnapshot,
     RefreshJobRecord,
-    RefreshJobRepository,
     utc_now,
     utc_now_iso,
 )
@@ -44,16 +41,6 @@ logger = logging.getLogger(__name__)
 
 BATCH_KINDS = ("data_update", "retry", "batch")
 _ACTIVE = ("queued", "running")
-
-
-def refresh_status_table() -> str:
-    """Source of every ``company_refresh_status`` read: the migration-4 view with the dev flag on."""
-    return "compat_company_refresh_status" if new_tables_enabled() else "company_refresh_status"
-
-
-def refresh_jobs_table() -> str:
-    """Source of every ``refresh_jobs`` read: the migration-4 view with the dev flag on."""
-    return "compat_refresh_jobs" if new_tables_enabled() else "refresh_jobs"
 
 
 # --- per-company durable status ---------------------------------------------------------------
@@ -79,7 +66,7 @@ _STATUS_UPSERT = """
         updated_at = excluded.updated_at
 """
 # Worker results keep the previous value when none is given; batch results only replace it on success
-# (the rules RefreshJobRepository and HeadlessRefreshService.sync_refresh_status apply today).
+# (the rules of the pre-#728 worker store and of HeadlessRefreshService.sync_refresh_status).
 _WORKER_RESULT = text(_STATUS_UPSERT.format(
     rows="COALESCE(excluded.last_rows_inserted, company_data_status.last_rows_inserted)",
     read_model="COALESCE(excluded.read_model_updated_at, company_data_status.read_model_updated_at)",
@@ -115,17 +102,26 @@ def set_ignored(conn, *, cd_cvm: int, ignored: bool, ignored_at: str | None, rea
 
 
 def read_ignored(conn) -> list[dict[str, Any]]:
-    return [dict(row) for row in conn.execute(text(
-        "SELECT cd_cvm, ignored_at, ignored_reason FROM company_data_status WHERE ignored = 1"
-    )).mappings()]
+    """Ignored companies; on a legacy file (not yet upgraded, #728) also those of its old status table."""
+    sql = "SELECT cd_cvm, ignored_at, ignored_reason FROM company_data_status WHERE ignored = 1"
+    if conn.exec_driver_sql("SELECT 1 FROM sqlite_master WHERE name = 'company_refresh_status'").first():
+        sql += (" UNION SELECT cd_cvm, ignored_at, ignored_reason FROM company_refresh_status WHERE ignored = 1 "
+                "AND cd_cvm NOT IN (SELECT cd_cvm FROM company_data_status WHERE ignored = 1)")
+    return [dict(row) for row in conn.execute(text(sql)).mappings()]
 
 
-# The upgrade (#727) copies the analyst's ignore flags from a legacy database attached as ``legacy``:
-# they are user decisions, not refresh results, so nothing else of company_refresh_status is copied.
+# The upgrade (#727) copies the analyst's ignore flags from a legacy database attached as ``legacy``: they
+# are user decisions, not refresh results, so nothing else of its status rows is copied. A legacy file opened
+# by this app also keeps flags set before the upgrade in company_data_status (migration 4): ignored in either
+# table is ignored, and company_data_status's own values win (it is copied last).
+_IGNORED_FROM_LEGACY = {
+    "company_refresh_status": "COALESCE(updated_at, ignored_at, :converted_at)",
+    "company_data_status": "updated_at",
+}
 IGNORED_FROM_LEGACY_SQL = """
     INSERT INTO company_data_status (cd_cvm, ignored, ignored_at, ignored_reason, updated_at)
-    SELECT cd_cvm, 1, ignored_at, ignored_reason, COALESCE(updated_at, ignored_at, :converted_at)
-    FROM legacy.company_refresh_status
+    SELECT cd_cvm, 1, ignored_at, ignored_reason, {updated_at}
+    FROM legacy.{table}
     WHERE ignored = 1
     ON CONFLICT(cd_cvm) DO UPDATE SET
         ignored = 1,
@@ -135,20 +131,32 @@ IGNORED_FROM_LEGACY_SQL = """
 
 
 def copy_ignored_from_legacy(conn, *, converted_at: str) -> int:
-    """Run ``IGNORED_FROM_LEGACY_SQL`` on a connection where the legacy database is attached as ``legacy``."""
-    return int(conn.execute(text(IGNORED_FROM_LEGACY_SQL), {"converted_at": converted_at}).rowcount or 0)
+    """Run ``IGNORED_FROM_LEGACY_SQL`` for each status table the attached ``legacy`` database has; returns the
+    number of distinct companies ignored there, which the upgrade checks against the copy."""
+    present = [table for table in _IGNORED_FROM_LEGACY if conn.exec_driver_sql(
+        "SELECT 1 FROM legacy.sqlite_master WHERE type = 'table' AND name = ?", (table,)).first()]
+    for table in present:
+        conn.execute(text(IGNORED_FROM_LEGACY_SQL.format(table=table, updated_at=_IGNORED_FROM_LEGACY[table])),
+                     {"converted_at": converted_at})
+    if not present:
+        return 0
+    return int(conn.exec_driver_sql("SELECT COUNT(*) FROM (" + " UNION ".join(
+        f"SELECT cd_cvm FROM legacy.{table} WHERE ignored = 1" for table in present) + ")").scalar())
 
 
 # --- worker queue ------------------------------------------------------------------------------
 
-class DataUpdateJobRepository(RefreshJobRepository):
-    """``RefreshJobRepository`` on ``data_update_jobs``: same methods, records and claim semantics.
+class DataUpdateJobRepository:
+    """The persistent per-company worker queue on ``data_update_jobs``: claims, leases, heartbeats, retries.
 
-    Reads go through ``compat_refresh_jobs`` (the ``refresh_jobs`` columns); a job's ``id`` is its run id.
-    Heartbeats and progress touch only the job row: the status view reads them from there.
+    Reads go through ``compat_refresh_jobs``; a job's ``id`` is its run id. Heartbeats and progress touch
+    only the job row: the status view reads them from there. Migration 4 creates the tables.
     """
 
     _JOBS = "compat_refresh_jobs"
+
+    def __init__(self, engine):
+        self.engine = engine
 
     def ensure_schema(self) -> None:
         """Migration 4 creates the tables (``init_db_tables``); nothing to create lazily."""
@@ -157,10 +165,6 @@ class DataUpdateJobRepository(RefreshJobRepository):
         with self.engine.connect() as conn:
             row = self._get_active_job_row(conn, cd_cvm=cd_cvm)
         return RefreshJobRecord.from_row(row) if row else None
-
-    def load_read_model_snapshot(self, *, cd_cvm: int):
-        with self.engine.connect() as conn:
-            return self._load_read_model_snapshot(conn, cd_cvm=cd_cvm)
 
     def enqueue_job(self, *, cd_cvm: int, company_name: str, source_scope: str, start_year: int,
                     end_year: int) -> RefreshJobRecord | None:
@@ -314,6 +318,137 @@ class DataUpdateJobRepository(RefreshJobRepository):
 
     # helpers
 
+    def load_read_model_snapshot(self, *, cd_cvm: int) -> CompanyReadModelSnapshot:
+        with self.engine.connect() as conn:
+            return self._load_read_model_snapshot(conn, cd_cvm=cd_cvm)
+
+    def _load_read_model_snapshot(
+        self,
+        conn,
+        *,
+        cd_cvm: int,
+    ) -> CompanyReadModelSnapshot:
+        readable_year_rows = conn.execute(
+            text(
+                """
+                SELECT DISTINCT "REPORT_YEAR" AS report_year
+                FROM compat_financial_reports
+                WHERE "CD_CVM" = :cd_cvm
+                  AND "PERIOD_LABEL" = CAST("REPORT_YEAR" AS TEXT)
+                ORDER BY "REPORT_YEAR" ASC
+                """
+            ),
+            {"cd_cvm": int(cd_cvm)},
+        ).mappings().all()
+        readable_years = tuple(
+            int(row["report_year"])
+            for row in readable_year_rows
+            if row.get("report_year") is not None
+        )
+        if not readable_years:
+            return CompanyReadModelSnapshot(
+                cd_cvm=int(cd_cvm),
+                readable_years=(),
+                readable_years_count=0,
+                latest_readable_year=None,
+                fingerprint="empty",
+            )
+
+        data_rows = conn.execute(
+            text(
+                """
+                SELECT
+                    "REPORT_YEAR" AS report_year,
+                    "STATEMENT_TYPE" AS statement_type,
+                    "PERIOD_LABEL" AS period_label,
+                    "LINE_ID_BASE" AS line_id_base,
+                    "CD_CONTA" AS cd_conta,
+                    "DS_CONTA" AS ds_conta,
+                    "STANDARD_NAME" AS standard_name,
+                    "QA_CONFLICT" AS qa_conflict,
+                    "VL_CONTA" AS vl_conta
+                FROM compat_financial_reports
+                WHERE "CD_CVM" = :cd_cvm
+                  AND "REPORT_YEAR" IN :report_years
+                ORDER BY
+                    "REPORT_YEAR" ASC,
+                    "STATEMENT_TYPE" ASC,
+                    "PERIOD_LABEL" ASC,
+                    "LINE_ID_BASE" ASC
+                """
+            ).bindparams(bindparam("report_years", expanding=True)),
+            {
+                "cd_cvm": int(cd_cvm),
+                "report_years": list(readable_years),
+            },
+        ).mappings().all()
+
+        hasher = hashlib.sha256()
+        hasher.update(f"cd_cvm:{int(cd_cvm)}".encode("utf-8"))
+        for report_year in readable_years:
+            hasher.update(f"|year:{int(report_year)}".encode("utf-8"))
+        for row in data_rows:
+            normalized_row = {
+                "report_year": int(row["report_year"]),
+                "statement_type": row.get("statement_type"),
+                "period_label": row.get("period_label"),
+                "line_id_base": row.get("line_id_base"),
+                "cd_conta": row.get("cd_conta"),
+                "ds_conta": row.get("ds_conta"),
+                "standard_name": row.get("standard_name"),
+                "qa_conflict": row.get("qa_conflict"),
+                "vl_conta": row.get("vl_conta"),
+            }
+            hasher.update(
+                json.dumps(
+                    normalized_row,
+                    ensure_ascii=True,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    default=str,
+                ).encode("utf-8")
+            )
+            hasher.update(b"\n")
+        return CompanyReadModelSnapshot(
+            cd_cvm=int(cd_cvm),
+            readable_years=readable_years,
+            readable_years_count=len(readable_years),
+            latest_readable_year=readable_years[-1],
+            fingerprint=hasher.hexdigest(),
+        )
+
+    def _resolve_read_model_updated_at(
+        self,
+        conn,
+        *,
+        cd_cvm: int,
+        existing_row: dict[str, Any] | None,
+    ) -> str | None:
+        existing_value = (
+            str(existing_row["read_model_updated_at"])
+            if existing_row is not None
+            and existing_row.get("read_model_updated_at") is not None
+            else None
+        )
+        if existing_value:
+            return existing_value
+
+        snapshot = self._load_read_model_snapshot(conn, cd_cvm=cd_cvm)
+        if snapshot.readable_years_count <= 0:
+            return None
+
+        company_updated_at = conn.execute(
+            text(
+                """
+                SELECT updated_at
+                FROM companies
+                WHERE cd_cvm = :cd_cvm
+                """
+            ),
+            {"cd_cvm": int(cd_cvm)},
+        ).scalar()
+        return str(company_updated_at) if company_updated_at is not None else None
+
     def _finish(self, conn, job: dict[str, Any], final_state: str, now_iso: str, *, last_error: str | None,
                 last_rows_inserted: int | None, read_model_updated_at: str | None) -> None:
         """Close the job's run and record the company's result."""
@@ -415,7 +550,7 @@ def _run_row(job: dict[str, Any]) -> dict[str, Any]:
 
 
 def _run_job(row: dict[str, Any], log_lines: list[str]) -> dict[str, Any]:
-    """The persisted job dict a ``data_update_runs`` row stands for (what ``refresh_jobs.json`` held)."""
+    """The persisted job dict a ``data_update_runs`` row stands for."""
     scope = row["kind"] if row["kind"] != "batch" else None
     return {
         "job_id": str(row["id"]),
@@ -478,7 +613,7 @@ def read_batch_runs(db_path: Path, *, limit: int) -> list[dict[str, Any]]:
 
 
 class BatchRunStore:
-    """Persistence of ``BatchRefreshJobManager`` jobs in ``data_update_runs`` (was ``refresh_jobs.json``).
+    """Persistence of ``BatchRefreshJobManager`` jobs in ``data_update_runs`` (before #726, a JSON file).
 
     The manager's in-memory jobs stay the live source; this keeps what the file kept. It owns its
     engine and closes its connections after each call, so a database reset can delete the file.
