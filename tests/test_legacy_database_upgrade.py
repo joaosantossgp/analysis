@@ -31,7 +31,7 @@ from src.financials.legacy_upgrade import (
 from src.financials.database import init_db_tables
 from src.financials.migrations import LATEST_VERSION, migrate_schema, schema_version
 from src.platform.db import create_sqlite_engine
-from tests.financial_rows import load_v0_31_0_database
+from tests.financial_rows import insert_financial_rows, load_v0_31_0_database
 
 NOW = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
 OLD_TABLES = ("financial_reports", "qa_logs", "financial_source_observations", "financial_value_lineage",
@@ -186,7 +186,7 @@ def test_conversion_copies_analyst_work_verifies_counts_and_keeps_the_old_file_a
     assert settings.keys() == {"data_update_start_year", BACKUP_SETTING}
     assert json.loads(settings[BACKUP_SETTING]) == {
         "file": backup.name, "converted_at": result["converted_at"], "copied": result["copied"],
-        "left_in_backup": result["left_in_backup"], "deleted_at": None}
+        "left_in_backup": result["left_in_backup"], "companies_with_statements": [1234], "deleted_at": None}
     assert _rows(legacy, "PRAGMA foreign_key_check") == []
     _start(legacy)  # the next start-up has nothing to do
     assert _version(legacy) == LATEST_VERSION and _table(legacy, "excel_mapping_overrides")
@@ -300,22 +300,30 @@ def _status(path: Path, jobs: list[dict]) -> dict | None:
         engine.dispose()
 
 
-def test_the_backup_is_offered_for_deletion_only_after_a_full_data_update_succeeds(legacy):
+def test_the_backup_is_offered_for_deletion_once_a_data_update_brought_back_every_company_it_holds(legacy):
+    """A ``partial`` run counts once the old file's companies have data again: in the packaged validation (#728)
+    one company without supported statements failed every full update, which kept the backup forever."""
     result = convert_legacy_database(legacy, now=NOW)
     backup, later = Path(result["backup_path"]), NOW + timedelta(hours=1)
 
     status = _status(legacy, [])
     assert status == {"path": str(backup), "exists": True, "bytes": backup.stat().st_size,
                       "converted_at": result["converted_at"], "deletable": False}
-    for jobs in ([_job("data_update", "partial", later)],  # some companies are only in the backup
-                 [_job("retry", "success", later)],
+    succeeded, partial = [_job("data_update", "success", later)], [_job("data_update", "partial", later)]
+    assert _status(legacy, succeeded)["deletable"] is False  # company 1234 has data only in the backup
+    engine = _engine(legacy)
+    with engine.begin() as conn:
+        insert_financial_rows(conn, [{"CD_CVM": 1234, "REPORT_YEAR": 2024, "CD_CONTA": "3.01", "VL_CONTA": 10.0}])
+    engine.dispose()
+    for jobs in ([_job("retry", "success", later)],
+                 [_job("data_update", "failed", later)],
                  [_job("data_update", "success", NOW - timedelta(days=1))]):  # before the conversion
         assert _status(legacy, jobs)["deletable"] is False, jobs
-    succeeded = [_job("data_update", "success", later)]
+    assert _status(legacy, partial)["deletable"] is True
     assert _status(legacy, succeeded)["deletable"] is True
 
     engine = _engine(legacy)
-    with pytest.raises(LegacyUpgradeError, match="until a full data update succeeds"):
+    with pytest.raises(LegacyUpgradeError, match="brings back every company"):
         delete_legacy_backup(engine, legacy, [], now=later)
     assert backup.exists()
 
@@ -473,9 +481,11 @@ def test_the_app_states_the_upgrade_and_waits_for_the_analyst(sandbox_bridge, mo
     assert bridge.upgrade_legacy_database({})["ok"] is False  # nothing left to upgrade
 
     refused = bridge.delete_legacy_database_backup({"confirm": "DELETE"})
-    assert refused["ok"] is False and "until a full data update succeeds" in refused["error"]
+    assert refused["ok"] is False and "brings back every company" in refused["error"]
 
-    jobs.append(_job("data_update", "success", datetime.now(timezone.utc) + timedelta(minutes=1)))
+    jobs.append(_job("data_update", "partial", datetime.now(timezone.utc) + timedelta(minutes=1)))
+    with bridge._svc().engine.begin() as conn:  # the data update brought company 1234 back
+        insert_financial_rows(conn, [{"CD_CVM": 1234, "REPORT_YEAR": 2024, "CD_CONTA": "3.01", "VL_CONTA": 10.0}])
     assert bridge.get_local_database_state({})["upgrade"]["backup"]["deletable"] is True
     assert bridge.delete_legacy_database_backup({})["ok"] is False  # the analyst's explicit confirmation
     deleted = bridge.delete_legacy_database_backup({"confirm": "DELETE"})

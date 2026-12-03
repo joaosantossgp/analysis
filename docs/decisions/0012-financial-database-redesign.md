@@ -763,7 +763,7 @@ is shared by both. The store keeps them apart:
   records the file, the conversion time, the counts and `deleted_at`. The backup
   is deletable once a `data_update` run finished `success` after the conversion;
   a partial run is not enough (its failed companies have data only in the
-  backup). Settings -> Storage shows it ("Old database backup"); deleting needs
+  backup). Changed by #728, see its packaged validation note. Settings -> Storage shows it ("Old database backup"); deleting needs
   the analyst's confirmation and `delete_legacy_database_backup({confirm:
   "DELETE"})`, which the bridge refuses before that success.
 - **Not handled.** A process killed between the two renames leaves no file at
@@ -880,9 +880,14 @@ is shared by both. The store keeps them apart:
     `source_files`. Petrobras revenue (DRE 3.01, 2024: 490,829,000) equals the
     old value; KPIs read; the Excel export (12 sheets, audit sheets included)
     opens. The new database size was not measured.
-  - Because the run ended `partial`, the backup stays not deletable: deletion
-    needs a `success` run, and one company without supported statements is
-    enough to prevent it. Owner decision whether such a failure should count.
+  - Because the run ended `partial`, the backup stayed not deletable: deletion
+    needed a `success` run, and one company without supported statements fails
+    every run. The owner decided (2026-12-03) that it should not block: the
+    marker records the companies with statements in the old file
+    (`companies_with_statements`), and the backup is deletable once a
+    `data_update` run finished `success` or `partial` after the conversion and
+    every one of them has `financial_values` again. A marker without that list
+    still needs `success`.
   - Not done: an installed v0.31.x updated in place by the in-app updater.
 
 ## Alternatives considered

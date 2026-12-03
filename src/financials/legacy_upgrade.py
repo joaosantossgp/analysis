@@ -112,10 +112,14 @@ def _build(legacy: Path, work: Path, *, converted_at: str, backup_name: str) -> 
                 left = {table: rows for table in _tables(conn, "legacy")
                         if table not in copied and table != "schema_migrations"
                         and (rows := _count(conn, f"legacy.{table}"))}
+                # The backup is deletable once these companies have data again (legacy_backup_status).
+                with_statements = [row[0] for row in conn.exec_driver_sql(
+                    'SELECT DISTINCT "CD_CVM" FROM legacy.financial_reports ORDER BY 1')]
                 conn.execute(text("INSERT INTO app_settings (key, value, updated_at) VALUES (:key, :value, :at)"), {
                     "key": BACKUP_SETTING, "at": converted_at, "value": json.dumps({
                         "file": backup_name, "converted_at": converted_at, "copied": copied,
-                        "left_in_backup": left, "deleted_at": None})})
+                        "left_in_backup": left, "companies_with_statements": with_statements,
+                        "deleted_at": None})})
     finally:
         engine.dispose()
     _single_file(work)
@@ -204,8 +208,10 @@ def upgrade_state(engine, db_path: Path, jobs: Iterable[dict[str, Any]]) -> dict
 def legacy_backup_status(conn, db_path: Path, jobs: Iterable[dict[str, Any]]) -> dict[str, Any] | None:
     """The kept backup of an upgrade, or None when there is none (never upgraded, or deleted).
 
-    ``jobs`` are the batch runs the local database state reads; the backup is deletable once a full
-    data update finished with success after the conversion.
+    ``jobs`` are the batch runs the local database state reads. The backup is deletable once a data update
+    finished after the conversion and every company with statements in the old file has data again: a
+    ``partial`` run counts then, since a company without supported statements fails every run and has
+    nothing in the backup either (found in the packaged validation, #728).
     """
     marker = _marker(conn)
     if marker is None or marker.get("deleted_at"):
@@ -213,18 +219,24 @@ def legacy_backup_status(conn, db_path: Path, jobs: Iterable[dict[str, Any]]) ->
     path = Path(db_path).with_name(marker["file"])
     exists = path.is_file()
     converted = _parse(marker["converted_at"])
-    succeeded = any(
-        job_scope(job) == "data_update" and job.get("state") == "success"
-        and (finished := _parse(job.get("finished_at"))) is not None and finished > converted
+    companies = marker.get("companies_with_statements")
+    finished_states = {"success"} if companies is None else {"success", "partial"}  # an older marker: success only
+    finished = any(
+        job_scope(job) == "data_update" and job.get("state") in finished_states
+        and (at := _parse(job.get("finished_at"))) is not None and at > converted
         for job in jobs
     )
+    missing = conn.execute(text(
+        "SELECT COUNT(*) FROM json_each(:ids) AS old "
+        "WHERE NOT EXISTS (SELECT 1 FROM financial_values AS v WHERE v.cd_cvm = old.value)"),
+        {"ids": json.dumps(companies or [])}).scalar() if finished else None
     return {"path": str(path), "exists": exists, "bytes": path.stat().st_size if exists else None,
-            "converted_at": marker["converted_at"], "deletable": exists and succeeded}
+            "converted_at": marker["converted_at"], "deletable": exists and finished and not missing}
 
 
 def delete_legacy_backup(engine, db_path: Path, jobs: Iterable[dict[str, Any]], *,
                          now: datetime | None = None) -> dict[str, str]:
-    """Delete the kept backup (the analyst's action); refused until a full data update succeeds."""
+    """Delete the kept backup (the analyst's action); refused until a data update brings its companies back."""
     with engine.connect() as conn:
         status = legacy_backup_status(conn, db_path, jobs)
     if status is None:
@@ -232,7 +244,8 @@ def delete_legacy_backup(engine, db_path: Path, jobs: Iterable[dict[str, Any]], 
     if not status["exists"]:
         raise LegacyUpgradeError(f"The backup file is missing: {status['path']}")
     if not status["deletable"]:
-        raise LegacyUpgradeError("The old database is kept until a full data update succeeds.")
+        raise LegacyUpgradeError("The old database is kept until a data update brings back every company "
+                                 "it holds.")
     Path(status["path"]).unlink()
     deleted_at = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(microsecond=0).isoformat()
     with engine.begin() as conn:

@@ -127,8 +127,8 @@ cutover migration, which would drop those tables. While it is open:
 (every migration, so the new schema only), verifies the row count of every
 copied table, and swaps the files; the old file stays beside it as
 `cvm_financials.legacy-<time>.db`. A failure leaves the old file as it was. The
-analyst then downloads the CVM data. Once a full data update succeeds,
-Settings -> Storage offers the backup for deletion
+analyst then downloads the CVM data. Once a data update has finished and every
+company with statements in the old file has data again, Settings -> Storage offers the backup for deletion
 (`delete_legacy_database_backup`, confirmed by the analyst).
 
 ## Data completeness

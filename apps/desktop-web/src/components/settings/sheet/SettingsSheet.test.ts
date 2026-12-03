@@ -161,11 +161,11 @@ describe("Old database backup (legacy upgrade)", () => {
     expect(renderBackup({ required: true, backup: null })).toContain("Upgrade database");
   });
 
-  it("keeps the backup until a full data update succeeds, then offers its deletion", () => {
+  it("keeps the backup until a data update brings its companies back, then offers its deletion", () => {
     const kept = renderBackup({ required: false, backup });
     expect(kept).toContain("cvm_financials.legacy-20261203T120000Z.db");
     expect(kept).toContain("5.00 GiB");
-    expect(kept).toContain("until a full data update succeeds");
+    expect(kept).toContain("until a data update brings back every company it holds");
     expect(kept).not.toContain("Delete backup");
     expect(renderBackup({ required: false, backup: { ...backup, deletable: true } })).toContain("Delete backup…");
   });
