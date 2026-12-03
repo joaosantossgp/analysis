@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import time
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -51,6 +52,16 @@ class LegacyUpgradeError(RuntimeError):
     """The upgrade or the backup deletion did not happen; the message says why."""
 
 
+class _FileInUse(RuntimeError):
+    """Another connection holds the old file; nothing moved, so the swap can be tried again."""
+
+
+# The shell reads the database every second, also during the upgrade, so a read can reopen the file right after
+# ``release``: the swap is tried again until the file is free (found in the packaged app, #728).
+SWAP_ATTEMPTS = 20
+SWAP_WAIT_SECONDS = 0.25
+
+
 def convert_legacy_database(db_path: Path, *, now: datetime | None = None,
                             release: Callable[[], None] = lambda: None) -> dict[str, Any]:
     """Convert the legacy database at ``db_path``; the old file becomes the backup beside it.
@@ -68,8 +79,15 @@ def convert_legacy_database(db_path: Path, *, now: datetime | None = None,
         if backup.exists():
             raise FileExistsError(f"{backup.name} already exists")
         result = _build(db_path, work, converted_at=now.isoformat(), backup_name=backup.name)
-        release()
-        _swap(db_path, work, backup)
+        for attempt in range(SWAP_ATTEMPTS):
+            release()
+            try:
+                _swap(db_path, work, backup)
+                break
+            except _FileInUse:
+                if attempt == SWAP_ATTEMPTS - 1:
+                    raise
+                time.sleep(SWAP_WAIT_SECONDS)
     except Exception as exc:
         for leftover in (work, *(work.with_name(work.name + suffix) for suffix in ("-wal", "-shm", "-journal"))):
             leftover.unlink(missing_ok=True)
@@ -147,7 +165,11 @@ def _copy_table(conn, table: str) -> None:
 def _swap(legacy: Path, work: Path, backup: Path) -> None:
     """The old file becomes the backup and the new one takes its place; undone if the second rename fails."""
     _single_file(legacy)  # fails while another connection holds the file, before anything moved
-    os.replace(legacy, backup)
+    try:
+        os.replace(legacy, backup)
+    except PermissionError as exc:  # Windows: a read opened the file after the check; nothing moved
+        raise _FileInUse(f"{legacy.name} is still in use (another CVMAnalytics window or tool); "
+                         "close it and retry") from exc
     try:
         os.replace(work, legacy)
     except Exception as exc:
@@ -163,12 +185,12 @@ def _single_file(path: Path) -> None:
     """Fold the WAL into the file (rows unchanged), so a rename moves the whole database."""
     in_use = f"{path.name} is still in use (another CVMAnalytics window or tool); close it and retry"
     try:
-        with closing(sqlite3.connect(str(path), timeout=5)) as conn:
+        with closing(sqlite3.connect(str(path), timeout=1)) as conn:
             mode = conn.execute("PRAGMA journal_mode = DELETE").fetchone()[0]
     except sqlite3.OperationalError as exc:  # "database is locked": another connection holds it
-        raise RuntimeError(in_use) from exc
+        raise _FileInUse(in_use) from exc
     if mode != "delete" or any(Path(f"{path}{suffix}").exists() for suffix in ("-wal", "-shm")):
-        raise RuntimeError(in_use)
+        raise _FileInUse(in_use)
 
 
 def upgrade_state(engine, db_path: Path, jobs: Iterable[dict[str, Any]]) -> dict[str, Any]:

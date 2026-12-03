@@ -256,6 +256,37 @@ def test_a_forced_failure_leaves_the_old_file_intact(legacy, monkeypatch, fail):
     assert _version(legacy) == 4 and _snapshot(legacy) == before
 
 
+def test_the_swap_waits_for_a_read_still_in_flight(legacy, monkeypatch):
+    """Found in the packaged app (#728): the shell reads the database every second, also during the upgrade, so
+    a read can reopen the file right after ``release``. The swap is tried again until the file is free."""
+    monkeypatch.setattr(legacy_upgrade, "SWAP_WAIT_SECONDS", 0)
+    held = sqlite3.connect(legacy)
+    held.execute("SELECT COUNT(*) FROM companies").fetchone()
+    releases: list[int] = []
+
+    def release():
+        releases.append(1)
+        if len(releases) == 3:
+            held.close()
+
+    result = convert_legacy_database(legacy, now=NOW, release=release)
+
+    assert len(releases) == 3
+    assert Path(result["backup_path"]).is_file() and not _is_legacy(legacy)
+
+
+def test_a_file_that_stays_in_use_leaves_the_old_file_intact(legacy, monkeypatch):
+    monkeypatch.setattr(legacy_upgrade, "SWAP_WAIT_SECONDS", 0)
+    before = _snapshot(legacy)
+    with closing(sqlite3.connect(legacy)) as held:
+        held.execute("SELECT COUNT(*) FROM companies").fetchone()
+        with pytest.raises(LegacyUpgradeError, match="still in use"):
+            convert_legacy_database(legacy, now=NOW)
+
+    assert {path.name for path in legacy.parent.iterdir()} <= {legacy.name, f"{legacy.name}-wal", f"{legacy.name}-shm"}
+    assert _snapshot(legacy) == before and _is_legacy(legacy)
+
+
 def _job(scope: str, state: str, finished: datetime) -> dict:
     return {"scope": scope, "state": state, "finished_at": finished.isoformat()}
 
@@ -379,6 +410,35 @@ def test_while_the_legacy_file_is_open_the_app_shows_the_empty_state_and_never_t
     assert workspace["ok"] is False and "cd_cvm" in workspace["error"]
     after = _snapshot(settings.paths.db_path)
     assert {table: after[table] for table in OLD_TABLES} == {table: before[table] for table in OLD_TABLES}
+
+
+def test_the_upgrade_frees_every_connection_the_app_holds(sandbox_bridge, monkeypatch):
+    """Found in the packaged app (#728): start-up's identity backfill leaves the process-wide engine with a
+    pooled connection, and a connection dropped in a reference cycle stays open until collected. Either one
+    kept the file open, so every upgrade failed with "still in use"."""
+    import gc
+
+    from src.platform import db as platform_db
+
+    bridge, settings, _jobs, _manager = sandbox_bridge
+    monkeypatch.setattr(platform_db, "get_settings", lambda: settings)
+    platform_db.get_engine.cache_clear()
+    with platform_db.get_engine().connect() as conn:
+        conn.exec_driver_sql("SELECT COUNT(*) FROM companies").scalar()
+    gc.disable()
+    try:
+        abandoned = _engine(settings.paths.db_path).connect()
+        abandoned.exec_driver_sql("SELECT 1").scalar()
+        cycle: list = [abandoned]
+        cycle.append(cycle)
+        del abandoned, cycle
+
+        upgraded = bridge.upgrade_legacy_database({})
+    finally:
+        gc.enable()
+        platform_db.get_engine.cache_clear()
+
+    assert upgraded["ok"], upgraded
 
 
 def test_the_app_states_the_upgrade_and_waits_for_the_analyst(sandbox_bridge, monkeypatch):

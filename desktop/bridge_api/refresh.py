@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import dataclasses
+import gc
 import json
 import logging
 import math
@@ -821,13 +822,22 @@ class RefreshBridgeMixin:
                 removed.append(str(path))
 
     def _reset_bridge_runtime(self) -> None:
-        # The refresh worker keeps the engine of the service it started with; closing it too frees the file.
-        for engine in (getattr(self._service, "engine", None), getattr(self, "_refresh_worker_engine", None)):
+        from src.platform.db import get_engine  # noqa: PLC0415
+
+        # Every engine that keeps the file open: the service's, the refresh worker's (the service it started
+        # with), the batch run store's and the process-wide one (identity resolver). Windows cannot rename an
+        # open file, so the legacy upgrade's swap and a rebuild need them all closed.
+        run_store = getattr(getattr(self, "_refresh_manager", None), "_run_store", None)
+        cached = get_engine() if get_engine.cache_info().currsize else None
+        get_engine.cache_clear()
+        for engine in (getattr(self._service, "engine", None), getattr(self, "_refresh_worker_engine", None),
+                       getattr(run_store, "engine", None), cached):
             try:
                 if engine is not None:
                     engine.dispose()
             except Exception:
                 pass
+        gc.collect()  # a connection dropped in a reference cycle stays open until collected
         self._service = None
         self._refresh_manager = None
         self._onboarding_service = None
