@@ -61,10 +61,12 @@ Keep detail in the owning contract or dated evidence. Last updated: 2026-12-03.
   `refresh_jobs.json` are gone (migration 5), the Excel mapping tables take
   their ADR 0012 shape, and the upgrade flow is always on. A database of v0.31.x
   or earlier that holds statements is kept whole at start-up (version 4, cutover
-  held back) and waits for the analyst's upgrade. Pending, owned by the owner:
-  the packaged validation (a full first data update in the packaged app, and a
-  packaged upgrade from v0.31.x), which ADR 0012 requires before it is
-  implemented. A legacy file opened by this version reads as schema version 4,
+  held back) and waits for the analyst's upgrade. Packaged validation
+  (2026-12-03, ADR 0012 #728 note): a copy of the owner's database upgraded, and
+  the first full data update ran 657 companies in 14.5 minutes (`partial`, one
+  company without supported statements, which keeps the backup not deletable).
+  Still open: an installed v0.31.x updated in place by the in-app updater. A
+  legacy file opened by this version reads as schema version 4,
   so v0.31.0 refuses it until `PRAGMA user_version = 2` (ADR 0012 #728 note).
 - The [maintenance audit](research/2026-11-16-documentation-architecture-governance-audit.md)
   records the first round (#509-#511). Later CI/refactoring recommendations remain proposals.
@@ -87,7 +89,7 @@ Keep detail in the owning contract or dated evidence. Last updated: 2026-12-03.
   - #578: the run ETA uses the whole company phase (20 min shown vs 19 min measured).
   - #579: Home keeps the hero until the first full data update ends.
   - #580: a start that cannot reach CVM is a Failed data update on every surface.
-  A full first run to completion has not been done in the packaged app.
+  A full first run completed in a packaged build on 2026-12-03 (14.5 minutes, ADR 0012 #728 note).
 - First data update cost (goal #574, #582-#587): QA log scope index, QA events stored as
   source observation ids, DMPL/DVA no longer read, batched evidence inserts, and five unused
   `financial_reports` indexes dropped. A full fresh first run (655 active companies,

@@ -3,11 +3,10 @@
 Status: Accepted (2026-12-02). The owner approved the direction and told the
 agent to proceed to implementation in chat on 2026-12-02 (goal #717).
 Implemented in code by #720-#728 (2026-12-03; the cutover is #728, see
-[Implementation notes](#implementation-notes)), **but not yet validated in the
-packaged app**: a full first data update in the packaged app and a packaged
-upgrade from the current release (v0.31.x) are pending and owned by the owner.
-Until both pass, the [validation required before the cutover](#validation-required-before-the-cutover)
-is not complete. Not done by these slices: the `companies` reshape and the
+[Implementation notes](#implementation-notes)). Validated in a packaged build
+on 2026-12-03 (see the #728 note): the upgrade of a copy of the owner's database
+and a full first data update. Still open, owned by the owner: an installed
+v0.31.x updated in place by the in-app updater. Not done by these slices: the `companies` reshape and the
 market table renames of the target schema, dropping `companies.coverage_rank`,
 and the removal of the withdrawn entity-registry code (see "Removed"). It complements
 [ADR 0007](0007-local-analytical-storage.md) and
@@ -857,9 +856,34 @@ is shared by both. The store keeps them apart:
   `financial_reports`, QA rows with embedded legacy sources, the old observation
   table). Tests that seeded the old tables seed the new ones
   (`tests/financial_rows.py`).
-- **Not validated:** a full first data update in the packaged app, and a
-  packaged upgrade from v0.31.x on a real analyst database (owner). Validated
-  with fixtures only.
+- **Packaged validation (2026-12-03, agent).** A packaged build of the #728 branch
+  (test version 0.99.0) ran on a copy of the owner's database (5.4 GB, schema
+  version 0, last written before v0.31.0) in an isolated data folder
+  (`CVMANALYTICS_DATA_DIR`), with a copy of the downloaded CVM ZIPs.
+  - Start-up kept the file whole at version 4 and showed "UPGRADE NEEDED".
+  - The first upgrade attempts failed with "still in use", the old file intact:
+    the bridge reset left the process-wide engine (identity resolver), the batch
+    run store's engine and connections dropped in reference cycles open, and the
+    shell's once-a-second reads reopened the file between the release and the
+    swap. Fixed: the reset disposes them all and collects, and the swap is tried
+    again (20 x 0.25 s) while the file is in use, before anything moved
+    (`tests/test_legacy_database_upgrade.py`). The rebuilt package upgraded it:
+    436 companies, 163 GICS sub-industries and 655 curated classifications
+    copied; the old CVM data (2,369,579 `financial_reports` rows) left in the
+    backup, which is the old file renamed, not a copy.
+  - The full first data update ("Download CVM data") ran 657 companies in
+    14.5 minutes and ended `partial`: one failure (CVM 24228, "No supported
+    statements found after processing"); 49 companies had no rows in the
+    selected years, as in the old database. It wrote 2,370,234
+    `financial_values` (old database: 2,369,579 rows) for the same 436
+    companies, 2,194,183 `source_observations`, 88,909 `qa_events` and 49
+    `source_files`. Petrobras revenue (DRE 3.01, 2024: 490,829,000) equals the
+    old value; KPIs read; the Excel export (12 sheets, audit sheets included)
+    opens. The new database size was not measured.
+  - Because the run ended `partial`, the backup stays not deletable: deletion
+    needs a `success` run, and one company without supported statements is
+    enough to prevent it. Owner decision whether such a failure should count.
+  - Not done: an installed v0.31.x updated in place by the in-app updater.
 
 ## Alternatives considered
 
