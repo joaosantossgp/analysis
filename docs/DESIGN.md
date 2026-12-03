@@ -45,6 +45,12 @@ semantics where the existing UI uses it.
   practical WCAG AA contrast and reduced-motion preferences.
 - Bundle fonts locally. Do not copy proprietary terminal branding or visual
   identity; use general principles of information density and clarity.
+- A full-screen empty state may carry one Hairline line figure, as Home does
+  ([`BoardFigure`](../apps/desktop-web/src/components/home/BoardFigure.tsx)).
+  Draw it with the `hairline-create` skill on the vendored kernel
+  ([`lib/hairline`](../apps/desktop-web/src/lib/hairline/README.md)), color it
+  with app tokens (`action-primary` as the one highlight), and keep it
+  decorative: no data, no words, and nothing that depends on it.
 
 ## Workspace patterns
 

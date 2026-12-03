@@ -1,11 +1,12 @@
 import { useState, useEffect, useRef } from "react";
-import { Link } from "react-router-dom";
 
 import { whenBridgeReady } from "@/lib/bridge/adapter";
 import { StateBanner } from "@/components/feedback/StateBanner";
 import { useWorkspaceStatus } from "@/lib/api/updateBase";
 import { useLocalDatabaseState } from "@/lib/api/localDatabase";
 import { EmptyDatabaseHero } from "@/components/home/EmptyDatabaseHero";
+import { HomeEmptyState } from "@/components/home/HomeEmptyState";
+import { HomeHeader } from "@/components/home/HomeHeader";
 import { showsHomeHero } from "@/lib/localDatabase/runStatus";
 import { LocalDatabaseNotice } from "@/components/home/LocalDatabaseNotice";
 
@@ -189,16 +190,32 @@ export function parseCardConfigs(saved: string | null): Record<string, any> {
   }
 }
 
+/** Rows the grid lays out: up to the last widget, plus spare rows to drop onto while editing. */
+export function gridRowCount(items: LayoutItem[], isEditMode: boolean): number {
+  const lastRow = items.reduce((max, c) => Math.max(max, c.y + (c.isMinimized ? 1 : c.h)), 0);
+  return isEditMode ? Math.max(12, lastRow + 4) : lastRow;
+}
+
 export const RECOMMENDED_LAYOUT: LayoutItem[] = [
   { id: "watchlist", x: 0, y: 0, w: 2, h: 2, isMinimized: false, isCompact: false },
   { id: "market-price", x: 2, y: 0, w: 1, h: 2, isMinimized: false, isCompact: false },
 ];
 
 
+/** A saved Home value, read for the first render so a saved layout never mounts the empty state. */
+function readSaved(key: string): string | null {
+  try {
+    return globalThis.localStorage?.getItem(key) ?? null;
+  } catch (e) {
+    console.error("Failed to load workspace layout", e);
+    return null;
+  }
+}
+
 export function HomePage() {
   const [bridgeReady, setBridgeReady] = useState(false);
-  const [activeCards, setActiveCards] = useState<LayoutItem[]>([]);
-  const [cardConfigs, setCardConfigs] = useState<Record<string, any>>({});
+  const [activeCards, setActiveCards] = useState<LayoutItem[]>(() => parseLayoutItems(readSaved(STORAGE_IDS_KEY)));
+  const [cardConfigs, setCardConfigs] = useState<Record<string, any>>(() => parseCardConfigs(readSaved(STORAGE_CONFIG_KEY)));
   const [isConfigOpen, setIsConfigOpen] = useState(false);
   const [isEditMode, setIsEditMode] = useState(false);
   const [focusedCardId, setFocusedCardId] = useState<string | null>(null);
@@ -238,22 +255,12 @@ export function HomePage() {
     }
   };
 
-  // 1. Initialize and load configuration from localStorage safely
+  // 1. Wait for the bridge; the saved layout and configuration are already in state
   useEffect(() => {
     let cancelled = false;
     whenBridgeReady().then(() => {
       if (!cancelled) setBridgeReady(true);
     });
-
-    try {
-      const savedItems = localStorage.getItem(STORAGE_IDS_KEY);
-      setActiveCards(parseLayoutItems(savedItems));
-
-      const savedConfigs = localStorage.getItem(STORAGE_CONFIG_KEY);
-      setCardConfigs(parseCardConfigs(savedConfigs));
-    } catch (e) {
-      console.error("Failed to load workspace layout", e);
-    }
 
     return () => {
       cancelled = true;
@@ -557,79 +564,38 @@ export function HomePage() {
   };
 
   const activeCardIds = activeCards.map((c) => c.id);
-  const maxCardY = activeCards.reduce(
-    (max, c) => Math.max(max, c.y + (c.isMinimized ? 1 : c.h)),
-    0
-  );
-  const numGridRows = Math.max(12, maxCardY + 4);
+  const hasWidgets = activeCards.length > 0;
+  const numGridRows = gridRowCount(activeCards, isEditMode);
+  const completeness = health && !databaseEmpty ? `${health.pct.toFixed(1)}%` : "—";
+  const gaps = health && !databaseEmpty ? String(health.missing_cells) : "—";
+  // With no widgets, the download hero leads on an empty database; otherwise the empty state fills the screen.
+  const showEmptyState = !hasWidgets && !databaseEmpty;
+  const openWidgets = () => setIsConfigOpen(true);
+  const loadRecommended = () => setActiveCards(resolveLayout(RECOMMENDED_LAYOUT));
 
   return (
-    <section className="space-y-4 p-4 md:p-6 min-h-full">
+    <section className="flex min-h-full flex-col gap-4">
       {browserReason ? (
         <StateBanner variant="browser-only" message={browserReason} />
       ) : null}
 
-      {/* Top Controls Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-900 pb-3 font-mono">
-        <div>
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-zinc-100 flex items-center gap-2">
-            Analyst Workspace
-            {isEditMode && (
-              <span className="animate-pulse rounded bg-orange-500/10 px-1.5 py-0.5 text-3xs font-bold text-orange-400 border border-orange-500/20">
-                EDIT MODE
-              </span>
-            )}
-          </h2>
-          <p className="text-3xs text-zinc-500 mt-0.5">
-            {isEditMode
-              ? "Hold mouse click on card headers to drag-move cards freely · Drag borders to resize"
-              : "Lock status: widgets locked. Click Edit Layout to customize"}
-          </p>
-        </div>
-
-        {/* Status Dashboard Summary: the shell indicator owns database and job state. */}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-3xs text-zinc-400 font-mono bg-zinc-950/30 border border-zinc-900 rounded-md px-3 py-1.5">
-          <Link to="/settings/cvm_financials" className="flex items-center gap-1 hover:text-zinc-200 transition-colors">
-            <span className="text-zinc-500">COMPLETENESS:</span><span className="text-zinc-200 font-bold">{health && !databaseEmpty ? `${health.pct.toFixed(1)}%` : "—"}</span>
-          </Link>
-          <div className="h-3 w-px bg-zinc-900" />
-          <Link to="/empresas/coverage/prioritization" className="flex items-center gap-1 hover:text-zinc-200 transition-colors">
-            <span className="text-zinc-500">GAPS:</span><span className="text-zinc-200 font-bold">{health && !databaseEmpty ? health.missing_cells : "—"}</span>
-          </Link>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setIsEditMode(!isEditMode)}
-            className={`inline-flex items-center rounded-md border px-3 py-1.5 text-xs font-semibold transition-all ${
-              isEditMode
-                ? "border-orange-500 bg-orange-500/10 text-orange-400"
-                : "border-zinc-800 bg-zinc-955 text-zinc-400 hover:border-zinc-700 hover:text-zinc-300"
-            }`}
-          >
-            {isEditMode ? "Lock Layout" : "Edit Layout"}
-          </button>
-          <button
-            onClick={() => setIsConfigOpen(true)}
-            className="inline-flex items-center rounded-md border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-400 hover:border-zinc-700 hover:text-zinc-300 transition-all"
-          >
-            Widgets
-          </button>
-          <button
-            onClick={() => setShowClearConfirm(true)}
-            className="inline-flex items-center rounded-md border border-zinc-850 bg-zinc-955 px-3 py-1.5 text-xs text-zinc-650 hover:border-zinc-800 hover:text-zinc-400 transition-all"
-            title="Reset workspace"
-          >
-            Clear Workspace
-          </button>
-        </div>
-      </div>
+      {showEmptyState ? null : (
+        <HomeHeader
+          completeness={completeness}
+          gaps={gaps}
+          hasWidgets={hasWidgets}
+          isEditMode={isEditMode}
+          onAddWidget={openWidgets}
+          onToggleEdit={() => setIsEditMode(!isEditMode)}
+          onReset={() => setShowClearConfirm(true)}
+        />
+      )}
 
       <LocalDatabaseNotice />
 
       {databaseEmpty ? (
         <EmptyDatabaseHero
-          onLoadRecommended={() => setActiveCards(resolveLayout(RECOMMENDED_LAYOUT))}
+          onLoadRecommended={loadRecommended}
           onChooseWidgets={() => {
             setIsConfigOpen(true);
             setIsEditMode(true);
@@ -637,91 +603,17 @@ export function HomePage() {
         />
       ) : null}
 
+      {showEmptyState ? (
+        <HomeEmptyState
+          completeness={completeness}
+          gaps={gaps}
+          onAddWidget={openWidgets}
+          onLoadRecommended={loadRecommended}
+        />
+      ) : null}
+
       {/* Main Grid Area */}
-      {activeCards.length === 0 && databaseEmpty ? null : activeCards.length === 0 ? (
-        <div className="border border-zinc-850 rounded-lg p-6 bg-zinc-900/10 max-w-2xl mx-auto mt-10 font-mono space-y-6">
-          <div className="text-center space-y-2">
-            <span className="text-orange-500 text-3xl block" aria-hidden="true">⛭</span>
-            <h4 className="text-sm font-semibold uppercase tracking-wider text-zinc-100">
-              Start with a company
-            </h4>
-            <p className="text-2xs text-zinc-400 max-w-md mx-auto leading-relaxed">
-              Open Companies to explore local financial statements and history, or customize this optional workspace.
-            </p>
-          </div>
-
-          <div className="text-center">
-            <Link to="/empresas" className="inline-flex rounded bg-action-primary px-4 py-2 text-xs font-semibold text-surface-0 hover:bg-action-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-500">Open Companies</Link>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-b border-zinc-850/60 py-6">
-            <div className="border-r border-zinc-850/60 pr-4 flex flex-col justify-between space-y-4">
-              <div>
-                <h5 className="text-xs font-bold text-zinc-200 uppercase tracking-wide flex items-center gap-1.5">
-                  <span className="text-orange-500">◆</span> Recommended Analysis Layout
-                </h5>
-                <p className="text-3xs text-zinc-500 mt-1 leading-normal">
-                  Add two widgets for company analysis. Your saved layouts change only when you choose this action:
-                </p>
-                <ul className="text-3xs text-zinc-400 mt-2 list-disc list-inside space-y-1">
-                  <li><strong className="text-zinc-200">Watchlist & KPIs</strong>: Visual indicator charts of EBIT margins and historical prices.</li>
-                  <li><strong className="text-zinc-200">Performance Sparkline</strong>: Standalone price trend tracking for selected tickers.</li>
-                </ul>
-              </div>
-              <button
-                onClick={() => {
-                  setActiveCards(resolveLayout(RECOMMENDED_LAYOUT));
-                }}
-                className="w-full text-center rounded bg-orange-500 hover:bg-orange-400 text-zinc-950 text-2xs py-2 font-semibold transition-colors uppercase tracking-wide cursor-pointer"
-              >
-                Load Recommended Layout
-              </button>
-            </div>
-
-            <div className="pl-4 flex flex-col justify-between space-y-4">
-              <div>
-                <h5 className="text-xs font-bold text-zinc-200 uppercase tracking-wide">Custom Workspace</h5>
-                <p className="text-3xs text-zinc-500 mt-1 leading-normal">
-                  Build your own custom layout from scratch. Pick and position individual cards manually based on your daily workflow.
-                </p>
-                <ul className="text-3xs text-zinc-400 mt-2 list-disc list-inside space-y-1">
-                  <li>Edit mode with free grid placement</li>
-                  <li>Drag-and-drop cards to snap anywhere</li>
-                  <li>Resize cards vertically and horizontally</li>
-                  <li>Toggle compact view modes</li>
-                </ul>
-              </div>
-              <button
-                onClick={() => {
-                  setIsConfigOpen(true);
-                  setIsEditMode(true);
-                }}
-                className="w-full text-center rounded border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-zinc-300 text-2xs py-2 font-semibold transition-colors uppercase tracking-wide cursor-pointer"
-              >
-                Choose Widgets Manually
-              </button>
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <p className="text-3xs font-semibold text-zinc-550 uppercase tracking-wider">Optional Widgets</p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-3xs text-zinc-500">
-              <div className="bg-zinc-950/45 p-2 rounded border border-zinc-850/40">
-                <span className="font-semibold text-zinc-300 block mb-0.5">Database Monitor</span>
-                Tracks local CVM database updates, status checks, and data health percentages.
-              </div>
-              <div className="bg-zinc-950/45 p-2 rounded border border-zinc-850/40">
-                <span className="font-semibold text-zinc-300 block mb-0.5">Market Price</span>
-                Shows cached price history for a selected company.
-              </div>
-              <div className="bg-zinc-950/45 p-2 rounded border border-zinc-850/40">
-                <span className="font-semibold text-zinc-300 block mb-0.5">Priority Queue</span>
-                Highlights gaps and priorities inside selected company sectors and tiers.
-              </div>
-            </div>
-          </div>
-        </div>
-      ) : (
+      {!hasWidgets ? null : (
         <div
           ref={gridRef}
           className="relative w-full"
@@ -743,10 +635,8 @@ export function HomePage() {
                 [0, 1, 2].map((x) => (
                   <div
                     key={`${x}-${y}`}
-                    className="border border-dashed border-zinc-800/10 rounded flex items-end justify-end p-1.5 text-3xs font-mono text-zinc-800/60"
-                  >
-                    {x},{y}
-                  </div>
+                    className="border border-dashed border-zinc-800/10 rounded"
+                  />
                 ))
               )}
             </div>
