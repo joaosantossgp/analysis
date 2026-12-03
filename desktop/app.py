@@ -1,5 +1,5 @@
 """
-CVM Analytics — entry point pywebview.
+Analytics — entry point pywebview.
 
 Uso:
   python -m desktop.app             # Vite SPA default (no Node process)
@@ -76,7 +76,7 @@ _BG = "#0a0a0a"
 _STARTUP_TIMEOUT = 15  # segundos — bundle pode demorar mais no primeiro boot
 _LEGACY_REMOVED_MESSAGE = (
     "Legacy web runtime was removed. Please launch without --legacy.\n\n"
-    "CVMAnalytics will continue with the Vite desktop UI."
+    "Analytics will continue with the Vite desktop UI."
 )
 
 
@@ -99,11 +99,11 @@ def _runtime_dir() -> Path:
 
 
 def _documents_data_root() -> Path | None:
-    """Default Phase 3C user-visible data root: %USERPROFILE%\\Documents\\CVMAnalytics."""
+    """Default Phase 3C user-visible data root: %USERPROFILE%\\Documents\\analytics_data."""
     profile = os.environ.get("USERPROFILE")
     if not profile:
         return None
-    return Path(profile) / "Documents" / _USER_DATA_DIR_NAME
+    return Path(profile) / "Documents" / "analytics_data"
 
 
 def _legacy_localappdata_root() -> Path:
@@ -122,7 +122,7 @@ def _user_data_root() -> Path:
 
     Resolution order:
       1. ``CVMANALYTICS_DATA_DIR`` env var (operator override).
-      2. ``%USERPROFILE%\\Documents\\CVMAnalytics`` (Phase 3C default).
+      2. ``%USERPROFILE%\\Documents\\analytics_data`` (Phase 3C default).
       3. ``%LOCALAPPDATA%\\CVMAnalytics`` (pre-3C default; kept as fallback
          when USERPROFILE is missing, e.g. service accounts).
       4. ``<tempdir>/CVMAnalytics`` (non-Windows / test fallback).
@@ -152,6 +152,8 @@ def _configure_bundled_data_paths() -> None:
             use_release_data = os.environ.get("CVMANALYTICS_USE_RELEASE_DATA", "").strip().lower() in {"1", "true", "yes"}
             if use_release_data:
                 user_root = _user_data_root()
+                if user_root == _documents_data_root() and user_root.with_name("CVMAnalytics").exists():
+                    raise RuntimeError("Launch the installed Analytics app to migrate its data before using release-data dev mode.")
             else:
                 from desktop import dev_data  # noqa: PLC0415 - source-mode dev tooling
 
@@ -179,6 +181,20 @@ def _configure_bundled_data_paths() -> None:
         return
 
     user_root = _user_data_root()
+    if not os.environ.get("CVMANALYTICS_DATA_DIR") and user_root == _documents_data_root():
+        legacy = user_root.with_name("CVMAnalytics")
+        if legacy.exists():
+            try:
+                if user_root.exists():
+                    raise FileExistsError(f"Both {legacy} and {user_root} exist. Resolve the folder conflict before reopening Analytics.")
+                if not legacy.is_dir():
+                    raise NotADirectoryError(str(legacy))
+                if lockfile.live_holder(legacy, os.getpid()):
+                    raise OSError(f"Close the app using {legacy}, then reopen Analytics.")
+                legacy.rename(user_root)
+            except OSError as exc:
+                _show_fatal_messagebox(title="Analytics data migration", body=str(exc))
+                raise SystemExit(1) from exc
     db_dir = user_root / "db"
     output_dir = user_root / "output"
     logs_dir = user_root / "logs"
@@ -215,7 +231,7 @@ def _migrate_legacy_db_once() -> None:
     """Migrate any pre-Phase-3C runtime DB into the active user data root.
 
     The active runtime data root is resolved by `_user_data_root()` and now
-    defaults to ``%USERPROFILE%\\Documents\\CVMAnalytics`` (Phase 3C). This
+    defaults to ``%USERPROFILE%\\Documents\\analytics_data`` (Phase 3C). This
     function copies (never moves, never deletes) a legacy DB from older
     locations into the active root when, and only when, the active root has
     no DB of its own.
@@ -596,17 +612,17 @@ def _run_diagnostic_mode() -> None:
     is_redirected = sys.stdout is None or not sys.stdout.isatty()
     non_interactive = is_headless or is_redirected
     summary = (
-        f"Diagnostico salvo em:\n{log_path}\n\n"
-        "Clique em OK para abrir o arquivo no Notepad."
+        f"Diagnostic report saved to:\n{log_path}\n\n"
+        "Click OK to open the report in Notepad."
     )
     if non_interactive:
         try:
-            print("CVM Analytics - Diagnostico de runtime concluido.")
-            print(f"Diagnostico salvo em: {log_path}")
+            print("Analytics - Runtime diagnostics completed.")
+            print(f"Diagnostic report saved to: {log_path}")
         except Exception:
             pass
     else:
-        _show_fatal_messagebox(title="CVM Analytics — diagnostico de runtime", body=summary)
+        _show_fatal_messagebox(title="Analytics — runtime diagnostics", body=summary)
         try:
             os.startfile(str(log_path))  # type: ignore[attr-defined]
         except Exception:
@@ -646,16 +662,16 @@ def _preflight_pywebview_backend() -> None:
         if not deps.exists():
             missing.append("Python.Runtime.deps.json")
         _show_fatal_messagebox(
-            title="CVM Analytics — instalacao corrompida",
+            title="Analytics — incomplete installation",
             body=(
-                "O bundle do CVM Analytics esta incompleto.\n\n"
-                f"Arquivo(s) ausente(s): {', '.join(missing)}\n"
-                f"Local esperado: {runtime_dir}\n\n"
-                "Acoes sugeridas:\n"
-                " 1) Reextrair o ZIP da release em uma pasta nova.\n"
-                " 2) Baixar novamente a release oficial do GitHub.\n"
-                " 3) Verificar o SHA-256 do arquivo baixado.\n\n"
-                f"Diagnostico detalhado: rode\n  {sys.executable} --diagnose-runtime"
+                "The Analytics installation is incomplete.\n\n"
+                f"Missing files: {', '.join(missing)}\n"
+                f"Expected location: {runtime_dir}\n\n"
+                "Recovery steps:\n"
+                " 1) Extract the release ZIP to a new folder.\n"
+                " 2) Download the official release from GitHub again.\n"
+                " 3) Verify the SHA-256 checksum of the download.\n\n"
+                f"For detailed diagnostics, run\n  {sys.executable} --diagnose-runtime"
             ),
         )
         _log_recovery(_user_data_root(), f"preflight missing bundle files: {missing}")
@@ -663,19 +679,19 @@ def _preflight_pywebview_backend() -> None:
 
     release = _detect_net_framework_release()
     if release is None or release < _NET_FRAMEWORK_48_RELEASE_KEY:
-        observed = "nao instalado" if release is None else f"Release={release}"
+        observed = "not installed" if release is None else f"Release={release}"
         _show_fatal_messagebox(
-            title="CVM Analytics — pre-requisito ausente",
+            title="Analytics — missing prerequisite",
             body=(
-                "O CVM Analytics requer Microsoft .NET Framework 4.8 ou superior.\n\n"
-                f"Detectado: {observed}\n"
-                f"Requerido: Release >= {_NET_FRAMEWORK_48_RELEASE_KEY} (.NET Framework 4.8)\n\n"
-                "Como resolver:\n"
-                " 1) Instalar o '.NET Framework 4.8 Runtime' a partir de:\n"
+                "Analytics requires Microsoft .NET Framework 4.8 or later.\n\n"
+                f"Detected: {observed}\n"
+                f"Required: Release >= {_NET_FRAMEWORK_48_RELEASE_KEY} (.NET Framework 4.8)\n\n"
+                "Recovery steps:\n"
+                " 1) Install the '.NET Framework 4.8 Runtime' from:\n"
                 "    https://dotnet.microsoft.com/download/dotnet-framework/net48\n"
-                " 2) Reiniciar o computador.\n"
-                " 3) Abrir o CVM Analytics novamente.\n\n"
-                f"Diagnostico detalhado: rode\n  {sys.executable} --diagnose-runtime"
+                " 2) Restart the computer.\n"
+                " 3) Open Analytics again.\n\n"
+                f"For detailed diagnostics, run\n  {sys.executable} --diagnose-runtime"
             ),
         )
         _log_recovery(_user_data_root(), f"preflight .NET Framework missing: release={release}")
@@ -684,15 +700,15 @@ def _preflight_pywebview_backend() -> None:
     wv2 = _detect_webview2_runtime()
     if wv2 is None:
         _show_fatal_messagebox(
-            title="CVM Analytics — pre-requisito ausente",
+            title="Analytics — missing prerequisite",
             body=(
-                "O CVM Analytics requer o Microsoft Edge WebView2 Runtime.\n\n"
-                "Detectado: nao instalado\n\n"
-                "Como resolver:\n"
-                " 1) Baixar e instalar o 'Evergreen Standalone Installer' em:\n"
+                "Analytics requires the Microsoft Edge WebView2 Runtime.\n\n"
+                "Detected: not installed\n\n"
+                "Recovery steps:\n"
+                " 1) Download and install the 'Evergreen Standalone Installer' em:\n"
                 "    https://developer.microsoft.com/microsoft-edge/webview2/\n"
-                " 2) Abrir o CVM Analytics novamente.\n\n"
-                f"Diagnostico detalhado: rode\n  {sys.executable} --diagnose-runtime"
+                " 2) Open Analytics again.\n\n"
+                f"For detailed diagnostics, run\n  {sys.executable} --diagnose-runtime"
             ),
         )
         _log_recovery(_user_data_root(), "preflight WebView2 missing")
@@ -703,13 +719,13 @@ def _preflight_pywebview_backend() -> None:
     except Exception as exc:
         log_path = _diagnose_runtime_to_file()
         _show_fatal_messagebox(
-            title="CVM Analytics — falha ao carregar runtime .NET",
+            title="Analytics — could not load the .NET runtime",
             body=(
-                "Pre-requisitos detectados, mas o componente .NET do pywebview "
-                "ainda nao carregou.\n\n"
-                f"Detalhe tecnico:\n{type(exc).__name__}: {exc}\n\n"
-                f"Um diagnostico completo foi salvo em:\n{log_path}\n\n"
-                "Por favor anexe esse arquivo ao reportar o problema."
+                "The prerequisites were found, but the pywebview .NET component "
+                "could not load.\n\n"
+                f"Error details:\n{type(exc).__name__}: {exc}\n\n"
+                f"The full diagnostic report was saved to:\n{log_path}\n\n"
+                "Attach this file when reporting the problem."
             ),
         )
         _log_recovery(_user_data_root(), f"preflight clr import failed: {exc!r}")
@@ -756,7 +772,7 @@ def _warn_legacy_removed() -> None:
     except Exception:
         pass
     _show_warning_messagebox(
-        title="CVM Analytics — legacy runtime removed",
+        title="Analytics — legacy runtime removed",
         body=message,
     )
 

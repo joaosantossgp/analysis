@@ -154,7 +154,7 @@ def test_configure_bundled_data_paths_points_sqlite_to_documents_root(
     monkeypatch,
     tmp_path: Path,
 ) -> None:
-    exe_path = tmp_path / "CVMAnalytics.exe"
+    exe_path = tmp_path / "Analytics.exe"
     exe_path.write_text("", encoding="utf-8")
 
     monkeypatch.setattr(app.sys, "frozen", True, raising=False)
@@ -164,7 +164,7 @@ def test_configure_bundled_data_paths_points_sqlite_to_documents_root(
     with patch.dict(environ, {"USERPROFILE": str(tmp_path)}, clear=True):
         app._configure_bundled_data_paths()
 
-        data_root = tmp_path / "Documents" / "CVMAnalytics"
+        data_root = tmp_path / "Documents" / "analytics_data"
         assert Path(app.os.environ["CVM_DATA_DIR"]) == data_root
         assert Path(app.os.environ["CVM_DB_DIR"]) == data_root / "db"
         assert (
@@ -181,7 +181,7 @@ def test_configure_bundled_data_paths_does_not_override_explicit_sqlite_path(
     tmp_path: Path,
 ) -> None:
     explicit_db = tmp_path / "custom.db"
-    exe_path = tmp_path / "CVMAnalytics.exe"
+    exe_path = tmp_path / "Analytics.exe"
     exe_path.write_text("", encoding="utf-8")
 
     monkeypatch.setattr(app.sys, "frozen", True, raising=False)
@@ -200,7 +200,7 @@ def test_configure_bundled_data_paths_ignores_inherited_database_url(
 ) -> None:
     # #667: a user-level DATABASE_URL (dev/ingestion Postgres) must not move the
     # packaged app off its local database; it bundles no Postgres driver.
-    exe_path = tmp_path / "CVMAnalytics.exe"
+    exe_path = tmp_path / "Analytics.exe"
     exe_path.write_text("", encoding="utf-8")
 
     monkeypatch.setattr(app.sys, "frozen", True, raising=False)
@@ -212,7 +212,7 @@ def test_configure_bundled_data_paths_ignores_inherited_database_url(
         app._configure_bundled_data_paths()
 
         assert "DATABASE_URL" not in app.os.environ
-        data_root = tmp_path / "Documents" / "CVMAnalytics"
+        data_root = tmp_path / "Documents" / "analytics_data"
         assert Path(app.os.environ["SQLITE_PATH"]) == data_root / "db" / "cvm_financials.db"
         log = (data_root / "recovery.log").read_text(encoding="utf-8")
         assert "ignored DATABASE_URL" in log
@@ -304,7 +304,7 @@ def test_installed_app_data_mode_wins_over_worktree_dev_data(worktree_of_main, t
     ):
         app._configure_bundled_data_paths()
 
-        assert Path(app.os.environ["CVM_DATA_DIR"]) == tmp_path / "Documents" / "CVMAnalytics"
+        assert Path(app.os.environ["CVM_DATA_DIR"]) == tmp_path / "Documents" / "analytics_data"
         assert app.os.environ["CVMANALYTICS_USE_RELEASE_DATA"] == "1"
         assert "CVM_INPUT_DIR" not in app.os.environ
 
@@ -374,9 +374,9 @@ def _run_local_metadata_enrichment() -> None:
 def test_local_metadata_enrichment_in_source_mode_uses_the_active_dev_database(
     worktree_of_main, tmp_path: Path, explicit_data_dir: bool
 ) -> None:
-    # #664: a dev run must never write the installed app's Documents\CVMAnalytics database.
+    # #664: a dev run must never write the installed app's Documents\analytics_data database.
     profile = tmp_path / "profile"
-    installed_root = profile / "Documents" / "CVMAnalytics"
+    installed_root = profile / "Documents" / "analytics_data"
     installed_db = _seed_enrichment_data(installed_root)
     installed_bytes = installed_db.read_bytes()
     env = {"USERPROFILE": str(profile)}
@@ -397,16 +397,41 @@ def test_local_metadata_enrichment_in_source_mode_uses_the_active_dev_database(
 def test_local_metadata_enrichment_in_the_packaged_app_uses_the_documents_database(
     monkeypatch, tmp_path: Path
 ) -> None:
-    exe_path = tmp_path / "CVMAnalytics.exe"
+    exe_path = tmp_path / "Analytics.exe"
     exe_path.write_text("", encoding="utf-8")
     monkeypatch.setattr(app.sys, "frozen", True, raising=False)
     monkeypatch.setattr(app.sys, "_MEIPASS", str(tmp_path / "_internal"), raising=False)
     monkeypatch.setattr(app.sys, "executable", str(exe_path))
     profile = tmp_path / "profile"
-    installed_db = _seed_enrichment_data(profile / "Documents" / "CVMAnalytics")
+    installed_db = _seed_enrichment_data(profile / "Documents" / "analytics_data")
 
     with patch.dict(environ, {"USERPROFILE": str(profile)}, clear=True):
         app._configure_bundled_data_paths()
         _run_local_metadata_enrichment()
 
     assert _enriched_cnpj(installed_db) == "33000167000101"
+
+@pytest.mark.parametrize("collision", [False, True])
+def test_packaged_rename_preserves_analyst_files(tmp_path, monkeypatch, collision):
+    old = tmp_path / "Documents" / "CVMAnalytics"
+    new = old.with_name("analytics_data")
+    old.mkdir(parents=True)
+    (old / "mapping.xlsx").write_bytes(b"old mapping")
+    monkeypatch.setattr(app, "_bundled", lambda: True)
+    dialog = Mock()
+    monkeypatch.setattr(app, "_show_fatal_messagebox", dialog)
+    with patch.dict(environ, {"USERPROFILE": str(tmp_path)}, clear=True):
+        if collision:
+            new.mkdir()
+            (new / "mapping.xlsx").write_bytes(b"other mapping")
+            with pytest.raises(SystemExit):
+                app._configure_bundled_data_paths()
+            dialog.assert_called_once()
+            assert (old / "mapping.xlsx").read_bytes() == b"old mapping"
+            assert (new / "mapping.xlsx").read_bytes() == b"other mapping"
+        else:
+            app._configure_bundled_data_paths()
+            app._configure_bundled_data_paths()
+            assert Path(environ["CVM_DATA_DIR"]) == new
+            assert (new / "mapping.xlsx").read_bytes() == b"old mapping"
+            assert not old.exists()

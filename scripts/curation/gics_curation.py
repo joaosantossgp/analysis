@@ -1,6 +1,6 @@
 """Propose curated GICS sub-industries for CVM companies with the Claude Message Batches API.
 
-Development tool for #519/#520. Nothing here runs inside CVMAnalytics: the output is a
+Development tool for #519/#520. Nothing here runs inside Analytics: the output is a
 review spreadsheet that the owner approves before it becomes the curated dataset.
 
 Authentication: the Anthropic SDK reads the active `ant auth login` profile (or
@@ -90,7 +90,7 @@ SUBMIT_TOOL = {
 }
 
 SYSTEM_RULES = """You classify Brazilian companies registered with the CVM into the GICS structure below, \
-for CVMAnalytics, an analyst workbench. The result is a curated classification reviewed by a human; \
+for Analytics, an analyst workbench. The result is a curated classification reviewed by a human; \
 it is never presented as an official MSCI/S&P assignment.
 
 Method (follow the GICS methodology):

@@ -1,9 +1,9 @@
-"""Canonical company classification: GICS sub-industry curated by CVMAnalytics.
+"""Canonical company classification: GICS sub-industry curated by Analytics.
 
 One classification per company, resolved as: local user edit -> curated (shipped dataset) -> pending.
 The curated dataset is loaded on startup into ``company_classification_curated`` and
 materialized into the ``companies.gics_*`` columns that every read path already uses,
-so all screens show the same value. Classifications are curated by CVMAnalytics and are
+so all screens show the same value. Classifications are curated by Analytics and are
 never presented as official MSCI/S&P assignments (see docs/reference/gics-import.md).
 """
 

@@ -1,5 +1,5 @@
 """
-Business logic for the CVM Analytics desktop app.
+Business logic for the Analytics desktop app.
 
 Extracted from cvm_pyqt_app.py — no PyQt6 dependencies.
 """

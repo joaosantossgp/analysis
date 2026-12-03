@@ -36,7 +36,7 @@
 }
 
 /* ────────────────────────────────────────────────────────────────────────
-   CVMAnalytics Terminal — design tokens.
+   Analytics Terminal — design tokens.
    See docs at plan §5 (Audit-Desk Terminal). All app components consume
    these via Tailwind v4 utility classes (bg-surface-2, text-num-pos, etc.).
    ──────────────────────────────────────────────────────────────────────── */

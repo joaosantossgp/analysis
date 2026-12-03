@@ -366,7 +366,7 @@ def test_a_failure_after_the_first_target_says_what_was_already_done(
 
 
 def test_installed_app_data_is_refused_and_never_touched(tmp_path: Path, environ: dict[str, str]) -> None:
-    documents = Path(environ["USERPROFILE"]) / "Documents" / "CVMAnalytics"
+    documents = Path(environ["USERPROFILE"]) / "Documents" / "analytics_data"
     write(documents / "db" / "cvm_financials.db", "real user data")
     dev = DevData(SHARED, documents, documents)
 
@@ -378,7 +378,7 @@ def test_installed_app_data_is_refused_and_never_touched(tmp_path: Path, environ
 
 
 def test_a_dev_data_folder_inside_installed_app_data_is_refused(tmp_path: Path, environ: dict[str, str]) -> None:
-    checkout = Path(environ["USERPROFILE"]) / "Documents" / "CVMAnalytics" / "checkout"
+    checkout = Path(environ["USERPROFILE"]) / "Documents" / "analytics_data" / "checkout"
     (checkout / ".git").mkdir(parents=True)
     root = checkout / "data" / "dev-runtime"
 
@@ -421,7 +421,7 @@ def test_data_held_by_another_running_app_is_refused(repo: dict[str, Path], envi
     result = actions.perform(request(dev, "backup", "db"), environ)
 
     assert result["ok"] is False
-    assert f"in use by another CVMAnalytics process (PID {os.getppid()})" in result["message"]
+    assert f"in use by another Analytics process (PID {os.getppid()})" in result["message"]
     assert (repo["shared"] / "db" / "cvm_financials.db").exists()
     assert actions.check(dev, "backup", "db", own_pid=os.getppid()) is None, "the app's own lock does not count"
 

@@ -187,7 +187,7 @@ def _swap(legacy: Path, work: Path, backup: Path) -> None:
 
 def _single_file(path: Path) -> None:
     """Fold the WAL into the file (rows unchanged), so a rename moves the whole database."""
-    in_use = f"{path.name} is still in use (another CVMAnalytics window or tool); close it and retry"
+    in_use = f"{path.name} is still in use (another Analytics window or tool); close it and retry"
     try:
         with closing(sqlite3.connect(str(path), timeout=1)) as conn:
             mode = conn.execute("PRAGMA journal_mode = DELETE").fetchone()[0]

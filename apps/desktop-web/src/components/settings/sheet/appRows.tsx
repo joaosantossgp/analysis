@@ -199,7 +199,7 @@ export function storageRow({ read, inventory, paths, desktop, scanning, scanErro
     group: "App",
     label: "Storage",
     meta: "This computer",
-    help: "Space CVMAnalytics data takes on this computer, where it lives, and maintenance. Measured only when you rescan.",
+    help: "Space Analytics data takes on this computer, where it lives, and maintenance. Measured only when you rescan.",
     ...status,
     updated: measured ? formatAge(inventory?.scan_age_seconds) : "never",
     action: (

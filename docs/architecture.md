@@ -2,7 +2,7 @@
 
 ## Current Runtime
 
-CVMAnalytics ships as a Windows desktop app built with PyInstaller and
+Analytics ships as a Windows desktop app built with PyInstaller and
 pywebview. The active frontend is the Vite app in `apps/desktop-web`; the
 desktop app serves the built static files and exposes Python methods to
 JavaScript through `window.pywebview.api`.
@@ -199,7 +199,7 @@ version is never opened or deleted; Settings · Storage reports it as removable
 ## Local-First Model
 
 The packaged app writes runtime data under
-`%USERPROFILE%\Documents\CVMAnalytics` unless overridden. The install folder is
+`%USERPROFILE%\Documents\analytics_data` unless overridden. The install folder is
 treated as application code/assets, not as mutable user data. Already-downloaded
 data remains usable offline; refreshes, market-data updates and software update
 checks require network access.

@@ -1,8 +1,8 @@
-# CVMAnalytics
+# Analytics
 
 ## Overview
 
-CVMAnalytics is a local-first Windows desktop app for financial analysis of
+Analytics is a local-first Windows desktop app for financial analysis of
 Brazilian public companies. It collects CVM financial statements, stores them
 in local SQLite databases, exposes them through a pywebview desktop UI, and
 exports analyst-oriented Excel workbooks.
@@ -14,11 +14,11 @@ open cleanly.
 
 ## Download
 
-[Download the installer for Windows](https://github.com/joaosantossgp/analysis/releases/latest/download/CVMAnalytics-Setup.exe)
+[Download the installer for Windows](https://github.com/joaosantossgp/analysis/releases/latest/download/Analytics-Setup.exe)
 
-- Checksum: [CVMAnalytics-Setup.exe.sha256](https://github.com/joaosantossgp/analysis/releases/latest/download/CVMAnalytics-Setup.exe.sha256)
-- Portable ZIP (no installer): [CVMAnalytics-windows.zip](https://github.com/joaosantossgp/analysis/releases/latest/download/CVMAnalytics-windows.zip)
-  ([checksum](https://github.com/joaosantossgp/analysis/releases/latest/download/CVMAnalytics-windows.zip.sha256))
+- Checksum: [Analytics-Setup.exe.sha256](https://github.com/joaosantossgp/analysis/releases/latest/download/Analytics-Setup.exe.sha256)
+- Portable ZIP (no installer): [Analytics-windows.zip](https://github.com/joaosantossgp/analysis/releases/latest/download/Analytics-windows.zip)
+  ([checksum](https://github.com/joaosantossgp/analysis/releases/latest/download/Analytics-windows.zip.sha256))
 - Distribution channel: [GitHub Releases](https://github.com/joaosantossgp/analysis/releases)
 - Public site: `apps/landing/` on GitHub Pages. It is a download/marketing
   surface only, not the product runtime.
@@ -28,7 +28,7 @@ open cleanly.
 The active product runtime is the packaged Windows desktop app:
 
 ```text
-dist/CVMAnalytics/CVMAnalytics.exe
+dist/Analytics/Analytics.exe
 ```
 
 Verified active paths:
@@ -52,18 +52,18 @@ modify Next.js routes for product work.
 
 For end users:
 
-1. Download `CVMAnalytics-Setup.exe`.
+1. Download `Analytics-Setup.exe`.
 2. Run it. It installs for your Windows user only, with no administrator
-   rights, and adds CVM Analytics to the Start menu. Windows SmartScreen may
+   rights, and adds Analytics to the Start menu. Windows SmartScreen may
    warn on the first run: see [troubleshooting](docs/troubleshooting.md).
-3. Open CVM Analytics from the Start menu. Later versions update in the app.
+3. Open Analytics from the Start menu. Later versions update in the app.
 4. On Home, choose **Download CVM data**. The company list appears first and
    statements fill in as each company is processed; the top-bar pill shows progress.
 
 Runtime data is stored outside the install folder:
 
 ```text
-%USERPROFILE%\Documents\CVMAnalytics\
+%USERPROFILE%\Documents\analytics_data\
 ```
 
 This folder holds local databases, caches, logs, source files, and Excel

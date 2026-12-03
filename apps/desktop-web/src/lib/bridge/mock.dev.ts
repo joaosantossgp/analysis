@@ -257,7 +257,7 @@ export const MOCK_DEV_DATA = {
   unavailable: {
     ok: true,
     unavailable_reason:
-      "Dev mode uses installed-app data (CVMANALYTICS_USE_RELEASE_DATA). Data actions never touch Documents\\CVMAnalytics.",
+      "Dev mode uses installed-app data (CVMANALYTICS_USE_RELEASE_DATA). Data actions never touch Documents\\analytics_data.",
     supervised: true,
     targets: [],
     last_action: null,

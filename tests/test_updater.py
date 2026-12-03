@@ -16,7 +16,7 @@ def _isolated_appdata(tmp_path, monkeypatch):
 
 def _publication(tag, *, prerelease=False, asset=True, draft=False):
     version = tag.lstrip("v")
-    zip_name = f"CVMAnalytics-windows-v{version}.zip"
+    zip_name = f"Analytics-windows-v{version}.zip"
     assets = [
         {"name": zip_name, "browser_download_url": f"https://example.test/{zip_name}"},
         {
@@ -24,7 +24,7 @@ def _publication(tag, *, prerelease=False, asset=True, draft=False):
             "browser_download_url": f"https://example.test/{zip_name}.sha256",
         },
         # Unversioned copies exist on every published release and are never the package.
-        {"name": "CVMAnalytics-windows.zip", "browser_download_url": "https://example.test/latest.zip"},
+        {"name": "Analytics-windows.zip", "browser_download_url": "https://example.test/latest.zip"},
     ]
     return {
         "tag_name": tag,
@@ -236,8 +236,8 @@ def test_selected_publication_carries_kind_and_versioned_package():
         "kind": "pre-release",
         "newer": True,
         "release_url": "https://example.test/releases/v0.30.0-rc.1",
-        "zip_url": "https://example.test/CVMAnalytics-windows-v0.30.0-rc.1.zip",
-        "sha256_url": "https://example.test/CVMAnalytics-windows-v0.30.0-rc.1.zip.sha256",
+        "zip_url": "https://example.test/Analytics-windows-v0.30.0-rc.1.zip",
+        "sha256_url": "https://example.test/Analytics-windows-v0.30.0-rc.1.zip.sha256",
     }
 
 
@@ -299,8 +299,8 @@ def test_status_reports_channel_kind_and_last_check(monkeypatch):
     assert status["channel"] == "prereleases"
     assert status["publication_kind"] == "pre-release"
     assert status["latest_version"] == "0.30.0-rc.1"
-    assert status["asset_name"] == "CVMAnalytics-windows-v0.30.0-rc.1.zip"
-    assert status["sha256_asset_name"] == "CVMAnalytics-windows-v0.30.0-rc.1.zip.sha256"
+    assert status["asset_name"] == "Analytics-windows-v0.30.0-rc.1.zip"
+    assert status["sha256_asset_name"] == "Analytics-windows-v0.30.0-rc.1.zip.sha256"
     assert status["checked_at"]
 
 
@@ -328,8 +328,8 @@ def test_status_uses_the_stored_channel_by_default(monkeypatch):
     assert checker.check_for_update("0.29.2") == {
         "version": "0.30.0-rc.1",
         "tag": "v0.30.0-rc.1",
-        "zip_url": "https://example.test/CVMAnalytics-windows-v0.30.0-rc.1.zip",
-        "sha256_url": "https://example.test/CVMAnalytics-windows-v0.30.0-rc.1.zip.sha256",
+        "zip_url": "https://example.test/Analytics-windows-v0.30.0-rc.1.zip",
+        "sha256_url": "https://example.test/Analytics-windows-v0.30.0-rc.1.zip.sha256",
     }
 
 
@@ -340,7 +340,7 @@ def test_status_reports_missing_asset_when_no_newer_publication_has_the_package(
 
     assert status["status"] == "asset_missing"
     assert status["latest_tag"] == "v0.30.2"
-    assert "CVMAnalytics-windows-v0.30.2.zip" in status["error"]
+    assert "Analytics-windows-v0.30.2.zip" in status["error"]
     assert status["update_available"] is False
     assert status["can_apply"] is False
 

@@ -29,8 +29,8 @@ Read before touching a specific area:
 
 ## 2. Active application
 
-- Shipped product: `dist/CVMAnalytics/CVMAnalytics.exe` (`desktop/build_desktop.ps1`);
-  packaged user data lives in `%USERPROFILE%\Documents\CVMAnalytics`.
+- Shipped product: `dist/Analytics/Analytics.exe` (`desktop/build_desktop.ps1`);
+  packaged user data lives in `%USERPROFILE%\Documents\analytics_data`.
 - Only UI: Vite app in `apps/desktop-web`. Integration:
   `apps/desktop-web/src/lib/bridge/adapter.ts` -> `window.pywebview.api` ->
   `desktop/bridge.py` / `desktop/bridge_api/`.
@@ -51,7 +51,7 @@ Read before touching a specific area:
 
 ## 4. Product guardrails
 
-CVMAnalytics is a local-first analyst workbench for Brazilian companies. Every
+Analytics is a local-first analyst workbench for Brazilian companies. Every
 material feature must support `Coverage Universe -> Sector Work -> Company Work
 -> Critical Factors -> Forecasts / Models -> Valuation -> Thesis / Recommendation
 -> Audit-ready Export`, name its owning workspace and source class, define local
@@ -205,7 +205,7 @@ ticket lands.
   Dense, minimal, analyst-grade; detail panels must keep the main table usable
   at laptop width and have an explicit close path. Offer 2-3 options when open.
 - **Data/modeling:** read `docs/CONTEXT.md` and `docs/data-sources.md`. GICS is
-  curated by CVMAnalytics (never official MSCI/S&P, never copied from CVM/B3;
+  curated by Analytics (never official MSCI/S&P, never copied from CVM/B3;
   `docs/reference/gics-import.md`). Preserve calculation lineage.
 - **Excel/export:** follow `docs/excel-exports.md` (no merged cells, traceable
   formulas, negatives in parentheses, opens without repair).

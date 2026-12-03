@@ -168,7 +168,7 @@ def _utc_batch_id() -> str:
 def _prefer_documents_data_root() -> None:
     if os.environ.get("CVM_DATA_DIR"):
         return
-    documents_root = Path.home() / "Documents" / "CVMAnalytics"
+    documents_root = Path.home() / "Documents" / "analytics_data"
     if (documents_root / "db" / "energy_kpis.db").exists():
         os.environ["CVM_DATA_DIR"] = str(documents_root)
 
@@ -177,7 +177,7 @@ def _download(source: OfficialFuelSource, target_dir: Path) -> Path:
     target = target_dir / Path(source.official_url).name
     request = urllib.request.Request(
         source.official_url,
-        headers={"User-Agent": "Mozilla/5.0 CVMAnalyticsFuelDistributionImporter/1.0"},
+        headers={"User-Agent": "Mozilla/5.0 AnalyticsFuelDistributionImporter/1.0"},
     )
     with urllib.request.urlopen(request, timeout=120) as response, target.open("wb") as handle:
         shutil.copyfileobj(response, handle)
@@ -204,7 +204,7 @@ def _source_files(download_dir: Path, sources: Iterable[OfficialFuelSource]) -> 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Import official ANP Fuel Distribution sources.")
-    parser.add_argument("--data-dir", type=Path, default=None, help="Data root. Defaults to configured CVMAnalytics data dir.")
+    parser.add_argument("--data-dir", type=Path, default=None, help="Data root. Defaults to configured Analytics data dir.")
     parser.add_argument("--database", type=Path, default=None, help="Energy KPI SQLite database. Defaults to configured path.")
     parser.add_argument("--import-batch-id", default=None, help="Stable import batch id. Defaults to a UTC timestamp.")
     parser.add_argument("--parser-version", default="fuel_distribution_importer_v1", help="Parser version recorded in lineage.")

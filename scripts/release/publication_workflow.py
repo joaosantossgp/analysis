@@ -246,7 +246,7 @@ def release_command(facts: dict, decision: dict, notes_file: str, files: list[st
         "gh", "release", "create", f"v{decision['version']}",
         "--repo", facts["repository"],
         "--target", facts["candidate_sha"],  # the tag is created here, on the exact commit, with the release
-        "--title", f"CVM Analytics v{decision['version']}",
+        "--title", f"Analytics v{decision['version']}",
         "--notes-file", notes_file,
         *(["--prerelease"] if pre else []),
         f"--latest={'false' if pre else 'true'}",
@@ -347,8 +347,8 @@ def publish(facts: dict, decision: dict, package_dir: Path, expected_sha256: str
     repo = facts["repository"]
     dry_run = _flag("DRY_RUN")
     tag = f"v{decision['version']}"
-    package = package_dir / f"CVMAnalytics-windows-{tag}.zip"
-    setup = package_dir / f"CVMAnalytics-Setup-{tag}.exe"
+    package = package_dir / f"Analytics-windows-{tag}.zip"
+    setup = package_dir / f"Analytics-Setup-{tag}.exe"
     actual = hashlib.sha256(package.read_bytes()).hexdigest()
     setup_actual = hashlib.sha256(setup.read_bytes()).hexdigest()
     releases = _releases(repo)
@@ -381,8 +381,8 @@ def publish(facts: dict, decision: dict, package_dir: Path, expected_sha256: str
     # README.md and the landing page (releases/latest/download/...) use.
     files: list[str] = []
     for versioned, alias_name, sha256 in (
-        (package, "CVMAnalytics-windows.zip", actual),
-        (setup, "CVMAnalytics-Setup.exe", setup_actual),
+        (package, "Analytics-windows.zip", actual),
+        (setup, "Analytics-Setup.exe", setup_actual),
     ):
         alias = package_dir / alias_name
         shutil.copyfile(versioned, alias)

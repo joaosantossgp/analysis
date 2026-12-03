@@ -8,7 +8,7 @@ from desktop.bridge import CVMBridge
 
 
 def _publication(tag, *, prerelease=False):
-    zip_name = f"CVMAnalytics-windows-v{tag.lstrip('v')}.zip"
+    zip_name = f"Analytics-windows-v{tag.lstrip('v')}.zip"
     return {
         "tag_name": tag,
         "prerelease": prerelease,
@@ -133,7 +133,7 @@ def test_check_update_keeps_its_fields_and_adds_the_channel_view(online):
 
     assert result["available"] is True
     assert result["version"] == "0.30.0-rc.1"
-    assert result["zip_url"] == "https://example.test/CVMAnalytics-windows-v0.30.0-rc.1.zip"
+    assert result["zip_url"] == "https://example.test/Analytics-windows-v0.30.0-rc.1.zip"
     assert result["status"] == "available"
     assert result["channel"] == "prereleases"
     assert result["publication_kind"] == "pre-release"

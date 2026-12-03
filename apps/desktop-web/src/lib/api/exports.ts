@@ -2,7 +2,7 @@
  * Excel export / output facade.
  *
  * Wraps CVMBridge.export_company_excel + get_output_dir. Files land under
- * the persistent runtime data root (Documents/CVMAnalytics/output in the
+ * the persistent runtime data root (Documents/analytics_data/output in the
  * packaged exe). The bridge handles unique-name suffixing so previous
  * exports are never overwritten.
  */

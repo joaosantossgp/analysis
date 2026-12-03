@@ -6,7 +6,7 @@ import type {
 } from "../bridge/types";
 
 const BROWSER_REASON =
-  "Storage inventory requires the desktop bridge. Open CVMAnalytics through the desktop shell to measure local data files.";
+  "Storage inventory requires the desktop bridge. Open Analytics through the desktop shell to measure local data files.";
 
 export type StorageInventoryResult =
   | { mode: "desktop" | "mock"; inventory: StorageInventory }

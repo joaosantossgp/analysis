@@ -234,7 +234,7 @@ class StatusBridgeMixin(StatusUpdatesMixin, StatusSettingsHealthMixin, StatusDia
         concurrent = os.environ.get("CVMANALYTICS_CONCURRENT_LOCK_DETECTED", "").strip() == "1"
         if concurrent:
             msg = (
-                f"Write blocked: release data directory is in use by another CVMAnalytics process. "
+                f"Write blocked: release data directory is in use by another Analytics process. "
                 "Close the packaged app before running write operations from dev mode."
             )
             code = "concurrent_lock_conflict"

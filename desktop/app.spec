@@ -1,11 +1,11 @@
 # -*- mode: python ; coding: utf-8 -*-
-# PyInstaller spec para CVM Analytics Desktop (Opção A — pasta distribuível).
+# PyInstaller spec para Analytics Desktop (Opção A — pasta distribuível).
 #
 # Pré-requisitos antes de rodar este spec:
 #   1. npm --prefix apps/desktop-web run build   (gera dist/)
 #
 # Uso: pyinstaller desktop/app.spec --noconfirm
-# Saída: dist/CVMAnalytics/CVMAnalytics.exe
+# Saída: dist/Analytics/Analytics.exe
 
 import pythonnet
 from pathlib import Path
@@ -167,7 +167,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,  # --onedir: binários ficam na pasta, não embutidos no exe
-    name="CVMAnalytics",
+    name="Analytics",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -194,5 +194,5 @@ coll = COLLECT(
         "ClrLoader.dll",
         "WebView2Loader.dll",
     ],
-    name="CVMAnalytics",
+    name="Analytics",
 )

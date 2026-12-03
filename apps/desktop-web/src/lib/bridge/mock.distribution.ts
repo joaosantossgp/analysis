@@ -228,7 +228,7 @@ export function createMockDistributionMethods(): Partial<BridgeApi> {
 
     export_distribution_excel: async (_params) => {
       return {
-        path: "C:\\Users\\mock\\Documents\\CVMAnalytics\\reports\\mock_export.xlsx",
+        path: "C:\\Users\\mock\\Documents\\analytics_data\\reports\\mock_export.xlsx",
         error: null,
       };
     },

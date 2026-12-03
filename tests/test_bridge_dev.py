@@ -140,12 +140,12 @@ def test_context_follows_the_data_directory_the_launcher_resolved(checkout: Path
 
 def test_context_reports_installed_app_data_mode(checkout: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CVMANALYTICS_USE_RELEASE_DATA", "1")
-    monkeypatch.setenv("CVM_DATA_DIR", str(tmp_path / "Documents" / "CVMAnalytics"))
+    monkeypatch.setenv("CVM_DATA_DIR", str(tmp_path / "Documents" / "analytics_data"))
 
     result = CVMBridge().dev_get_context()
 
     assert result["data_mode"] == "installed-app"
-    assert result["data_path"] == str(tmp_path / "Documents" / "CVMAnalytics")
+    assert result["data_path"] == str(tmp_path / "Documents" / "analytics_data")
 
 
 def test_context_keeps_git_values_missing_when_git_fails(checkout: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -638,7 +638,7 @@ def test_data_actions_refuse_installed_app_and_custom_data(
 def test_data_actions_refuse_when_the_main_checkout_lies_inside_installed_app_data(
     checkout: Path, control_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    documents_checkout = tmp_path / "profile" / "Documents" / "CVMAnalytics"
+    documents_checkout = tmp_path / "profile" / "Documents" / "analytics_data"
     (documents_checkout / ".git").mkdir(parents=True)
     monkeypatch.setattr(dev_data, "main_checkout", lambda _root: documents_checkout)
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "profile"))

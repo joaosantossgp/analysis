@@ -12,7 +12,7 @@ def test_build_settings_defaults_to_documents_runtime_root(monkeypatch, tmp_path
 
     settings = build_settings()
 
-    expected = (tmp_path / "Documents" / "CVMAnalytics").resolve()
+    expected = (tmp_path / "Documents" / "analytics_data").resolve()
     assert settings.paths.data_dir == expected
     assert settings.paths.db_dir == expected / "db"
     assert settings.paths.db_path == expected / "db" / "cvm_financials.db"

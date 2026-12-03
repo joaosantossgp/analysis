@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="620" viewBox="0 0 1120 620" role="img" aria-labelledby="title desc">
-  <title id="title">How to install CVM Analytics</title>
+  <title id="title">How to install Analytics</title>
   <desc id="desc">Three steps: download Setup.exe, run it, and open the app from the Start menu.</desc>
   <rect width="1120" height="620" rx="32" fill="#f8fafc"/>
   <circle cx="960" cy="90" r="86" fill="#cffafe"/>
@@ -32,7 +32,7 @@
       <text x="34" y="114" font-size="23" font-weight="850" fill="#0f172a">Open the app</text>
       <text x="34" y="154" font-size="15" fill="#475569">Open it from the Start menu.</text>
       <rect x="34" y="204" width="218" height="54" rx="14" fill="#0f172a"/>
-      <text x="85" y="237" font-size="15" font-weight="800" fill="#ffffff">CVMAnalytics.exe</text>
+      <text x="85" y="237" font-size="15" font-weight="800" fill="#ffffff">Analytics.exe</text>
     </g>
   </g>
 </svg>

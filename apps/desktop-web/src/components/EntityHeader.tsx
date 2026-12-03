@@ -76,7 +76,7 @@ export function getCompanyHeaderClassificationBadges(
 
 function curatedClassificationTitle(classification: CompanyClassification): string {
   return [
-    `GICS ${classification.sub_industry_code ?? ""} · curated by CVMAnalytics, not an official MSCI/S&P classification`,
+    `GICS ${classification.sub_industry_code ?? ""} · curated by Analytics, not an official MSCI/S&P classification`,
     classification.confidence ? `Confidence: ${classification.confidence}` : null,
     classification.rationale,
     classification.evidence_url ? `Source: ${classification.evidence_url}` : null,

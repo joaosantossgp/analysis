@@ -76,7 +76,7 @@ export function StatusStrip() {
       <span aria-hidden="true">|</span>
       <span>ENV · {ENV_LABEL}</span>
       {import.meta.env.DEV ? <DevOverridesBadge /> : null}
-      <span className="ml-auto">CVMAnalytics Terminal</span>
+      <span className="ml-auto">Analytics Terminal</span>
     </div>
   );
 }

@@ -66,9 +66,9 @@ def create_app(
         yield
 
     app = FastAPI(
-        title="CVMAnalytics HTTP API",
+        title="Analytics HTTP API",
         version="v2",
-        description="HTTP adapter for CVMAnalytics financial queries, exports, and explicit refresh commands.",
+        description="HTTP adapter for Analytics financial queries, exports, and explicit refresh commands.",
         lifespan=lifespan,
     )
     app.state.settings = resolved_settings

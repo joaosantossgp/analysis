@@ -2,7 +2,7 @@
 
 ## Purpose
 
-CVMAnalytics is for analysts and investors who need a dense, auditable local
+Analytics is for analysts and investors who need a dense, auditable local
 workspace for Brazilian public company financial data.
 
 The product should preserve:
@@ -116,7 +116,7 @@ period, and caveat context.
 
 ## Minimalism Standard For Workflow Reviews
 
-Minimalism is now a core product principle for CVMAnalytics. In workflow
+Minimalism is now a core product principle for Analytics. In workflow
 reviews, minimalism means reducing friction and noise while preserving the
 information analysts need to trust the result.
 

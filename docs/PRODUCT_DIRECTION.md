@@ -2,7 +2,7 @@
 
 ## One-Line Product Thesis
 
-CVMAnalytics is a local-first financial analyst workbench for Brazilian
+Analytics is a local-first financial analyst workbench for Brazilian
 companies, designed to turn auditable data into sector understanding, company
 analysis, forecasts, valuation, investment theses, and Excel-grade outputs.
 
@@ -72,7 +72,7 @@ Already-downloaded data must remain usable offline. Refreshes, software updates,
 market data updates, and external-source imports may require a
 network, but normal analysis should not depend on hidden remote calls.
 
-Runtime data belongs in the user's CVMAnalytics data root. Source files,
+Runtime data belongs in the user's Analytics data root. Source files,
 snapshots, logs, caches, databases, and generated outputs should remain local
 artifacts unless a future feature explicitly changes that contract.
 
@@ -526,7 +526,7 @@ This is direction, not an implementation claim.
 
 ## Non-Goals
 
-CVMAnalytics should not become:
+Analytics should not become:
 
 - a generic SaaS dashboard;
 - a CRUD-first administration app;

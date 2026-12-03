@@ -1,10 +1,10 @@
 # apps/desktop-web
 
-Vite + React + TypeScript desktop UI for CVMAnalytics.
+Vite + React + TypeScript desktop UI for Analytics.
 
 ## Status
 
-This is the only frontend bundled into `CVMAnalytics.exe`. It is built by
+This is the only frontend bundled into `Analytics.exe`. It is built by
 `desktop/build_desktop.ps1`, bundled by `desktop/app.spec` as
 `_internal/desktop-web`, and served by `desktop/app.py` inside pywebview.
 

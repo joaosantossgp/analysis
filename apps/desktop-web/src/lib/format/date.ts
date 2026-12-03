@@ -1,5 +1,5 @@
 /**
- * Date formatting helpers — CVMAnalytics Terminal UI.
+ * Date formatting helpers — Analytics Terminal UI.
  * en-US locale, null-safe.
  */
 

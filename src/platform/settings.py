@@ -34,9 +34,9 @@ def _default_project_root() -> Path:
 def _documents_data_root() -> Path | None:
     profile = os.getenv("USERPROFILE")
     if profile:
-        return Path(profile) / "Documents" / "CVMAnalytics"
+        return Path(profile) / "Documents" / "analytics_data"
     try:
-        return Path.home() / "Documents" / "CVMAnalytics"
+        return Path.home() / "Documents" / "analytics_data"
     except RuntimeError:
         return None
 

@@ -20,4 +20,4 @@ Full license text: https://openfontlicense.org/
 
 The v2.304 GitHub release ships only TTF for the variable axis. We bundle the static
 webfont woff2 files for Regular (400) and Medium (500) — the only weights consumed
-by the CVMAnalytics Terminal UI design system.
+by the Analytics Terminal UI design system.

@@ -1,6 +1,6 @@
 # Repository Map
 
-The single map of the CVMAnalytics repository: active app paths, routes,
+The single map of the Analytics repository: active app paths, routes,
 folders, commands, and what is historical. Route/navigation entries and the
 folder classifications below were checked on 2026-11-16; this is not validation
 that every tool or externally dependent workflow currently executes successfully.
@@ -15,7 +15,7 @@ below before changing anything.
 
 | Area | Active path |
 |---|---|
-| Packaged product | `dist/CVMAnalytics/CVMAnalytics.exe`, built by `desktop/build_desktop.ps1` |
+| Packaged product | `dist/Analytics/Analytics.exe`, built by `desktop/build_desktop.ps1` |
 | Frontend | `apps/desktop-web` (Vite + React + TypeScript); the only UI bundled into the executable |
 | Desktop shell | `desktop/app.py` |
 | Bridge | `desktop/bridge.py` and `desktop/bridge_api/` |

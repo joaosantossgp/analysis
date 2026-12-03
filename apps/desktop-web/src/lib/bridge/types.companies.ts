@@ -384,7 +384,7 @@ export interface CompanyMarketHistoryAllRefreshResult {
 /** Where a company's canonical GICS classification comes from. */
 export type ClassificationOrigin = "user" | "curated" | "unclassified" | "pending";
 
-/** Canonical GICS classification curated by CVMAnalytics (never an official MSCI/S&P assignment). */
+/** Canonical GICS classification curated by Analytics (never an official MSCI/S&P assignment). */
 export interface CompanyClassification {
   origin: ClassificationOrigin;
   official: false;

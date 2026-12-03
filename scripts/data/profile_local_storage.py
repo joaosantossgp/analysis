@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Profile CVMAnalytics local storage without mutating user data."""
+"""Profile Analytics local storage without mutating user data."""
 from __future__ import annotations
 
 import argparse
@@ -286,7 +286,7 @@ def _profile_store(path: Path, *, include_dbstat: bool, include_integrity: bool)
 
 def _markdown_report(profile: dict[str, Any]) -> str:
     lines = [
-        "# CVMAnalytics Local Storage Profile",
+        "# Analytics Local Storage Profile",
         "",
         f"- Generated: `{profile['generated_at']}`",
         f"- Data root: `{profile['data_root']}`",
@@ -371,8 +371,8 @@ def build_profile(
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Profile CVMAnalytics local storage read-only.")
-    parser.add_argument("--data-root", help="Data root to profile. Defaults to configured CVMAnalytics data root.")
+    parser = argparse.ArgumentParser(description="Profile Analytics local storage read-only.")
+    parser.add_argument("--data-root", help="Data root to profile. Defaults to configured Analytics data root.")
     parser.add_argument("--output-dir", help="Directory for JSON/Markdown outputs. Defaults to metadata/storage_profiles.")
     parser.add_argument("--top-n", type=int, default=50, help="Number of largest files to include.")
     parser.add_argument("--dbstat", action="store_true", help="Collect SQLite dbstat object sizes when available.")

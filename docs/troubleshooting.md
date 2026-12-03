@@ -8,10 +8,10 @@ data paths, database counts, updater state, logs, and local dependency probes.
 Key local paths:
 
 ```text
-%USERPROFILE%\Documents\CVMAnalytics\db
-%USERPROFILE%\Documents\CVMAnalytics\output
-%USERPROFILE%\Documents\CVMAnalytics\logs
-%USERPROFILE%\Documents\CVMAnalytics\cache
+%USERPROFILE%\Documents\analytics_data\db
+%USERPROFILE%\Documents\analytics_data\output
+%USERPROFILE%\Documents\analytics_data\logs
+%USERPROFILE%\Documents\analytics_data\cache
 %LOCALAPPDATA%\Programs\CVMAnalytics          (app installed by Setup.exe)
 %LOCALAPPDATA%\CVMAnalytics\versions
 %LOCALAPPDATA%\CVMAnalytics\update_rollback
@@ -39,18 +39,18 @@ Key local paths:
 | No Update pill although a newer publication exists | The pill shows only an offer from the last check: check Settings › App updates (failed, offline or postponed checks show nothing in the top bar; "Later" postpones that version for 7 days), then Check now |
 | A pre-release is not offered | Settings › App updates › Update channel must be "Pre-releases too"; then Check now |
 | "Windows protected your PC" when running `Setup.exe` | Expected for the unsigned installer; see [below](#windows-protected-your-pc-when-running-setup) |
-| Setup says CVM Analytics is running | Close the app, or let Setup close it, then continue |
+| Setup says Analytics is running | Close the app, or let Setup close it, then continue |
 
 ## "Windows protected your PC" when running Setup
 
-`CVMAnalytics-Setup.exe` is not code-signed, so Microsoft Defender SmartScreen
+`Analytics-Setup.exe` is not code-signed, so Microsoft Defender SmartScreen
 shows "Windows protected your PC" the first time it runs, and the download may
 be flagged as "not commonly downloaded" in the browser. To install:
 
 1. Check that the file came from the project's
    [GitHub Releases](https://github.com/joaosantossgp/analysis/releases) and,
-   if you want, that its SHA-256 matches `CVMAnalytics-Setup.exe.sha256`:
-   `Get-FileHash .\CVMAnalytics-Setup.exe -Algorithm SHA256`.
+   if you want, that its SHA-256 matches `Analytics-Setup.exe.sha256`:
+   `Get-FileHash .\Analytics-Setup.exe -Algorithm SHA256`.
 2. In the SmartScreen dialog, click **More info**, then **Run anyway**.
 
 The installer needs no administrator rights. Updates after installation go
@@ -70,7 +70,7 @@ path before changing code. Avoid deleting user databases as a first response.
 
 ## Packaged vs Dev Differences
 
-- Packaged app runs from `dist/CVMAnalytics/CVMAnalytics.exe` and serves bundled
+- Packaged app runs from `dist/Analytics/Analytics.exe` and serves bundled
   Vite assets from `_internal/desktop-web`.
 - `python -m desktop.app --dev` uses the Vite dev server but the real bridge.
 - Source-mode startup provisions `.venv` from `requirements.txt`; frozen builds

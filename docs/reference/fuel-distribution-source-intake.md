@@ -138,7 +138,7 @@ Run:
 python scripts/data/import_fuel_distribution_sources.py
 ```
 
-The command prefers `%USERPROFILE%\Documents\CVMAnalytics` when the installed
+The command prefers `%USERPROFILE%\Documents\analytics_data` when the installed
 Energy KPI database exists. It downloads official ANP CSV files to a temporary
 folder, copies the immutable raw snapshots into the managed store, writes
 partitioned Parquet detail, updates `managed_dataset_catalog`, and rebuilds the

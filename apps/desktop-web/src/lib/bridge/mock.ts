@@ -10,7 +10,7 @@
 
 // Safety guard: throw immediately if somehow loaded outside a dev build.
 if (!import.meta.env.DEV) {
-  throw new Error("[CVMAnalytics] mock bridge loaded in non-dev build — this is a bug");
+  throw new Error("[Analytics] mock bridge loaded in non-dev build — this is a bug");
 }
 
 import type { BridgeApi } from "./types";

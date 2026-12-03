@@ -31,7 +31,7 @@ log = logging.getLogger(__name__)
 def _prefer_documents_data_root() -> None:
     if os.environ.get("CVM_DATA_DIR"):
         return
-    documents_root = Path.home() / "Documents" / "CVMAnalytics"
+    documents_root = Path.home() / "Documents" / "analytics_data"
     if (documents_root / "db" / "energy_kpis.db").exists():
         os.environ["CVM_DATA_DIR"] = str(documents_root)
 

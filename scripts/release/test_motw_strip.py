@@ -30,7 +30,7 @@ def main() -> int:
     sandbox = Path(tempfile.mkdtemp(prefix="motw_strip_"))
     try:
         # Create test DLL (copy a real one)
-        source_dll = Path("dist/CVMAnalytics/_internal/pythonnet/runtime/Python.Runtime.dll")
+        source_dll = Path("dist/Analytics/_internal/pythonnet/runtime/Python.Runtime.dll")
         if not source_dll.exists():
             print(f"FAIL: source DLL missing at {source_dll}")
             return 2

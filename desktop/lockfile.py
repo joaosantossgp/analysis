@@ -1,7 +1,7 @@
 """
-CVMAnalytics runtime lock file.
+Analytics runtime lock file.
 
-Prevents concurrent access by two CVMAnalytics processes to the same data
+Prevents concurrent access by two Analytics processes to the same data
 directory. The lock is a JSON file at {data_dir}/runtime.lock, written at
 startup and deleted on graceful shutdown.
 
@@ -80,6 +80,15 @@ def _read_lock_file(lock_path: Path) -> dict | None:
         return json.loads(lock_path.read_text(encoding="utf-8"))
     except Exception:
         return None
+
+
+def live_holder(root: Path, own_pid: int) -> int | None:
+    """PID of another live process holding the runtime lock of `root`, if any."""
+    lock = _read_lock_file(root / _LOCK_FILENAME) or {}
+    pid = lock.get("pid") if isinstance(lock, dict) else None
+    if isinstance(pid, int) and pid != own_pid and _pid_alive(pid):
+        return pid
+    return None
 
 
 def acquire(data_dir: Path, app_version: str | None = None) -> dict:

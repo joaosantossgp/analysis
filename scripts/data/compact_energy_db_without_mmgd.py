@@ -180,7 +180,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--source-db", help="Source energy_kpis.db. Defaults to the configured runtime DB.")
     parser.add_argument("--output-db", help="Candidate DB path. Defaults beside source DB.")
-    parser.add_argument("--data-dir", help="CVMAnalytics data root. Defaults to the configured runtime data root.")
+    parser.add_argument("--data-dir", help="Analytics data root. Defaults to the configured runtime data root.")
     return parser.parse_args()
 
 

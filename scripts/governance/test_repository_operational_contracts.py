@@ -75,8 +75,8 @@ def test_release_workflow_builds_once_with_the_decided_version_and_never_rebuild
     assert set(jobs) == {"decide", "build", *PUBLISH_JOBS}
     assert ".\\desktop\\build_desktop.ps1 -Version $env:RELEASE_VERSION" in build
     assert jobs["build"]["env"]["RELEASE_VERSION"] == "${{ needs.decide.outputs.version }}"
-    assert "CVMAnalytics-windows-v$env:RELEASE_VERSION.zip" in build
-    assert "$roots -contains 'CVMAnalytics.exe' -and $roots -contains '_internal'" in build
+    assert "Analytics-windows-v$env:RELEASE_VERSION.zip" in build
+    assert "$roots -contains 'Analytics.exe' -and $roots -contains '_internal'" in build
     assert '"/DAppVersion=$env:RELEASE_VERSION"' in build and "desktop\\installer.iss" in build
     assert build.index("build_desktop.ps1") < build.index("Compress-Archive") < build.index("installer.iss")
     for name, job in jobs.items():
@@ -115,12 +115,12 @@ def test_release_workflow_keeps_the_smoke_tested_installer_in_the_candidate() ->
     assert build["outputs"]["setup_sha256"] == "${{ steps.installer.outputs.setup_sha256 }}"
     assert "setup_sha256=$hash" in steps["installer"]["run"]
     smoke = _run_source(build)
-    for check in ("/VERYSILENT", "unins000.exe", "Documents\\CVMAnalytics", "Uninstall left $dir behind."):
+    for check in ("/VERYSILENT", "unins000.exe", "Documents\\analytics_data", "Uninstall left $dir behind."):
         assert check in smoke, check
     upload = next(step for step in build["steps"] if step.get("uses", "").startswith("actions/upload-artifact@"))
     assert upload["with"]["name"] == "publication-candidate"
     assert upload["with"]["path"].splitlines() == [
-        f"CVMAnalytics-{name}-v${{{{ needs.decide.outputs.version }}}}.{ext}"
+        f"Analytics-{name}-v${{{{ needs.decide.outputs.version }}}}.{ext}"
         for name, extensions in (("windows", ("zip", "zip.sha256")), ("Setup", ("exe", "exe.sha256")))
         for ext in extensions
     ]
@@ -134,15 +134,18 @@ def test_installer_is_per_user_and_its_uninstaller_never_touches_user_data() -> 
 
     assert directives["PrivilegesRequired"] == "lowest"
     assert "PrivilegesRequiredOverridesAllowed" not in directives  # never an elevated all-users install
-    assert directives["DefaultDirName"] == "{localappdata}\\Programs\\CVMAnalytics"
+    assert directives["DefaultDirName"] == "{localappdata}\\Programs\\Analytics"
     assert directives["AppVersion"] == "{#AppVersion}"
-    assert directives["OutputBaseFilename"] == "CVMAnalytics-Setup-v{#AppVersion}"
-    assert re.search(r'^Source: "\.\.\\dist\\CVMAnalytics\\\*"; DestDir: "\{app\}"', script, re.M)
-    assert re.search(r'^Name: "\{autoprograms\}\\CVM Analytics"', script, re.M)
+    assert directives["OutputBaseFilename"] == "Analytics-Setup-v{#AppVersion}"
+    assert re.search(r'^Source: "\.\.\\dist\\Analytics\\\*"; DestDir: "\{app\}"', script, re.M)
+    assert re.search(r'^Name: "\{autoprograms\}\\Analytics"', script, re.M)
     assert re.search(r'^Name: "desktopicon";.*Flags: unchecked$', script, re.M)
     # Deletions are limited to the two bundle entries the updater swaps, inside {app}.
     deletions = re.findall(r'^Type: \w+; Name: "([^"]+)"', script, re.M)
-    assert set(deletions) == {"{app}\\_internal", "{app}\\CVMAnalytics.exe"}
+    assert set(deletions) == {
+        r"{app}\_internal", r"{app}\Analytics.exe", r"{app}\CVMAnalytics.exe",
+        r"{autoprograms}\CVM Analytics.lnk", r"{autodesktop}\CVM Analytics.lnk",
+    }
     lowered = "\n".join(line for line in script.lower().splitlines() if not line.startswith(";"))
     for user_data in ("{userdocs}", "{commondocs}", "documents\\cvmanalytics", "{localappdata}\\cvmanalytics"):
         assert user_data not in lowered, user_data
@@ -212,8 +215,8 @@ def test_candidate_test_command_verifies_before_launch_and_is_documented() -> No
     assert '"publication-candidate", "publication-decision"' in script
     assert "name=publication-candidate" in script  # how "latest" is resolved
     assert "Refusing to open this candidate" in script
-    assert "Get-Process -Name CVMAnalytics" in script
-    assert "CVMAnalytics-candidates" in script
+    assert "Get-Process -Name Analytics,CVMAnalytics" in script
+    assert "Analytics-candidates" in script
     # Nothing is extracted or launched before the checksum matches.
     assert script.index("Get-FileHash") < script.index("Expand-Archive") < script.index("Start-Process")
     release_process = (ROOT / "docs/release-process.md").read_text(encoding="utf-8")

@@ -473,7 +473,7 @@ def build_default_model_mapping(
     return ModelMappingDefinition(
         preset_id=SYSTEM_DEFAULT_PRESET_ID,
         name="Default",
-        description="System default model mapping shipped with CVMAnalytics.",
+        description="System default model mapping shipped with Analytics.",
         origin="system",
         default_mapping_version=DEFAULT_MAPPING_VERSION,
         entries=tuple(entries),

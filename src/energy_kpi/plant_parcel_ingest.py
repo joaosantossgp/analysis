@@ -68,7 +68,7 @@ CCEE_KNOWN_RESOURCES = {
 
 logger = logging.getLogger(__name__)
 
-USER_AGENT = "CVMAnalytics/energy-plant-parcels"
+USER_AGENT = "Analytics/energy-plant-parcels"
 
 SOURCE_CCEE_MONTHLY = "ccee_plant_parcel_monthly"
 SOURCE_CCEE_HOURLY = "ccee_plant_generation_hourly"

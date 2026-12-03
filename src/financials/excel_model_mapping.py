@@ -328,7 +328,7 @@ class ExcelModelMappingMixin:
         ws.repeat_rows(0, header_row + 2)
         ws.set_margins(left=0.4, right=0.4, top=0.5, bottom=0.5)
         ws.set_header(f"&L{MODEL_SHEET} &R{company_name}")
-        ws.set_footer("&LCVMAnalytics &CPage &P of &N &R&D")
+        ws.set_footer("&LAnalytics &CPage &P of &N &R&D")
         ws.print_area(0, 0, cur, max(3, 2 + len(periods)))
 
     def _write_section_heading(self, ws, row: int, label: str) -> int:

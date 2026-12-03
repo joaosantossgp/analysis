@@ -57,7 +57,7 @@ export function createMockExcelMethods(): Partial<BridgeApi> {
         {
           preset_id: "system:default",
           name: "Default",
-          description: "System default model mapping shipped with CVMAnalytics.",
+          description: "System default model mapping shipped with Analytics.",
           origin: "system",
           default_mapping_version: "model-mapping-v1",
           sector_tags: [],
@@ -73,7 +73,7 @@ export function createMockExcelMethods(): Partial<BridgeApi> {
       mapping: {
         preset_id: "system:default",
         name: "Default",
-        description: "System default model mapping shipped with CVMAnalytics.",
+        description: "System default model mapping shipped with Analytics.",
         origin: "system",
         default_mapping_version: "model-mapping-v1",
         sector_tags: [],
