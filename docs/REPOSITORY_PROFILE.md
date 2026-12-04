@@ -9,9 +9,9 @@ Local-first Windows desktop financial data tool for Brazilian public companies, 
 
 ## Website / Homepage
 
-[CVMAnalytics landing page](https://joaosantossgp.github.io/analysis/), sourced from
-`apps/landing/` and deployed by
-[deploy-landing.yml](../.github/workflows/deploy-landing.yml#L39).
+None. The landing page and its GitHub Pages deploy were removed (#772); the
+product is distributed through [GitHub Releases](https://github.com/joaosantossgp/analysis/releases).
+The repository homepage setting was cleared on 2026-12-04 (#677).
 The product runtime is the packaged Windows desktop executable.
 
 ## Topics
@@ -43,12 +43,12 @@ versioning and updater contract is [build-release.md](build-release.md).
 
 ## Update commands
 
-Run only for an intended profile update; these commands do not deploy the landing page.
+Run only for an intended profile update.
 
 ```bash
 gh repo edit joaosantossgp/analysis \
   --description "Local-first Windows desktop financial data tool for Brazilian public companies, built with Python, SQLite, pywebview, and Vite." \
-  --homepage "https://joaosantossgp.github.io/analysis/" \
+  --homepage "" \
   --add-topic brazilian-market --add-topic cvm --add-topic data-pipeline \
   --add-topic desktop-app --add-topic equity-research --add-topic financial-data \
   --add-topic python --add-topic pywebview --add-topic sqlite \
