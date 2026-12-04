@@ -53,7 +53,8 @@ build and integrity contract.
   `desktop/build_desktop.ps1 -Version <decided version>` and fails unless
   `desktop/__version__.py` holds that version and `desktop/_build_info.py`
   holds the candidate commit. Nothing is committed to `main`; the source-tree
-  version stays a dev fallback.
+  file is dev only and reports the newest local release tag reachable from
+  `HEAD` as `<version> (dev)`, or `dev` without git or tags (#757).
 - **One candidate, verified at publication.** The build job packages
   `Analytics-windows-v<version>.zip` (flat root checked) and builds
   `Analytics-Setup-v<version>.exe` from the same `dist\Analytics`
