@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 108" width="180" height="108" fill="none" role="img" aria-label="Analytics">
   <g transform="translate(58 6)">
     <rect x="10" y="34" width="12" height="20" rx="2.5" fill="#0D1117" />
-    <rect x="26" y="22" width="12" height="32" rx="2.5" fill="#0D1117" />
+    <rect x="26" y="10" width="12" height="24" rx="2.5" fill="#0D1117" />
     <rect x="42" y="10" width="12" height="44" rx="2.5" fill="#e0660a" />
   </g>
   <text
