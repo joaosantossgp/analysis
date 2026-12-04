@@ -72,7 +72,8 @@ Rebuild `cvm_financials.db` on one standard. SQLite stays. Owner decisions of
 6. **Every table belongs to one class** (below), which fixes who may write it
    and whether a data update may delete it.
 7. **One engine factory** sets the pragmas: `journal_mode = WAL`,
-   `synchronous = NORMAL`, `foreign_keys = ON`, `busy_timeout = 5000`.
+   `synchronous = NORMAL`, `foreign_keys = ON`, `busy_timeout = 30000`
+   (raised from 5000 by #761 so writers outlast the mart rebuild).
 8. **Versioned schema.** `PRAGMA user_version` plus ordered, forward-only
    migrations recorded in `schema_migrations`. No `CREATE TABLE IF NOT EXISTS`
    or `ALTER TABLE` outside a migration.
@@ -515,7 +516,9 @@ end of every data update, with or without the flag. Decisions:
   9.8 s from the view on the 500-company sample, so about 2.9 s and 8.6 s for
   436 companies. It holds the write lock for that long: a concurrent company
   import waits `busy_timeout` (5 s) and then retries through the scraper's
-  database-error retry.
+  database-error retry. Measured later at 12.6-14.4 s on the full dev data;
+  writers without a retry (worker heartbeat diagnostics, analyst edits) failed
+  with `database is locked`, so `busy_timeout` is now 30 s (#761).
 - **Sample, not a budget.** `scripts/diagnostics/compare_financial_reads.py`
   reads every public financial output four ways (flag off/on, raw/marts) and
   diffs it against flag off with raw reads: 0 differences on the Vale 2024

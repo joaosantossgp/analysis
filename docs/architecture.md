@@ -215,7 +215,7 @@ instead of silently falling back to remote services.
 
 - **One engine factory.** `create_sqlite_engine` in `src/platform/db.py`
   (`build_engine` resolves the settings URL and calls it; `CVMDatabase` uses it
-  too) sets `busy_timeout = 5000`, `journal_mode = WAL`, `synchronous = NORMAL`,
+  too) sets `busy_timeout = 30000`, `journal_mode = WAL`, `synchronous = NORMAL`,
   `foreign_keys = ON`, `temp_store = MEMORY` and `cache_size` on every new
   connection. Exceptions: the read-only probe in `get_local_database_state`
   (`desktop/bridge_api/status.py`) cannot switch a database to WAL, and the
