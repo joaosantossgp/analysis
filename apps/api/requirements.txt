@@ -2,3 +2,4 @@
 fastapi>=0.115
 uvicorn[standard]>=0.32
 sentry-sdk[fastapi]>=2.0,<3  # 3.0 drops the fastapi extra and transaction_style
+opentelemetry-api<1.46  # shortcut: 1.46 breaks FastAPI 0.165 telemetry (#767); drop once FastAPI supports it
