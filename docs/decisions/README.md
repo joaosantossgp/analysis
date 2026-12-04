@@ -24,7 +24,8 @@ This directory holds the durable architectural decisions made on this project.
 | [0009](0009-curated-gics-classification.md) | Curated GICS classification |
 | [0010](0010-shell-owned-data-updates.md) | Shell-owned data updates |
 | [0011](0011-build-once-publications-and-update-channels.md) | Build-once publications and update channels (accepted; implemented) |
-| [0012](0012-financial-database-redesign.md) | Financial database redesign (accepted; not yet implemented) |
+| [0012](0012-financial-database-redesign.md) | Financial database redesign (accepted; implemented, the application of 0013 to `cvm_financials.db`) |
+| [0013](0013-data-contract.md) | Data contract for every database (accepted; check in #777) |
 | [Energy/Utilities driver pilot](energy-utilities-driver-pilot-contract.md) | Energy/Utilities system-driver pilot contract |
 | [Canonical entity registry](canonical-entity-registry-contract.md) | Canonical entity registry contract (withdrawn 2026-10-29) |
 | [Entity registry migration](entity-registry-migration-and-release.md) | Entity registry migration and v0.31.0 release plan (withdrawn 2026-10-29) |

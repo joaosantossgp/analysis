@@ -12,6 +12,7 @@ Analytics must distinguish source reliability and data type explicitly.
 | User import | Operator-provided files | Manual source/import workflows and market-cap snapshots |
 | Calculated | Derived by Analytics | KPIs, model formulas, checks, coverage scores, transformed quarterly values |
 | Curated | Assigned by Analytics with recorded basis, confidence and evidence; not an official classification | GICS sub-industry per company (`data/curation/gics_curated.csv`, see `reference/gics-import.md`) |
+| Internal | The asset manager's own records, from the shared base ([ADR 0013](decisions/0013-data-contract.md)) | Fund portfolios received from fund administrators (`portfolios` package, not yet read by the app) |
 | Estimated/planned | Not implemented or not fully validated | Product workflow ideas, coverage-plan prompts, future methodology templates |
 
 External and unofficial sources must never be described as equivalent to CVM or

@@ -18,6 +18,7 @@ Read before touching a specific area:
 | `src/` or `apps/api/` | `docs/CONTEXT.md` |
 | Any Vite UI screen in `apps/desktop-web` | [`docs/skills/CVMANALYTICS_VITE_UI_SKILL.md`](docs/skills/CVMANALYTICS_VITE_UI_SKILL.md), `docs/PRODUCT.md`, `docs/DESIGN.md` |
 | Data, sources, storage, financial logic | `docs/data-sources.md` |
+| Any database schema (tables, columns, migrations), SQLite or PostgreSQL | `docs/decisions/0013-data-contract.md` (then ADR 0012 for `cvm_financials.db`) |
 | New features or feature fit | `docs/PRODUCT_DIRECTION.md` |
 | Indicators module | `docs/reference/indicators-module.md` |
 | Energy/Utilities system drivers | `docs/decisions/energy-utilities-driver-pilot-contract.md` (then verify current repo evidence) |

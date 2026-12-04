@@ -37,6 +37,14 @@ Keep detail in the owning contract or dated evidence. Last updated: 2026-12-04.
 - Product rename (#744, #753): the first Analytics release requires the manual installer. It upgrades the existing installation in place. On launch, the app renames the former Documents data folder to `analytics_data`. If both folders exist it stops before opening the database.
 
 - [GitHub Issues](https://github.com/joaosantossgp/analysis/issues) owns live work status.
+- Team tool and shared data (owner decision, 2026-12-04): Analytics becomes the
+  asset manager's team tool, keeping only per-user data and reading shared data
+  (CVM, prices, portfolios) from the reach_panel PostgreSQL. First of five
+  projects: one data contract for every database (goal #775).
+  [ADR 0013](decisions/0013-data-contract.md) is accepted (rules, logical types,
+  table classes, zones, package manifest, glossary); the check that enforces it
+  here is #777, the adoption in reach_panel is joaosantossgp/reach_panel#746.
+  No database or user-visible change yet.
 - Home has no widgets (owner decision, 2026-12-03, #750): the old widget set was
   removed and widgets will be rebuilt later; see the
   [Home contract](PRODUCT.md#primary-navigation-and-home).
