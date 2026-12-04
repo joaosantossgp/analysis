@@ -25,6 +25,8 @@ data/metadata/b3_companies_cache.json
 /data/dev-runtime/
 # Dev data backups of the dev panel; see desktop/dev_data_actions.py
 /data/dev-runtime.backup/
+# Persistent WebView2 profile of source runs; see _webview_storage_path in desktop/app.py
+/data/webview/
 # Marks a data-sensitive worktree (isolated dev data); see desktop/dev_data.py
 /.dev-data-isolated
 data/onboarding_state.json
