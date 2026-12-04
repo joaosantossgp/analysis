@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import threading
+import time
 from dataclasses import replace
 
 import pytest
 
-from src.platform.db import build_engine
+from src.platform.db import build_engine, create_sqlite_engine
 from src.platform.settings import build_settings
 
 
@@ -33,7 +35,7 @@ def test_cvm_database_rejects_a_non_sqlite_database_url(monkeypatch, tmp_path):
         CVMDatabase(str(tmp_path / "x.db"))
 
 
-_STANDARD_PRAGMAS = {"journal_mode": "wal", "synchronous": 1, "foreign_keys": 1, "busy_timeout": 5000}
+_STANDARD_PRAGMAS = {"journal_mode": "wal", "synchronous": 1, "foreign_keys": 1, "busy_timeout": 30000}
 
 
 def _pragmas(conn) -> dict:
@@ -53,3 +55,30 @@ def test_every_financial_database_connection_gets_the_standard_pragmas(monkeypat
                 assert _pragmas(second) == _STANDARD_PRAGMAS
         finally:
             engine.dispose()
+
+
+def test_a_write_waits_out_a_write_lock_held_longer_than_five_seconds(tmp_path):
+    # #761: the mart rebuild at the end of a data update holds the write lock for
+    # 12-14 s; a heartbeat or analyst write meanwhile must wait, not fail at 5 s.
+    engine = create_sqlite_engine(f"sqlite:///{tmp_path / 'lock.db'}")
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE t (v INTEGER)")
+    locked = threading.Event()
+
+    def hold_write_lock() -> None:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("INSERT INTO t VALUES (1)")
+            locked.set()
+            time.sleep(6)
+
+    holder = threading.Thread(target=hold_write_lock)
+    holder.start()
+    try:
+        assert locked.wait(5)
+        with engine.begin() as conn:
+            conn.exec_driver_sql("INSERT INTO t VALUES (2)")
+    finally:
+        holder.join()
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql("SELECT COUNT(*) FROM t").scalar() == 2
+    engine.dispose()

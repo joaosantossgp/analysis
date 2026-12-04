@@ -36,7 +36,8 @@ def _set_connection_pragmas(dbapi_connection, _connection_record) -> None:
     cursor = dbapi_connection.cursor()
     try:
         # busy_timeout first: switching a database to WAL waits for its lock.
-        cursor.execute("PRAGMA busy_timeout = 5000")
+        # 30 s outlasts the mart rebuild that ends every data update (12-14 s, #761).
+        cursor.execute("PRAGMA busy_timeout = 30000")
         cursor.execute("PRAGMA journal_mode = WAL")
         cursor.execute("PRAGMA synchronous = NORMAL")
         cursor.execute("PRAGMA temp_store = MEMORY")
