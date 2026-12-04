@@ -30,13 +30,13 @@
       "description": "Identity of this build of the data: the UTC instant the build read its sources. Later builds have later values.",
       "type": "string",
       "format": "date-time",
-      "pattern": "Z$"
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$"
     },
     "built_at": {
       "description": "UTC instant the build finished and wrote this manifest. Not earlier than data_version.",
       "type": "string",
       "format": "date-time",
-      "pattern": "Z$"
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$"
     },
     "source_class": {
       "description": "Source class of the data the package was built from, as in docs/data-sources.md (snake_case). Estimated/planned is never published.",
@@ -51,10 +51,9 @@
       ]
     },
     "tables": {
-      "description": "Every table the package carries, once each.",
+      "description": "Every table the package carries. Names are unique; the builder checks it.",
       "type": "array",
       "minItems": 1,
-      "uniqueItems": true,
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -94,12 +93,14 @@
         "first_date": {
           "description": "Earliest date of the data; null when the package holds no dated rows.",
           "type": ["string", "null"],
-          "format": "date"
+          "format": "date",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
         },
         "last_date": {
           "description": "Latest date of the data; null when the package holds no dated rows.",
           "type": ["string", "null"],
-          "format": "date"
+          "format": "date",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
         },
         "notes": {
           "type": "string"

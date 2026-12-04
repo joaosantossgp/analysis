@@ -127,7 +127,7 @@ The central base has four zones.
 
 | Zone | Holds | Who writes | Rules that apply |
 |---|---|---|---|
-| Received | Files and rows as they arrived (portfolios, CVM files, quotes) | Ingestion | 4, 5, 7, 8 |
+| Received | Files and rows as they arrived (portfolios, CVM files, quotes) | Ingestion | 4, 5, 6 (class Evidence), 7, 8 |
 | Core | Clean, organized facts, one owner each | Ingestion, curation | All |
 | Published | Data packages for Analytics and the `/api/v1` read models | The publication step only; never edited by hand | All, plus the [package manifest](#data-packages) |
 | Work | One area per person | That person | None. Applications never read it |
@@ -167,7 +167,7 @@ against [`0013-data-package-manifest.schema.json`](0013-data-package-manifest.sc
 | `data_version` | UTC instant the build read its sources; identifies this build and increases with each build |
 | `built_at` | UTC instant the build finished; not earlier than `data_version` |
 | `source_class` | Source class of the package's data, in snake_case (`official_reported`, `external_unofficial`, `internal`, ...) |
-| `tables[]` | Per table: `name`, `row_count`, `content_hash` (lowercase hex SHA-256) |
+| `tables[]` | Per table: `name` (unique in the manifest; the builder checks it), `row_count`, `content_hash` (lowercase hex SHA-256) |
 | `coverage` | `entity_kind` (company, fund, asset), `entity_count`, `first_date`, `last_date`, optional `notes` |
 | `status` | `state` (`complete`, `partial`, `failed`) and `reason`, required unless complete |
 
@@ -197,11 +197,11 @@ Known on 2026-12-04, to be entered when the lists are created:
 | Exception | `energy_kpis.db` (every table) | All | Its own goal, deferred by ADR 0012 |
 | Exception | `companies` shape (`gics_*`, `classification_origin`, `coverage_rank`, Portuguese column names) | Naming, types | The ADR 0012 `companies` reshape (not yet done) |
 | Exception | `market_history`, `company_universe` (names, `date`, no foreign key, not `STRICT`) | Naming, types, foreign keys | The ADR 0012 market renames to `market_prices`, `market_cap_rankings` (not yet done) |
-| Exception | Tables still created outside migrations by `src/companies/` modules | Rule 7 | ADR 0012 follow-up (`docs/STATUS.md`) |
+| Exception | Tables still created outside migrations by `src/companies/` modules and `src/financials/marts.py` | Rule 7 | ADR 0012 follow-up (`docs/STATUS.md`) |
 | Exception | reach_panel `tratado` (Portuguese names, references without foreign keys) | Naming, foreign keys | Project 3 |
 | Waiver | `cd_cvm` without a foreign key in `data_update_runs`, `data_update_jobs`, `company_data_status` | Foreign keys | ADR 0012, #726 note |
 | Waiver | `target_id` without a foreign key in `excel_mapping_aliases`, `excel_mapping_overrides` | Foreign keys | ADR 0012, #725 note |
-| Waiver | Non-plural names `company_data_status` and the `*_mart` tables | Naming | ADR 0012, target schema |
+| Waiver | Non-plural names set by ADR 0012: `company_data_status`, `data_update_run_log`, `company_b3_classification`, `b3_classification_refresh_log`, `company_classification_curated`, `company_classification_user`, the `*_mart` tables | Naming | ADR 0012, target schema |
 
 The check, its fixtures and the issues for each exception are #777's to create.
 
@@ -217,8 +217,8 @@ current `tratado` name.
 | CVM account code | `cd_conta` | `cd_conta` | none |
 | Brazilian tax id (company or fund) | `cnpj` | `companies.cnpj` | `fundo.cnpj`, `arquivo_serie.cnpj` |
 | Security ISIN | `isin` | none | `ativo.isin`, `posicao.isin` |
-| B3 trading code | `ticker` | `market_history.ticker`, `companies.ticker_b3` | none |
-| Market data provider symbol | `yahoo_symbol` | none | `simbolo_yahoo` |
+| B3 trading code | `ticker_b3` | `companies.ticker_b3` | none |
+| Market data provider symbol | `yahoo_symbol` | `market_history.ticker` (`PETR4.SA`; kept as `ticker` by ADR 0012) | `simbolo_yahoo` |
 | Asset (instrument) key | `asset_id` | none | `ativo_id` |
 | Asset register table | `assets` | none | `ativo` |
 | Fund key | `fund_id` | none | `fundo_id` |
@@ -237,7 +237,7 @@ current `tratado` name.
 | Close, adjusted close, volume | `close`, `adjusted_close`, `volume` | same | `fechamento`, `fechamento_ajustado`, `volume` |
 | Currency, exchange | `currency`, `exchange` | `source_observations.currency` | `moeda`, `bolsa` |
 | GICS sub-industry | `sub_industry_code` | same | none (`ativo_classificacao` holds sector and group) |
-| GICS sector, industry group | `gics_sector_code`, `gics_industry_group_code` | `gics_sub_industries.sector_code`, `industry_group_code` | `gics_setor_codigo`, `gics_grupo_codigo` |
+| GICS sector, industry group | `sector_code`, `industry_group_code` | `gics_sub_industries.sector_code`, `industry_group_code` | `gics_setor_codigo`, `gics_grupo_codigo` |
 | The manager's own sector list | `internal_sector_code` | none | `setor_reach_codigo` |
 | Asset type, geography | `asset_type_code`, `geography` | none | `tipo_codigo`, `geografia` |
 | Stored source file | `source_files`, `source_file_id` | same | `arquivo`, `arquivo_sha256` |
