@@ -82,6 +82,8 @@ def test_registry_must_list_every_table_and_nothing_else() -> None:
         "companies: class Reference belongs in zone published, not local"]
     assert check.registry_errors({"companies": {"cd_cvm"}}, {"companies": {**entry, "json_columns": ["nope"]}}) == [
         "companies: json column nope does not exist"]
+    assert check.registry_errors({"companies": {"cd_cvm"}}, {"companies": {**entry, "owner": ""}}) == [
+        "companies: registry entry needs an owner"]
 
 
 def test_listed_items_pass_new_ones_fail_and_fixed_ones_must_leave_the_list() -> None:
@@ -104,6 +106,8 @@ def test_list_entries_need_their_reference() -> None:
         check.compare(set(), [{"table": "notes", "rule": "strict"}], [])
     with pytest.raises(ValueError, match="decision"):
         check.compare(set(), [], [{"table": "notes", "rule": "strict"}])
+    with pytest.raises(ValueError, match="unknown rule"):
+        check.compare(set(), [{"table": "notes", "rule": "foreign-key", "issue": 1}], [])
 
 
 def test_migrated_cvm_financials_schema_meets_the_contract() -> None:
