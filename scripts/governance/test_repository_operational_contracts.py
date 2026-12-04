@@ -140,6 +140,10 @@ def test_installer_is_per_user_and_its_uninstaller_never_touches_user_data() -> 
     assert re.search(r'^Source: "\.\.\\dist\\Analytics\\\*"; DestDir: "\{app\}"', script, re.M)
     assert re.search(r'^Name: "\{autoprograms\}\\Analytics"', script, re.M)
     assert re.search(r'^Name: "desktopicon";.*Flags: unchecked$', script, re.M)
+    # The brand icon is read from docs/brand/assets; a moved file would only fail at publication.
+    assert (ROOT / "desktop" / directives["SetupIconFile"].replace("\\", "/")).is_file()
+    assert 'icon=str(ROOT / "docs" / "brand" / "assets" / "analytics.ico")' in (ROOT / "desktop/app.spec").read_text(encoding="utf-8")
+    assert (ROOT / "docs/brand/assets/analytics.ico").is_file()
     # Deletions are limited to the two bundle entries the updater swaps, inside {app}.
     deletions = re.findall(r'^Type: \w+; Name: "([^"]+)"', script, re.M)
     assert set(deletions) == {

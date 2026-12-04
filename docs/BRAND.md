@@ -4,7 +4,7 @@ Compact, machine-parseable brand specification for **Analytics**.
 For implemented Vite desktop UI component rules, see [DESIGN.md](DESIGN.md).
 For the human-readable Portuguese editorial guide, see [Analytics-Direcao-Visual.pdf](brand/Analytics-Direcao-Visual.pdf).
 
-> **Scope note:** This file defines the canonical brand mark, logo rationale, color tokens, typography, and light-surface companion palette. The desktop dark tokens below mirror the live implementation in `apps/desktop-web/src/index.css`. Wiring the logo into `TopBar.tsx`, `desktop/app.spec`, or re-skinning `apps/landing/` is tracked separately; do not assume those files already embed the new assets without inspecting them first.
+> **Scope note:** This file defines the canonical brand mark, logo rationale, color tokens, typography, and light-surface companion palette. The desktop dark tokens below mirror the live implementation in `apps/desktop-web/src/index.css`. The desktop app draws the mark inline in `apps/desktop-web/src/components/shell/TopBar.tsx` and reads `docs/brand/assets/analytics.ico` in place from `desktop/app.spec` (exe, window, taskbar) and `desktop/installer.iss` (`Setup.exe`); moving that file breaks the release build.
 
 ## 1. Brand Thesis & Tone
 
