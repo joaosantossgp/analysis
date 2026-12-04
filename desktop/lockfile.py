@@ -46,8 +46,11 @@ def _pid_alive(pid: int) -> bool:
             PROCESS_QUERY_LIMITED_INFORMATION, False, pid
         )
         if handle:
+            # An exited process still opens while any handle to it is held (#765).
+            code = ctypes.c_ulong()
+            ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code))  # type: ignore[attr-defined]
             ctypes.windll.kernel32.CloseHandle(handle)  # type: ignore[attr-defined]
-            return True
+            return code.value == 259  # STILL_ACTIVE
         # ERROR_ACCESS_DENIED (5): process exists but we lack permission
         return ctypes.windll.kernel32.GetLastError() == 5  # type: ignore[attr-defined]
     try:

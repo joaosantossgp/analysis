@@ -717,7 +717,10 @@ one from a worktree) therefore meet at
 conflict. A data-sensitive worktree locks its own data root.
 
 **Stale lock recovery**: if a lock file exists but the recorded PID is no longer
-alive, the lock is taken over automatically and the event is logged.
+alive, the lock is taken over automatically and the event is logged. On
+Windows a PID is alive only while its exit code is `STILL_ACTIVE`. A process
+that crashed but whose handle another program still holds counts as dead
+(#765).
 
 **Concurrent conflict**: if a lock file exists and the recorded PID is alive
 (another Analytics process is running against the same directory), the

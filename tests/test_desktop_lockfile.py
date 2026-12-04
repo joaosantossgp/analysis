@@ -128,3 +128,17 @@ def test_acquire_creates_parent_dir(tmp_path: Path) -> None:
 
     assert result["owned"] is True
     assert (nested / "runtime.lock").exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows process handles")
+def test_pid_alive_is_false_for_an_exited_process_whose_handle_is_still_open() -> None:
+    import subprocess
+    import sys
+
+    # Popen keeps the child's process handle open after wait(), so OpenProcess on
+    # the dead PID still succeeds: the state a crashed app left behind (#765).
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+
+    assert lockfile._pid_alive(child.pid) is False
+    assert lockfile._pid_alive(os.getpid()) is True
