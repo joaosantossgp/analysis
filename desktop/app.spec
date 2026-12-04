@@ -178,7 +178,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=None,  # TODO: adicionar ícone .ico em Fase 5
+    icon=str(ROOT / "docs" / "brand" / "assets" / "analytics.ico"),  # brand kit: docs/BRAND.md
 )
 
 coll = COLLECT(

@@ -75,12 +75,19 @@ export function TopBar({ onOpenPalette }: Props) {
         borderBottom: "1px solid var(--color-border-default)",
       }}
     >
-      {/* Brand mark */}
+      {/* Brand mark: Ponte, as docs/brand/assets/analytics-mark-dark.svg */}
       <div
-        className="flex items-center px-4 font-mono text-sm font-medium tracking-wider"
+        className="flex items-center gap-1 px-4 text-sm"
         style={{ borderRight: "1px solid var(--color-border-subtle)" }}
       >
-        <span style={{ color: "var(--color-text-primary)" }}>ANALYTICS</span>
+        <svg viewBox="0 0 64 64" width="18" height="18" fill="none" aria-hidden="true">
+          <rect x="10" y="34" width="12" height="20" rx="2.5" fill="var(--color-text-primary)" />
+          <rect x="26" y="10" width="12" height="24" rx="2.5" fill="var(--color-text-primary)" />
+          <rect x="42" y="10" width="12" height="44" rx="2.5" fill="var(--color-action-primary)" />
+        </svg>
+        <span className="font-semibold tracking-[0.13em]" style={{ color: "var(--color-text-primary)" }}>
+          ANALYTICS
+        </span>
       </div>
 
       {/* Module nav */}

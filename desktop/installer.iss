@@ -23,6 +23,7 @@ DefaultDirName={localappdata}\Programs\Analytics
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\Analytics.exe
+SetupIconFile=..\docs\brand\assets\analytics.ico
 OutputDir=..\dist
 OutputBaseFilename=Analytics-Setup-v{#AppVersion}
 ; CloseApplications keeps its default (yes): a running app is detected and the
