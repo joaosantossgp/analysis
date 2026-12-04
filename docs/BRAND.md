@@ -23,13 +23,13 @@ For the human-readable Portuguese editorial guide, see [Analytics-Direcao-Visual
 
 ## 2. Logo System & Design Rationale
 
-**Approved mark:** **Série Pura** (`pure-series`) — three solid vertical columns in an exact arithmetic progression with tempered corners and a single surgical orange accent on the tallest column.
+**Approved mark:** **Ponte** (`bridge`) — three solid vertical columns drawn as a bridge chart: opening value, floating change and closing total, with tempered corners and a single orange accent on the total. It replaced the earlier three ascending bars ("Série Pura"), which read as Google Analytics and as a rising-chart cliché; never draw the mark as three bars rising from one baseline.
 
 ### Rationale (Why It Looks This Way)
-1. **Arithmetic height progression (`20 / 32 / 44` on a `64×64` grid):** Three identical `12 u` wide pillars separated by uniform `4 u` gutters rising in equal `+12 u` steps. Communicates structured comparative time-series analysis and mathematical discipline rather than volatile market speculation.
-2. **Flat baseline (`y = 54`):** All columns sit on one level foundation, symbolizing local-first audited CVM ground truth.
+1. **Bridge chart (`20 + 24 = 44` on a `64×64` grid):** Three identical `12 u` wide columns separated by uniform `4 u` gutters. The first is the opening value (`20 u`), the middle one floats as the change (`24 u`) and the third closes on the total (`44 u`). The heights add up inside the mark.
+2. **Floating middle column:** It starts where the first column ends (`y = 34`) and rises to the top of the third (`y = 10`). The first and third columns stand on the baseline (`y = 54`). This is the analyst's own figure for explaining how one number becomes another.
 3. **Solid mass with tempered corners (`rx = 2.5`):** Avoids hairline collapse at `16×16 px` on Windows taskbars while softening raw brutalist sharpness without losing institutional gravitas.
-4. **Two neutral columns + third column in brand orange:** Neutral columns hold historical context; the single orange column marks the analytical focal point (current period / synthesis / decision) using the exact accent token of the desktop UI.
+4. **Two neutral columns + third column in brand orange:** Neutral columns hold the opening value and the change; the single orange column marks the analytical focal point (current period / synthesis / decision) using the exact accent token of the desktop UI.
 5. **Wordmark (`ANALYTICS`):** Uppercase `Inter` SemiBold (`600`), `+0.13em` tracking (`letter-spacing: 3.12` at `24px`), establishing calm institutional authority distinct from `JetBrains Mono` data cells.
 
 ### Geometry, Clearspace & Minimum Sizes
@@ -37,10 +37,10 @@ For the human-readable Portuguese editorial guide, see [Analytics-Direcao-Visual
 - **Reference unit:** `x = 12 u` (width of one column).
 - **Bar coordinates (`64×64`):**
   - Bar 1 (neutral): `x="10" y="34" width="12" height="20" rx="2.5"`
-  - Bar 2 (neutral): `x="26" y="22" width="12" height="32" rx="2.5"`
+  - Bar 2 (neutral, floating): `x="26" y="10" width="12" height="24" rx="2.5"`
   - Bar 3 (accent): `x="42" y="10" width="12" height="44" rx="2.5"`
-- **App icon tile (`analytics-icon-app.svg`):** `64×64` rounded square (`x="1" y="1" width="62" height="62" rx="12" fill="#0a0a0a" stroke="#2a2a2a" stroke-width="2"`) with the exact even-integer columns (`x="10, 26, 42"`, `width="12"`, `y="34, 22, 10"`, `height="20, 32, 44"`, `rx="2.5"`) so `32`, `64`, `128`, `256`, `512`, and `1024 px` renders stay pixel-snapped without sub-pixel edge blur (`24` and `48 px` `.ico`/PNG frames use a matching `24×24` integer grid).
-- **16 px optical master (`favicon.svg`):** Integer-snapped `viewBox="0 0 16 16"` (`x="3, 7, 11"`, `width="2"`, heights `5 / 8 / 10`, `rx="0.5"`) inside `#0a0a0a` tile (`rx="3"`, `stroke="#2a2a2a"`) to eliminate sub-pixel blur.
+- **App icon tile (`analytics-icon-app.svg`):** `64×64` rounded square (`x="1" y="1" width="62" height="62" rx="12" fill="#0a0a0a" stroke="#2a2a2a" stroke-width="2"`) with the exact even-integer columns (`x="10, 26, 42"`, `width="12"`, `y="34, 10, 10"`, `height="20, 24, 44"`, `rx="2.5"`) so `32`, `64`, `128`, `256`, `512`, and `1024 px` renders stay pixel-snapped without sub-pixel edge blur (`24` and `48 px` `.ico`/PNG frames use a matching `24×24` integer grid: `x="4, 10, 16"`, `width="4"`, `y="12, 4, 4"`, `height="8, 8, 16"`).
+- **16 px optical master (`favicon.svg`):** Integer-snapped `viewBox="0 0 16 16"` (`x="3, 7, 11"`, `width="2"`, `y="8, 3, 3"`, heights `5 / 5 / 10`, `rx="0.5"`) inside `#0a0a0a` tile (`rx="3"`, `stroke="#2a2a2a"`) to eliminate sub-pixel blur.
 - **Clearspace:** Minimum `1x` empty margin around mark and lockups. Horizontal mark-to-wordmark gap ≈ `1.15x`.
 - **Minimum sizes:** `16×16 px` OS icon/favicon (`favicon.svg` / `analytics.ico`), `18×18 px` desktop TopBar mark, `112 px` wide horizontal lockup, `72 px` wide stacked lockup, `6 mm` print mark / `24 mm` print lockup.
 - **Lockup SVG font note:** Exported lockup SVGs declare `Inter` (`apps/desktop-web/public/fonts/Inter-Variable.woff2`) with system sans fallbacks; high-DPI lockup PNGs and the Brand PDF embed genuine `Inter` glyphs directly.
