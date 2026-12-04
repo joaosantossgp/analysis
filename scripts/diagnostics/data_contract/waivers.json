@@ -1,0 +1,19 @@
+[
+  {"table": "data_update_runs", "column": "cd_cvm", "rule": "foreign_key", "decision": "ADR 0012, #726 note: cd_cvm of a run or status may name a company not in companies"},
+  {"table": "data_update_jobs", "column": "cd_cvm", "rule": "foreign_key", "decision": "ADR 0012, #726 note: cd_cvm of a run or status may name a company not in companies"},
+  {"table": "company_data_status", "column": "cd_cvm", "rule": "foreign_key", "decision": "ADR 0012, #726 note: cd_cvm of a run or status may name a company not in companies"},
+  {"table": "excel_mapping_aliases", "column": "target_id", "rule": "foreign_key", "decision": "ADR 0012, #725 note: a mapping target can exist only in code"},
+  {"table": "excel_mapping_entries", "column": "target_id", "rule": "foreign_key", "decision": "ADR 0012, #725 note: a mapping target can exist only in code"},
+  {"table": "excel_mapping_overrides", "column": "target_id", "rule": "foreign_key", "decision": "ADR 0012, #725 note: a mapping target can exist only in code"},
+  {"table": "financial_values", "column": "line_id", "rule": "foreign_key", "decision": "ADR 0012, target schema (Analytical): line_id is the published LINE_ID_BASE code, not a reference"},
+  {"table": "qa_events", "column": "line_id", "rule": "foreign_key", "decision": "ADR 0012, target schema (Analytical): line_id is the published LINE_ID_BASE code, not a reference"},
+  {"table": "data_update_jobs", "column": "worker_id", "rule": "foreign_key", "decision": "ADR 0012, target schema (Operations): worker_id names a worker process, not a row"},
+  {"table": "company_data_status", "rule": "plural", "decision": "ADR 0012, target schema: non-plural name kept"},
+  {"table": "data_update_run_log", "rule": "plural", "decision": "ADR 0012, target schema: non-plural name kept"},
+  {"table": "company_classification_curated", "rule": "plural", "decision": "ADR 0012, target schema: non-plural name kept"},
+  {"table": "company_classification_user", "rule": "plural", "decision": "ADR 0012, target schema: non-plural name kept"},
+  {"table": "coverage_decision_history", "rule": "plural", "decision": "ADR 0012, target schema: non-plural name kept"},
+  {"table": "company_financial_directory_mart", "rule": "plural", "decision": "ADR 0012, target schema (Marts): *_mart names"},
+  {"table": "company_financial_period_mart", "rule": "plural", "decision": "ADR 0012, target schema (Marts): *_mart names"},
+  {"table": "company_kpi_account_mart", "rule": "plural", "decision": "ADR 0012, target schema (Marts): *_mart names"}
+]
