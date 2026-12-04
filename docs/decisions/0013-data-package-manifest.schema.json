@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/joaosantossgp/analysis/blob/main/docs/decisions/0013-data-package-manifest.schema.json",
+  "title": "Data package manifest (ADR 0013)",
+  "description": "The manifest every version of a shared data package carries. Contract: docs/decisions/0013-data-contract.md#data-packages.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "package",
+    "schema_version",
+    "data_version",
+    "built_at",
+    "source_class",
+    "tables",
+    "coverage",
+    "status"
+  ],
+  "properties": {
+    "package": {
+      "description": "Package name: lowercase snake_case. Initial packages: cvm, market_prices, portfolios.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+    },
+    "schema_version": {
+      "description": "Shape of the package's tables. A change that breaks a reader bumps it.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "data_version": {
+      "description": "Identity of this build of the data: the UTC instant the build read its sources. Later builds have later values.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$"
+    },
+    "built_at": {
+      "description": "UTC instant the build finished and wrote this manifest. Not earlier than data_version.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$"
+    },
+    "source_class": {
+      "description": "Source class of the data the package was built from, as in docs/data-sources.md (snake_case). Estimated/planned is never published.",
+      "enum": [
+        "official_reported",
+        "official_external_dataset",
+        "external_unofficial",
+        "user_import",
+        "calculated",
+        "curated",
+        "internal"
+      ]
+    },
+    "tables": {
+      "description": "Every table the package carries. Names are unique; the builder checks it.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "row_count", "content_hash"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+          },
+          "row_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "content_hash": {
+            "description": "Lowercase hex SHA-256 of the table's content, computed as ADR 0013 defines.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      }
+    },
+    "coverage": {
+      "description": "What the package covers, so a reader can tell partial or stale data.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entity_kind", "entity_count", "first_date", "last_date"],
+      "properties": {
+        "entity_kind": {
+          "description": "What one entity is, for example company, fund or asset.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+        },
+        "entity_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "first_date": {
+          "description": "Earliest date of the data; null when the package holds no dated rows.",
+          "type": ["string", "null"],
+          "format": "date",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "last_date": {
+          "description": "Latest date of the data; null when the package holds no dated rows.",
+          "type": ["string", "null"],
+          "format": "date",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    },
+    "status": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "reason"],
+      "properties": {
+        "state": {
+          "enum": ["complete", "partial", "failed"]
+        },
+        "reason": {
+          "description": "Why the build is partial or failed; null only when complete.",
+          "type": ["string", "null"]
+        }
+      },
+      "if": {
+        "properties": { "state": { "const": "complete" } }
+      },
+      "then": {
+        "properties": { "reason": { "type": "null" } }
+      },
+      "else": {
+        "properties": { "reason": { "type": "string", "minLength": 1 } }
+      }
+    }
+  }
+}
