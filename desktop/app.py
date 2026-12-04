@@ -71,6 +71,8 @@ _RECOVERY_LOG_NAME = "recovery.log"
 _VITE_DEV_PORT = 5173
 _VITE_DEV_URL = f"http://127.0.0.1:{_VITE_DEV_PORT}"
 _VITE_DEV_PORT_MAX = 5199
+# Fixed, below Windows' ephemeral range (49152+): localStorage is keyed by origin, port included.
+_VITE_STATIC_PORT = 47615
 _WIDTH, _HEIGHT = 1280, 820
 _BG = "#0a0a0a"
 _STARTUP_TIMEOUT = 15  # segundos — bundle pode demorar mais no primeiro boot
@@ -110,8 +112,9 @@ def _legacy_localappdata_root() -> Path:
     """Pre-Phase-3C location of runtime data: %LOCALAPPDATA%\\CVMAnalytics.
 
     Still used by the updater (`desktop/updater.py`) and `update_helper.ps1`
-    for staging/rollback. Kept as a migration source for the active runtime
-    data root.
+    for staging/rollback, and for the packaged WebView2 profile
+    (`_webview_storage_path`). Kept as a migration source for the active
+    runtime data root.
     """
     base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
     return Path(base) / _USER_DATA_DIR_NAME
@@ -907,12 +910,17 @@ def _start_vite_static_server(dist: Path) -> tuple[object, int]:
     features (fetch, importmaps, cross-origin isolation) when content is
     loaded from `file://`. A local HTTP server avoids that class of
     problems and gives the SPA normal same-origin HTTP behavior. The server
-    binds to a random free loopback port so multiple
-    instances do not collide.
+    binds a fixed loopback port so the origin, and with it the UI's
+    localStorage, stays the same across launches. When that port is taken
+    it falls back to a random free one for this launch.
     """
     from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer  # noqa: PLC0415
 
     dist_str = str(dist)
+
+    class _Server(ThreadingHTTPServer):
+        # On Windows SO_REUSEADDR lets a second program bind the same port; fail and fall back instead.
+        allow_reuse_address = False
 
     class _QuietHandler(SimpleHTTPRequestHandler):
         def __init__(self, *args: object, **kwargs: object) -> None:
@@ -925,7 +933,21 @@ def _start_vite_static_server(dist: Path) -> tuple[object, int]:
             # builds have no console; this is just noise in dev too.
             return
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _QuietHandler)
+        def end_headers(self) -> None:
+            # The WebView2 profile persists: revalidate so an update never runs a cached index.html.
+            self.send_header("Cache-Control", "no-cache")
+            super().end_headers()
+
+    try:
+        server = _Server(("127.0.0.1", _VITE_STATIC_PORT), _QuietHandler)
+    except OSError as exc:
+        message = (
+            f"UI port {_VITE_STATIC_PORT} unavailable ({exc}); using a random port, "
+            "so saved UI preferences do not load this session"
+        )
+        print(f"[desktop] {message}")
+        _log_recovery(_runtime_lock_dir(), message)
+        server = _Server(("127.0.0.1", 0), _QuietHandler)
     port = server.server_address[1]
     threading.Thread(
         target=server.serve_forever,
@@ -933,6 +955,24 @@ def _start_vite_static_server(dist: Path) -> tuple[object, int]:
         daemon=True,
     ).start()
     return server, port
+
+
+def _webview_storage_path() -> Path:
+    """Persistent WebView2 profile, so the UI's localStorage preferences survive restarts.
+
+    Packaged: under %LOCALAPPDATA% beside the updater's staging, not the
+    Documents data root (often OneDrive-synced). Source: beside
+    data/dev-runtime, never inside it: a dev data reset renames that folder
+    and WebView2 keeps its profile files locked.
+    """
+    if _bundled():
+        return _legacy_localappdata_root() / "WebView2"
+    return _repo_root() / "data" / "webview"
+
+
+def _start_webview(debug: bool) -> None:
+    # pywebview defaults to private mode: a throwaway profile that loses localStorage on exit.
+    webview.start(debug=debug, private_mode=False, storage_path=str(_webview_storage_path()))
 
 
 def _stop_vite_dev_server(proc: subprocess.Popen[bytes] | None) -> None:
@@ -1280,7 +1320,7 @@ def main() -> None:
     ).start()
 
     try:
-        webview.start(debug=debug_mode)
+        _start_webview(debug=debug_mode)
     finally:
         lockfile.release()
         _stop_vite_dev_server(server_proc)

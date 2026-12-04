@@ -116,6 +116,29 @@ the worktree's own folder and ignores the marker.
 It does not redirect every output path; see the
 [development guide's path rules](development.md#data-paths).
 
+## UI preferences (WebView2 profile)
+
+Per-computer UI preferences (Settings · Figure animations, indicator favorites
+and configs, table order) live in the UI's `localStorage`, inside the WebView2
+profile. `_start_webview()` in `desktop/app.py` turns off pywebview's default
+private mode and keeps the profile in `_webview_storage_path()`:
+
+| Run | Profile folder |
+|---|---|
+| Packaged | `%LOCALAPPDATA%\CVMAnalytics\WebView2\` |
+| Source (dev or not) | `<checkout>\data\webview\` (git-ignored) |
+
+The profile is outside the data roots, so a dev data reset or a different
+`CVM_DATA_DIR` keeps the preferences, and each worktree has its own.
+
+`localStorage` is keyed by origin, port included, so the packaged UI is served on
+the fixed loopback port `47615` (`_VITE_STATIC_PORT`); dev mode uses the Vite dev
+port (`5173` unless taken). When `47615` is taken, that launch falls back to a
+random port, saved preferences do not load for that session, and the reason is
+written to `recovery.log` in the active data root. The static server sends
+`Cache-Control: no-cache`, so the persistent HTTP cache never serves an
+`index.html` from before an update.
+
 ## Dev commands
 
 ### Default dev (shared dev data)
