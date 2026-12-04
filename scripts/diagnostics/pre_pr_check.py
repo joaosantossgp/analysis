@@ -16,6 +16,7 @@ GOVERNANCE_TESTS = (
     "scripts/governance/test_repository_operational_contracts.py",
     "scripts/governance/test_frontend_ci_contract.py",
     "scripts/diagnostics/test_bridge_method_inventory.py",
+    "scripts/diagnostics/test_check_data_contract.py",  # ADR 0013 data contract check
     "scripts/governance/test_packaged_candidate_harness.py",
     "tests/test_api_runtime_contract.py",
 )

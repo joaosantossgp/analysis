@@ -204,6 +204,9 @@ Known on 2026-12-04, to be entered when the lists are created:
 | Waiver | Non-plural names set by ADR 0012: `company_data_status`, `data_update_run_log`, `company_b3_classification`, `b3_classification_refresh_log`, `company_classification_curated`, `company_classification_user`, the `*_mart` tables | Naming | ADR 0012, target schema |
 
 The check, its fixtures and the issues for each exception are #777's to create.
+Here they are `scripts/diagnostics/data_contract/` (`registry.json`,
+`exceptions.json`, `waivers.json`), read by
+`scripts/diagnostics/check_data_contract.py` (#777).
 
 ### Glossary
 

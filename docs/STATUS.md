@@ -42,9 +42,11 @@ Keep detail in the owning contract or dated evidence. Last updated: 2026-12-04.
   (CVM, prices, portfolios) from the reach_panel PostgreSQL. First of five
   projects: one data contract for every database (goal #775).
   [ADR 0013](decisions/0013-data-contract.md) is accepted (rules, logical types,
-  table classes, zones, package manifest, glossary); the check that enforces it
-  here is #777, the adoption in reach_panel is joaosantossgp/reach_panel#746.
-  No database or user-visible change yet.
+  table classes, zones, package manifest, glossary). Here it is enforced by
+  `scripts/diagnostics/check_data_contract.py` in CI and `pre_pr_check.py`
+  (#777), with the class registry, exceptions (#779-#783) and waivers in
+  `scripts/diagnostics/data_contract/`; the adoption in reach_panel is
+  joaosantossgp/reach_panel#746. No database or user-visible change yet.
 - Home has no widgets (owner decision, 2026-12-03, #750): the old widget set was
   removed and widgets will be rebuilt later; see the
   [Home contract](PRODUCT.md#primary-navigation-and-home).
