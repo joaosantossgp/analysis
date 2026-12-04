@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 244 64" width="244" height="64" fill="none" role="img" aria-label="Analytics">
+  <g transform="translate(2 4) scale(0.875)">
+    <rect x="10" y="34" width="12" height="20" rx="2.5" fill="#0D1117" />
+    <rect x="26" y="22" width="12" height="32" rx="2.5" fill="#0D1117" />
+    <rect x="42" y="10" width="12" height="44" rx="2.5" fill="#e0660a" />
+  </g>
+  <text
+    x="63"
+    y="41"
+    fill="#0D1117"
+    font-family="'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif"
+    font-size="24"
+    font-weight="600"
+    letter-spacing="3.12"
+  >ANALYTICS</text>
+</svg>
