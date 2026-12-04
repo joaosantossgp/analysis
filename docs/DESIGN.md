@@ -1,8 +1,10 @@
 # Design
 
 This document owns visual and interaction rules for the active Vite desktop UI.
-Product principles live in [PRODUCT.md](PRODUCT.md); integration and state
-acceptance live in the [Vite UI contract](skills/CVMANALYTICS_VITE_UI_SKILL.md).
+Brand identity, logo rationale and light-surface editorial tokens live in
+[BRAND.md](BRAND.md); product principles live in [PRODUCT.md](PRODUCT.md);
+integration and state acceptance live in the
+[Vite UI contract](skills/CVMANALYTICS_VITE_UI_SKILL.md).
 
 ## Implemented design system
 
