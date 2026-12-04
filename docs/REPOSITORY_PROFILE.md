@@ -11,8 +11,7 @@ Local-first Windows desktop financial data tool for Brazilian public companies, 
 
 None. The landing page and its GitHub Pages deploy were removed (#772); the
 product is distributed through [GitHub Releases](https://github.com/joaosantossgp/analysis/releases).
-The repository setting still holds the retired `https://joaosantossgp.github.io/analysis/`
-(404) until the owner clears it with the update command below (#677).
+The repository homepage setting was cleared on 2026-12-04 (#677).
 The product runtime is the packaged Windows desktop executable.
 
 ## Topics

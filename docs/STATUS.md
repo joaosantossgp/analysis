@@ -122,7 +122,7 @@ Keep detail in the owning contract or dated evidence. Last updated: 2026-12-04.
   and layout defects (#669, #673). The static landing page (`apps/landing/`)
   and its GitHub Pages deploy were removed (#772): the site was last deployed on
   2026-06-08, Pages is not enabled, and downloads go through GitHub Releases. The
-  repository homepage setting still points at the retired Pages URL (#677).
+  repository homepage setting was cleared (#677).
 - Settings v2 (goal #701, 2026-12-02): Settings is one control sheet instead of an
   Overview and six tabs. Data sources come from one source registry with the same
   row and Details sections (Source, Status, Settings, Storage); the App group holds
