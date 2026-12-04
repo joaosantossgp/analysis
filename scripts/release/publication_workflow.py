@@ -378,7 +378,7 @@ def publish(facts: dict, decision: dict, package_dir: Path, expected_sha256: str
         return 1
 
     # Unversioned aliases: same bytes under the fixed names that older installs,
-    # README.md and the landing page (releases/latest/download/...) use.
+    # README.md (releases/latest/download/...) use.
     files: list[str] = []
     for versioned, alias_name, sha256 in (
         (package, "Analytics-windows.zip", actual),

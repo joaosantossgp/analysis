@@ -20,8 +20,6 @@ open cleanly.
 - Portable ZIP (no installer): [Analytics-windows.zip](https://github.com/joaosantossgp/analysis/releases/latest/download/Analytics-windows.zip)
   ([checksum](https://github.com/joaosantossgp/analysis/releases/latest/download/Analytics-windows.zip.sha256))
 - Distribution channel: [GitHub Releases](https://github.com/joaosantossgp/analysis/releases)
-- Public site: `apps/landing/` on GitHub Pages. It is a download/marketing
-  surface only, not the product runtime.
 
 ## Active App
 

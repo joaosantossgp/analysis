@@ -72,7 +72,7 @@ build and integrity contract.
   Analytics-windows.zip.sha256
   Analytics-Setup-v<version>.exe            per-user installer
   Analytics-Setup-v<version>.exe.sha256
-  Analytics-Setup.exe                       same bytes, for the landing page
+  Analytics-Setup.exe                       same bytes, for README links
   Analytics-Setup.exe.sha256
   ```
 - **Tag with the release.** `gh release create v<version> --target <commit>`

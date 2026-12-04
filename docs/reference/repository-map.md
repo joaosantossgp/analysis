@@ -22,7 +22,6 @@ below before changing anything.
 | Bridge services | `desktop/services.py` |
 | Python core/data | `src/` |
 | HTTP API adapter | `apps/api` (FastAPI tests/dev-hosted access, not the desktop UI) |
-| Landing page | `apps/landing` (GitHub Pages download surface, not the product runtime) |
 
 Runtime integration: `apps/desktop-web/src/lib/bridge/adapter.ts` ->
 `window.pywebview.api` -> `desktop/bridge.py` / `desktop/bridge_api/` ->
@@ -76,7 +75,6 @@ reported in Settings · Storage as removable.
 | `desktop/` | Active desktop runtime | pywebview entrypoint, bridge/mixins, services, updater, PyInstaller spec, build script |
 | `apps/desktop-web/` | Active packaged UI | Vite + React + TypeScript |
 | `apps/api/` | Active HTTP adapter | FastAPI adapter and API tests; not the packaged desktop UI |
-| `apps/landing/` | Static public surface | GitHub Pages download surface |
 | `tests/` | Active tests | Python core/desktop tests |
 | `scripts/` | Active tooling | See Scripts below |
 | `tools/` | Investigation tooling | Energy database profiling and phase-2.5 experiments; inspect scope and output paths before manual use |
@@ -133,7 +131,6 @@ There is no root `package.json`. The active Node package is
 |---|---|
 | `ci.yml` | Governance contracts, Python compile/tests, coverage, Vite typecheck/build |
 | `release-desktop.yml` | Build-once publication after green `main` CI: decision, one Windows candidate, pre-release or release (approval in `release-publication` when required), dry run by dispatch |
-| `deploy-landing.yml` | GitHub Pages deploy for `apps/landing` |
 | `pr-issue-guardrails.yml` | Requires issue references (`Closes`/`Refs`), non-empty `## Documentation impact`, validates existence and non-PR identity, and rejects closing goals |
 | `update-agent-skills.yml` | Offline skill integrity and regression checks on PRs or manual dispatch; updates are manual |
 

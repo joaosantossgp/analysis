@@ -4,7 +4,7 @@ Compact, machine-parseable brand specification for **Analytics**.
 For implemented Vite desktop UI component rules, see [DESIGN.md](DESIGN.md).
 For the human-readable Portuguese editorial guide, see [Analytics-Direcao-Visual.pdf](brand/Analytics-Direcao-Visual.pdf).
 
-> **Scope note:** This file defines the canonical brand mark, logo rationale, color tokens, typography, and light-surface companion palette. The desktop dark tokens below mirror the live implementation in `apps/desktop-web/src/index.css`. Wiring the logo into `TopBar.tsx`, `desktop/app.spec`, or re-skinning `apps/landing/` is tracked separately; do not assume those files already embed the new assets without inspecting them first.
+> **Scope note:** This file defines the canonical brand mark, logo rationale, color tokens, typography, and light-surface companion palette. The desktop dark tokens below mirror the live implementation in `apps/desktop-web/src/index.css`. Wiring the logo into `TopBar.tsx` or `desktop/app.spec` is tracked separately; do not assume those files already embed the new assets without inspecting them first.
 
 ## 1. Brand Thesis & Tone
 
@@ -52,7 +52,7 @@ For the human-readable Portuguese editorial guide, see [Analytics-Direcao-Visual
 | Desktop TopBar / dark surfaces (`#000000`–`#141414`) | `docs/brand/assets/analytics-mark-dark.svg` | `#e6e6e6` + `#ff7a1a` |
 | Light editorial surfaces (`#F6F7F9`, `#FFFFFF`) | `docs/brand/assets/analytics-mark-light.svg` | `#0D1117` + `#e0660a` |
 | Dark header / dark cover horizontal lockup | `docs/brand/assets/analytics-lockup-horizontal-dark.svg` | `#e6e6e6` + `#ff7a1a` |
-| Light PDF / docs / landing horizontal lockup | `docs/brand/assets/analytics-lockup-horizontal-light.svg` | `#0D1117` + `#e0660a` |
+| Light PDF / docs horizontal lockup | `docs/brand/assets/analytics-lockup-horizontal-light.svg` | `#0D1117` + `#e0660a` |
 | Square avatar / narrow vertical dark lockup | `docs/brand/assets/analytics-lockup-stacked-dark.svg` | `#e6e6e6` + `#ff7a1a` |
 | Square avatar / narrow vertical light lockup | `docs/brand/assets/analytics-lockup-stacked-light.svg` | `#0D1117` + `#e0660a` |
 | Windows `.exe` / installer / taskbar (`16–256 px`) | `docs/brand/assets/analytics.ico` | Tile `#0a0a0a` + `#2a2a2a` |
@@ -102,9 +102,9 @@ For the human-readable Portuguese editorial guide, see [Analytics-Direcao-Visual
 | Charts | `--color-chart-5` | `#a78bfa` | Discrete series 5 |
 | Charts | `--color-chart-6` | `#fb923c` | Discrete series 6 |
 
-### 3.2 Light / Editorial Companion Layer — Cool Editorial (PDFs, Docs & Future Landing Chrome)
+### 3.2 Light / Editorial Companion Layer — Cool Editorial (PDFs & Docs)
 
-Compact ~9-role editorial layer reusing the same semantic role names as `index.css` (no second token vocabulary). **Not yet applied in `apps/landing/index.html`.** Data-heavy analytical views remain dark-first; Excel workbooks remain governed exclusively by [excel-exports.md](excel-exports.md).
+Compact ~9-role editorial layer reusing the same semantic role names as `index.css` (no second token vocabulary). Data-heavy analytical views remain dark-first; Excel workbooks remain governed exclusively by [excel-exports.md](excel-exports.md).
 
 | Role | Hex | Contrast on `#F6F7F9` | Usage |
 |---|---|---|---|

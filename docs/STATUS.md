@@ -1,7 +1,7 @@
 # Project Status
 
 Current snapshot, updated when active work or a major decision changes.
-Keep detail in the owning contract or dated evidence. Last updated: 2026-12-03.
+Keep detail in the owning contract or dated evidence. Last updated: 2026-12-04.
 
 ## Version and releases
 
@@ -24,8 +24,8 @@ Keep detail in the owning contract or dated evidence. Last updated: 2026-12-03.
 
 ## Production and external writes
 
-- The temporary production freeze was reverted on 2026-10-29. Landing deployment
-  and release workflows remain defined.
+- The temporary production freeze was reverted on 2026-10-29. Release workflows
+  remain defined.
 - The external PostgreSQL path is retired (#682): Analytics runs on SQLite
   only, and the ingestion, refresh, backfill and catalog-seed workflows that wrote
   to the external database were removed with the GitHub-dispatched ranked
@@ -119,9 +119,10 @@ Keep detail in the owning contract or dated evidence. Last updated: 2026-12-03.
   inherited `DATABASE_URL` (#667), the in-app update helper never starting on
   Windows 11 25H2 (#671; `v0.29.2` and `0.30.0`-`0.30.1` installs need
   `Setup.exe` once, see [troubleshooting](troubleshooting.md)), and two UI copy
-  and layout defects (#669, #673). The landing page points to `Setup.exe`
-  (#653) but is offline: GitHub Pages is not enabled for the repository and
-  `deploy-landing.yml` has failed since 2026-10-29 (#677, owner decision).
+  and layout defects (#669, #673). The static landing page (`apps/landing/`)
+  and its GitHub Pages deploy were removed (#772): the site was last deployed on
+  2026-06-08, Pages is not enabled, and downloads go through GitHub Releases. The
+  repository homepage setting still points at the retired Pages URL (#677).
 - Settings v2 (goal #701, 2026-12-02): Settings is one control sheet instead of an
   Overview and six tabs. Data sources come from one source registry with the same
   row and Details sections (Source, Status, Settings, Storage); the App group holds
